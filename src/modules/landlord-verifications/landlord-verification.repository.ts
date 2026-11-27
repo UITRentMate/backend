@@ -1,0 +1,117 @@
+import type { Prisma } from '@prisma/client';
+import { LANDLORD_APPLICATION_STATUS } from '../../common/constants/phase3-status';
+import { prisma } from '../../infrastructure/database/prisma';
+import type {
+  ApplicantEligibilityRecord,
+  CreateLandlordApplicationData,
+  LandlordVerificationRecord,
+} from './landlord-verification.types';
+
+export const LANDLORD_VERIFICATION_SELECT = {
+  id: true,
+  userId: true,
+  status: true,
+  cccdFrontUrl: true,
+  cccdBackUrl: true,
+  ownershipProofUrl: true,
+  rejectionReason: true,
+  submittedAt: true,
+  reviewedAt: true,
+} as const satisfies Prisma.LandlordApplicationSelect;
+
+type LandlordApplicationDbClient = Pick<Prisma.TransactionClient, 'landlordApplication'>;
+
+export class LandlordVerificationRepository {
+  /**
+   * Lấy thông tin quyền và trạng thái tài khoản của người nộp hồ sơ để pre-check trước khi upload.
+   */
+  public static async findApplicantById(
+    userId: string,
+  ): Promise<ApplicantEligibilityRecord | null> {
+    return prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        role: true,
+        accountStatus: true,
+      },
+    });
+  }
+
+  /**
+   * Khóa bản ghi user (FOR UPDATE) trong transaction để chống TOCTOU về role, accountStatus và hồ sơ PENDING đồng thời.
+   */
+  public static async lockApplicantForUpdate(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<ApplicantEligibilityRecord | null> {
+    const rows = await tx.$queryRaw<
+      Array<{ id: string; role: string; account_status: string }>
+    >`
+      SELECT id, role, account_status
+      FROM users
+      WHERE id = ${userId}::uuid
+      FOR UPDATE
+    `;
+    const row = Array.isArray(rows) ? rows[0] : undefined;
+    if (!row) {
+      return null;
+    }
+
+    return {
+      id: row.id,
+      role: row.role,
+      accountStatus: row.account_status,
+    };
+  }
+
+  /**
+   * Kiểm tra người dùng hiện có hồ sơ xác minh Chủ trọ nào đang ở trạng thái PENDING hay không.
+   */
+  public static async hasPendingApplication(
+    userId: string,
+    db: LandlordApplicationDbClient = prisma,
+  ): Promise<boolean> {
+    const pending = await db.landlordApplication.findFirst({
+      where: {
+        userId,
+        status: LANDLORD_APPLICATION_STATUS.PENDING,
+      },
+      select: { id: true },
+    });
+
+    return Boolean(pending);
+  }
+
+  /**
+   * Tạo mới một hồ sơ xác minh Chủ trọ trạng thái PENDING trong transaction (không bao giờ ghi đè hồ sơ REJECTED cũ).
+   */
+  public static async createApplicationInTx(
+    tx: Prisma.TransactionClient,
+    data: CreateLandlordApplicationData,
+  ): Promise<LandlordVerificationRecord> {
+    return tx.landlordApplication.create({
+      data: {
+        userId: data.userId,
+        cccdFrontUrl: data.cccdFrontUrl,
+        cccdBackUrl: data.cccdBackUrl,
+        ownershipProofUrl: data.ownershipProofUrl,
+        status: LANDLORD_APPLICATION_STATUS.PENDING,
+      },
+      select: LANDLORD_VERIFICATION_SELECT,
+    });
+  }
+
+  /**
+   * Lấy toàn bộ lịch sử hồ sơ xác minh Chủ trọ của người dùng hiện tại, mới nhất lên đầu.
+   */
+  public static async findApplicationsByUserId(
+    userId: string,
+  ): Promise<LandlordVerificationRecord[]> {
+    return prisma.landlordApplication.findMany({
+      where: { userId },
+      orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+      select: LANDLORD_VERIFICATION_SELECT,
+    });
+  }
+}

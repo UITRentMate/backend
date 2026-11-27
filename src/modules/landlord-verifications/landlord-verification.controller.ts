@@ -1,0 +1,48 @@
+import type { NextFunction, Request, Response } from 'express';
+import { ApiError } from '../../common/errors/api-error';
+import { LandlordVerificationService } from './landlord-verification.service';
+import { extractAndValidateVerificationFiles } from './landlord-verification.validation';
+
+function requireCurrentUserId(res: Response): string {
+  const userId = res.locals.currentUser?.id ?? res.locals.userId;
+  if (!userId) {
+    throw new ApiError(
+      401,
+      'UNAUTHORIZED',
+      'Tài khoản không tồn tại hoặc phiên đăng nhập không hợp lệ',
+    );
+  }
+  return userId;
+}
+
+export class LandlordVerificationController {
+  public static async submit(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const userId = requireCurrentUserId(res);
+      const files =
+        res.locals.verificationFiles ?? extractAndValidateVerificationFiles(req.files);
+      const result = await LandlordVerificationService.submitLandlordVerification(userId, files);
+      res.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getMyHistory(
+    _req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const userId = requireCurrentUserId(res);
+      const result = await LandlordVerificationService.getMyLandlordVerifications(userId);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+}
