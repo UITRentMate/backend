@@ -1,7 +1,11 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ApiError } from '../../common/errors/api-error';
 import { LandlordVerificationService } from './landlord-verification.service';
-import { extractAndValidateVerificationFiles } from './landlord-verification.validation';
+import {
+  extractAndValidateVerificationFiles,
+  validateAdminVerificationListQuery,
+  validateApplicationId,
+} from './landlord-verification.validation';
 
 function requireCurrentUserId(res: Response): string {
   const userId = res.locals.currentUser?.id ?? res.locals.userId;
@@ -40,6 +44,35 @@ export class LandlordVerificationController {
     try {
       const userId = requireCurrentUserId(res);
       const result = await LandlordVerificationService.getMyLandlordVerifications(userId);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async listAdmin(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const query = validateAdminVerificationListQuery(req.query);
+      const result = await LandlordVerificationService.listAdminLandlordVerifications(query);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getAdminDetail(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const applicationId = validateApplicationId(req.params.applicationId);
+      const result =
+        await LandlordVerificationService.getAdminLandlordVerificationDetail(applicationId);
       res.status(200).json(result);
     } catch (error) {
       next(error);

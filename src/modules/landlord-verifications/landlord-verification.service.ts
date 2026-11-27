@@ -5,9 +5,15 @@ import {
 } from '../../common/utils/cloudinary.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import { mediaService } from '../media/media.service';
-import { toLandlordVerificationDTO } from './landlord-verification.mapper';
+import {
+  toAdminLandlordVerificationDTO,
+  toLandlordVerificationDTO,
+} from './landlord-verification.mapper';
 import { LandlordVerificationRepository } from './landlord-verification.repository';
 import type {
+  AdminLandlordVerificationDTO,
+  AdminLandlordVerificationListDTO,
+  AdminLandlordVerificationListQuery,
   ApplicantEligibilityRecord,
   LandlordVerificationDTO,
   LandlordVerificationHistoryDTO,
@@ -169,9 +175,44 @@ export class LandlordVerificationService {
       items: records.map(toLandlordVerificationDTO),
     };
   }
+
+  /**
+   * Admin lấy danh sách hồ sơ xác minh Chủ trọ có lọc trạng thái và phân trang (LAND-04).
+   */
+  public static async listAdminLandlordVerifications(
+    query: AdminLandlordVerificationListQuery,
+  ): Promise<AdminLandlordVerificationListDTO> {
+    const { items, total } = await LandlordVerificationRepository.findAdminApplications(query);
+    return {
+      items: items.map(toAdminLandlordVerificationDTO),
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+      },
+    };
+  }
+
+  /**
+   * Admin xem chi tiết một hồ sơ xác minh Chủ trọ (LAND-05).
+   */
+  public static async getAdminLandlordVerificationDetail(
+    applicationId: string,
+  ): Promise<AdminLandlordVerificationDTO> {
+    const record = await LandlordVerificationRepository.findAdminApplicationById(applicationId);
+    if (!record) {
+      throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hồ sơ xác minh Chủ trọ');
+    }
+    return toAdminLandlordVerificationDTO(record);
+  }
 }
 
 export const submitLandlordVerification =
   LandlordVerificationService.submitLandlordVerification.bind(LandlordVerificationService);
 export const getMyLandlordVerifications =
   LandlordVerificationService.getMyLandlordVerifications.bind(LandlordVerificationService);
+export const listAdminLandlordVerifications =
+  LandlordVerificationService.listAdminLandlordVerifications.bind(LandlordVerificationService);
+export const getAdminLandlordVerificationDetail =
+  LandlordVerificationService.getAdminLandlordVerificationDetail.bind(LandlordVerificationService);

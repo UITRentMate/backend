@@ -2,6 +2,8 @@ import type { Prisma } from '@prisma/client';
 import { LANDLORD_APPLICATION_STATUS } from '../../common/constants/phase3-status';
 import { prisma } from '../../infrastructure/database/prisma';
 import type {
+  AdminLandlordVerificationListQuery,
+  AdminLandlordVerificationRecord,
   ApplicantEligibilityRecord,
   CreateLandlordApplicationData,
   LandlordVerificationRecord,
@@ -17,6 +19,26 @@ export const LANDLORD_VERIFICATION_SELECT = {
   rejectionReason: true,
   submittedAt: true,
   reviewedAt: true,
+} as const satisfies Prisma.LandlordApplicationSelect;
+
+export const ADMIN_LANDLORD_VERIFICATION_SELECT = {
+  ...LANDLORD_VERIFICATION_SELECT,
+  user: {
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      phone: true,
+      role: true,
+      accountStatus: true,
+    },
+  },
+  reviewer: {
+    select: {
+      id: true,
+      fullName: true,
+    },
+  },
 } as const satisfies Prisma.LandlordApplicationSelect;
 
 type LandlordApplicationDbClient = Pick<Prisma.TransactionClient, 'landlordApplication'>;
@@ -112,6 +134,44 @@ export class LandlordVerificationRepository {
       where: { userId },
       orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
       select: LANDLORD_VERIFICATION_SELECT,
+    });
+  }
+
+  /**
+   * Lấy danh sách hồ sơ xác minh Chủ trọ có phân trang và lọc trạng thái dành cho Admin (LAND-04).
+   */
+  public static async findAdminApplications(
+    query: AdminLandlordVerificationListQuery,
+  ): Promise<{ items: AdminLandlordVerificationRecord[]; total: number }> {
+    const where: Prisma.LandlordApplicationWhereInput = query.status
+      ? { status: query.status }
+      : {};
+    const skip = (query.page - 1) * query.limit;
+    const take = query.limit;
+
+    const [items, total] = await Promise.all([
+      prisma.landlordApplication.findMany({
+        where,
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take,
+        select: ADMIN_LANDLORD_VERIFICATION_SELECT,
+      }),
+      prisma.landlordApplication.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
+  /**
+   * Lấy chi tiết một hồ sơ xác minh Chủ trọ theo ID dành cho Admin (LAND-05).
+   */
+  public static async findAdminApplicationById(
+    applicationId: string,
+  ): Promise<AdminLandlordVerificationRecord | null> {
+    return prisma.landlordApplication.findUnique({
+      where: { id: applicationId },
+      select: ADMIN_LANDLORD_VERIFICATION_SELECT,
     });
   }
 }

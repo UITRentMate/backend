@@ -52,3 +52,43 @@ export interface CreateLandlordApplicationData {
   cccdBackUrl: string;
   ownershipProofUrl: string;
 }
+
+export interface AdminLandlordVerificationListQuery {
+  status?: LandlordApplicationStatus;
+  page: number;
+  limit: number;
+}
+
+export interface LandlordVerificationApplicantDTO {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: string;
+  accountStatus: string;
+}
+
+export interface LandlordVerificationReviewerDTO {
+  id: string;
+  fullName: string;
+}
+
+export interface AdminLandlordVerificationRecord extends LandlordVerificationRecord {
+  user: LandlordVerificationApplicantDTO;
+  reviewer: LandlordVerificationReviewerDTO | null;
+}
+
+export interface AdminLandlordVerificationDTO extends LandlordVerificationDTO {
+  applicant: LandlordVerificationApplicantDTO;
+  reviewer: LandlordVerificationReviewerDTO | null;
+}
+
+export interface AdminLandlordVerificationListDTO {
+  items: AdminLandlordVerificationDTO[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}

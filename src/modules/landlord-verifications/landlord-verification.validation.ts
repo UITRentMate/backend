@@ -1,9 +1,123 @@
+import { z } from 'zod';
+import {
+  LANDLORD_APPLICATION_STATUS,
+  type LandlordApplicationStatus,
+} from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { validateUploadedImageFile } from '../../common/utils/cloudinary.util';
 import type {
+  AdminLandlordVerificationListQuery,
   UploadedVerificationFile,
   UploadedVerificationFiles,
 } from './landlord-verification.types';
+
+export const MAX_ADMIN_VERIFICATION_PAGE = 10_000;
+export const MAX_ADMIN_VERIFICATION_LIMIT = 50;
+export const DEFAULT_ADMIN_VERIFICATION_LIMIT = 20;
+
+const applicationIdSchema = z.string().uuid('Mã hồ sơ xác minh không đúng định dạng UUID');
+
+const positiveIntFromQuery = (field: string, min: number, max: number) =>
+  z.preprocess(
+    (value) => {
+      if (value === undefined || value === '') {
+        return undefined;
+      }
+      if (typeof value === 'number') {
+        return value;
+      }
+      if (typeof value === 'string' && /^\d+$/.test(value)) {
+        return Number(value);
+      }
+      return value;
+    },
+    z
+      .number({ message: `${field} phải là số nguyên` })
+      .refine((n) => Number.isSafeInteger(n), {
+        message: `${field} phải là số nguyên hợp lệ`,
+      })
+      .min(min, `${field} phải lớn hơn hoặc bằng ${min}`)
+      .max(max, `${field} không được vượt quá ${max}`)
+      .optional(),
+  );
+
+const landlordApplicationStatusValues = Object.values(LANDLORD_APPLICATION_STATUS) as [
+  LandlordApplicationStatus,
+  ...LandlordApplicationStatus[],
+];
+
+const adminVerificationListQuerySchema = z.object({
+  status: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z
+      .enum(landlordApplicationStatusValues, {
+        message: 'Trạng thái hồ sơ xác minh phải là PENDING, APPROVED hoặc REJECTED',
+      })
+      .optional(),
+  ),
+  page: positiveIntFromQuery('page', 1, MAX_ADMIN_VERIFICATION_PAGE),
+  limit: positiveIntFromQuery('limit', 1, MAX_ADMIN_VERIFICATION_LIMIT),
+  pageSize: positiveIntFromQuery('pageSize', 1, MAX_ADMIN_VERIFICATION_LIMIT),
+});
+
+function formatZodIssues(issues: z.ZodIssue[]): Record<string, string[]> {
+  const errors: Record<string, string[]> = {};
+  for (const issue of issues) {
+    const key = issue.path.length > 0 ? issue.path.join('.') : '_';
+    if (!errors[key]) {
+      errors[key] = [];
+    }
+    errors[key].push(issue.message);
+  }
+  return errors;
+}
+
+/**
+ * Xác thực query phân trang và lọc trạng thái cho API danh sách hồ sơ xác minh của Admin (LAND-04).
+ */
+export function validateAdminVerificationListQuery(
+  query: unknown,
+): AdminLandlordVerificationListQuery {
+  const parsed = adminVerificationListQuerySchema.safeParse(query ?? {});
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Tham số truy vấn danh sách hồ sơ xác minh không hợp lệ',
+      formatZodIssues(parsed.error.issues),
+    );
+  }
+
+  const data = parsed.data;
+  const result: AdminLandlordVerificationListQuery = {
+    page: data.page ?? 1,
+    limit: data.limit ?? data.pageSize ?? DEFAULT_ADMIN_VERIFICATION_LIMIT,
+  };
+
+  if (data.status !== undefined) {
+    result.status = data.status;
+  }
+
+  return result;
+}
+
+/**
+ * Xác thực UUID của applicationId trên route parameter (LAND-05).
+ */
+export function validateApplicationId(applicationId: unknown): string {
+  const parsed = applicationIdSchema.safeParse(applicationId);
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Mã hồ sơ xác minh không đúng định dạng UUID',
+      {
+        applicationId: parsed.error.issues.map((issue) => issue.message),
+      },
+    );
+  }
+  return parsed.data;
+}
 
 export const VERIFICATION_FILE_FIELDS = ['cccdFront', 'cccdBack', 'ownershipProof'] as const;
 export type VerificationFileField = (typeof VERIFICATION_FILE_FIELDS)[number];
