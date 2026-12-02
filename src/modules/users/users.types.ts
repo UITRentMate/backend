@@ -8,6 +8,9 @@ export interface UserProfileRecord {
   avatarUrl?: string | null;
   dateOfBirth?: Date | string | null;
   address?: string | null;
+  idCardNumber?: string | null;
+  idCardIssuedDate?: Date | string | null;
+  idCardIssuedPlace?: string | null;
 }
 
 export interface UserProfileDTO {
@@ -20,6 +23,9 @@ export interface UserProfileDTO {
   avatarUrl: string | null;
   dateOfBirth: string | null;
   address: string | null;
+  idCardNumber: string | null;
+  idCardIssuedDate: string | null;
+  idCardIssuedPlace: string | null;
 }
 
 export interface UpdateUserProfileInput {
@@ -27,6 +33,9 @@ export interface UpdateUserProfileInput {
   phone?: string;
   dateOfBirth?: Date | null;
   address?: string | null;
+  idCardNumber?: string | null;
+  idCardIssuedDate?: Date | null;
+  idCardIssuedPlace?: string | null;
 }
 
 export interface UserStatusContextRecord {

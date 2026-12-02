@@ -149,6 +149,9 @@ describe('users.service — uploadMyAvatar', () => {
       avatarUrl: 'https://res.cloudinary.com/demo/image/upload/v2/rentmate/avatars/new.webp',
       dateOfBirth: '2000-05-15',
       address: baseUser.address,
+      idCardNumber: null,
+      idCardIssuedDate: null,
+      idCardIssuedPlace: null,
     });
     assert.equal('avatarCloudinaryPublicId' in result, false);
     assert.equal('passwordHash' in result, false);
@@ -795,6 +798,9 @@ describe('HTTP POST /api/v1/users/me/avatar', () => {
       avatarUrl: 'https://res.cloudinary.com/demo/image/upload/v2/rentmate/avatars/new.webp',
       dateOfBirth: '2000-05-15',
       address: baseUser.address,
+      idCardNumber: null,
+      idCardIssuedDate: null,
+      idCardIssuedPlace: null,
     });
     assert.equal('avatarCloudinaryPublicId' in body, false);
     assert.equal('passwordHash' in body, false);
