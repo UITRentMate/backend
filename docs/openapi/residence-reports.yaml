@@ -1,0 +1,903 @@
+openapi: 3.1.0
+info:
+  title: RentMate — Residence Reports & CCCD Reminder API Specification
+  version: 1.0.0
+  description: |
+    Tài liệu đặc tả API chuẩn **OpenAPI 3.1 (Approved — Refine Final 2026-12-03)** cho phân hệ
+    **Xuất danh sách Khai báo Tạm trú (UC-37) & Nhắc bổ sung CCCD (`BE-P4-06` / Issue #56)**.
+
+    ### 1. Phân quyền & Bảo mật Anti-IDOR (`BR-04`)
+    - Toàn bộ 3 endpoint chỉ dành cho tài khoản `LANDLORD` đang `ACTIVE` sở hữu khu trọ `propertyId`.
+    - Tài khoản `TENANT` hoặc `ADMIN` nhận `403 FORBIDDEN`; tài khoản bị khóa nhận `403 ACCOUNT_LOCKED`.
+    - Truy cập `propertyId` không tồn tại hoặc thuộc quyền sở hữu của Chủ trọ khác luôn trả `404 PROPERTY_NOT_FOUND` (Anti-IDOR).
+    - Response chứa thông tin nhân thân (CCCD, ngày sinh, địa chỉ thường trú) luôn gắn header `Cache-Control: no-store` và tuyệt đối không bao giờ lộ `passwordHash` / `password_hash`.
+
+    ### 2. Nguồn dữ liệu Cư trú Hợp lệ & Quy tắc Khử trùng lặp 2 tầng (`UC-37`)
+    - Quét toàn bộ hợp đồng (`Contract`) thuộc các phòng trong `propertyId` ở trạng thái `ACTIVE` hoặc `LIQUIDATING`.
+    - Bao gồm cả **Chủ hợp đồng (`CONTRACT_HOLDER`)** (ngày vào ở = `contract.activatedAt ?? contract.startDate`; giữ cho cả `ACTIVE` và `LIQUIDATING`) và **Người ở cùng đang cư trú (`CO_RESIDENT`, `ContractResident.leftAt IS NULL`)** (ngày vào ở = `resident.joinedAt`).
+    - Loại trừ hoàn toàn người ở cùng đã rời phòng (`leftAt IS NOT NULL`) và các hợp đồng `DRAFT`, `PENDING_TENANT_CONFIRMATION`, `AWAITING_DEPOSIT`, `DEPOSIT_CONFIRMED`, `TERMINATED`, `CANCELLED`, `EXPIRED`, `RENEWED`.
+    - **Khử trùng lặp 2 tầng (Q3):**
+      - Mảng `residents` (`GET /residence-report`) và file xuất `CSV`/`XLSX`: khử trùng lặp theo cặp **`(roomId, userId)`** (trong cùng 1 phòng ưu tiên `CONTRACT_HOLDER` trước `CO_RESIDENT`; nếu 1 người thuê/ở hợp lệ 2 phòng khác nhau cùng lúc thì hiển thị đủ cả 2 dòng theo từng phòng). Sắp xếp theo `roomCode ASC` (natural), `CONTRACT_HOLDER` trước `CO_RESIDENT`, `fullName ASC`, `userId ASC`, `roomId ASC`.
+      - `summary` (`totalResidents`, `completeCount`, `missingCount`, `missingFieldBreakdown`), `missingRequiredData` (`incompleteResidents`, `missingCount`) và `POST /remind`: khử trùng lặp theo **`userId`** (mỗi cư dân chỉ tính thiếu 1 lần, gộp danh sách phòng `roomCodes[]` và chỉ nhận tối đa 1 thông báo nhắc nhở).
+    - Bộ lọc `newResidentsWithinDays` tính theo **ngày dương lịch Việt Nam (`UTC+7`)**.
+
+    ### 3. Kiểm tra 5 Trường Nhân thân Bắt buộc (`missingRequiredData`)
+    - `idCardNumber`, `idCardIssuedDate`, `idCardIssuedPlace`, `dateOfBirth`, `address`.
+    - Chủ trọ vẫn xem trước và xuất file được ngay cả khi còn cư dân thiếu trường; danh sách cảnh báo đi kèm giúp gửi nhắc nhở cập nhật hồ sơ (`PUT /api/v1/users/me`).
+
+    ### 4. An toàn File Xuất (`CSV` & `ExcelJS` `XLSX`)
+    - API JSON trả ngày theo chuẩn ISO `YYYY-MM-DD`; file xuất `CSV`/`XLSX` định dạng ngày theo **`DD/MM/YYYY`** chuẩn mẫu CT01 Việt Nam.
+    - File `.csv` gắn UTF-8 BOM (`\uFEFF`), chuẩn RFC 4180 (`\r\n`), mở tiếng Việt có dấu chuẩn trên Microsoft Excel.
+    - File `.xlsx` tạo bằng `exceljs` (sheet `Danh sách tạm trú`, các cột định danh `Mã phòng`, `Số CCCD/CMND`, `Số điện thoại` và ngày định dạng text `numFmt = '@'` để bảo toàn chữ số `0` đầu).
+    - Cả hai định dạng đều vô hiệu hóa CSV/Excel Formula Injection đối với các giá trị bắt đầu bằng `=`, `+`, `-`, `@`, `\t`, `\r` (kể cả khi có khoảng trắng đầu).
+  contact:
+    name: RentMate Engineering Team (SE100 - Nhóm 15)
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:5000
+    description: Máy chủ phát triển cục bộ (Local Development)
+  - url: https://api.rentmate.vn
+    description: Máy chủ chính thức (Production)
+
+tags:
+  - name: Residence Reports
+    description: Xem trước danh sách tạm trú, xuất file CSV/XLSX và nhắc cư dân bổ sung hồ sơ CCCD (UC-37).
+
+paths:
+  /api/v1/properties/{propertyId}/residence-report:
+    get:
+      tags:
+        - Residence Reports
+      summary: Xem trước danh sách cư dân khai báo tạm trú và cảnh báo thiếu CCCD (RESIDENT-01)
+      description: |
+        Trả về danh sách bản ghi cư trú hợp lệ (`Contract` `ACTIVE` hoặc `LIQUIDATING`; `ContractResident.leftAt IS NULL`)
+        thuộc khu trọ `propertyId` (khử trùng lặp theo `(roomId, userId)`), kèm tổng hợp số liệu (`summary`) và danh sách cư dân
+        còn thiếu thông tin nhân thân (`missingRequiredData`, khử trùng lặp theo `userId` kèm `roomCodes[]`).
+        Hỗ trợ bộ lọc tùy chọn theo phòng (`roomIds`), cá nhân (`residentUserIds`), cư dân mới chuyển vào (`newResidentsWithinDays`, múi giờ `UTC+7`) và chỉ xem dòng thiếu dữ liệu (`onlyMissingData`).
+      operationId: getResidenceReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PropertyIdParam'
+        - name: roomIds
+          in: query
+          required: false
+          description: Lọc theo danh sách UUID phòng trong khu trọ (hỗ trợ dạng phân tách bằng dấu phẩy `roomIds=id1,id2` hoặc lặp tham số `roomIds=id1&roomIds=id2`, tối đa 200 UUID).
+          schema:
+            type: array
+            maxItems: 200
+            items:
+              type: string
+              format: uuid
+          style: form
+          explode: false
+        - name: residentUserIds
+          in: query
+          required: false
+          description: Lọc theo danh sách UUID cư dân cụ thể (hỗ trợ phân tách dấu phẩy hoặc lặp tham số, tối đa 200 UUID).
+          schema:
+            type: array
+            maxItems: 200
+            items:
+              type: string
+              format: uuid
+          style: form
+          explode: false
+        - name: newResidentsWithinDays
+          in: query
+          required: false
+          description: Chỉ lấy cư dân có ngày bắt đầu cư trú nằm trong `N` ngày dương lịch gần nhất theo múi giờ Việt Nam (`UTC+7`, tính gộp biên). Ví dụ `30`.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 3650
+          example: 30
+        - name: onlyMissingData
+          in: query
+          required: false
+          description: Nếu `true`, mảng `residents` chỉ trả các bản ghi cư trú còn thiếu ít nhất 1 trong 5 trường bắt buộc (mặc định `false`).
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Lấy báo cáo khai báo tạm trú thành công
+          headers:
+            Cache-Control:
+              description: Ngăn lưu cache dữ liệu PII (CCCD)
+              schema:
+                type: string
+                enum:
+                  - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResidenceReportResponse'
+              examples:
+                withMissingAndComplete:
+                  summary: Khu trọ có cả cư dân đủ hồ sơ và cư dân thiếu CCCD
+                  value:
+                    property:
+                      id: "33333333-4444-4555-8666-777777777777"
+                      name: "Nhà trọ Hoa Mai"
+                      address: "Số 123 Đường D1, Phường Linh Trung, TP. Thủ Đức, TP.HCM"
+                    generatedAt: "2026-12-03T09:16:00.000Z"
+                    filters:
+                      roomIds: null
+                      residentUserIds: null
+                      newResidentsWithinDays: 30
+                      onlyMissingData: false
+                    summary:
+                      totalRecords: 2
+                      totalResidents: 2
+                      completeCount: 1
+                      missingCount: 1
+                      missingFieldBreakdown:
+                        idCardNumber: 1
+                        idCardIssuedDate: 1
+                        idCardIssuedPlace: 1
+                        dateOfBirth: 0
+                        address: 0
+                    residents:
+                      - userId: "aaaa1111-bbbb-4ccc-8ddd-eeee11111111"
+                        contractId: "11111111-2222-4333-8444-555555555555"
+                        contractStatus: "ACTIVE"
+                        roomId: "22222222-3333-4444-8555-666666666666"
+                        roomCode: "P.101"
+                        residentRole: "CONTRACT_HOLDER"
+                        fullName: "Nguyễn Văn An"
+                        phone: "0901234567"
+                        dateOfBirth: "2001-05-15"
+                        idCardNumber: "079201012345"
+                        idCardIssuedDate: "2022-08-10"
+                        idCardIssuedPlace: "Cục Cảnh sát QLHC về TTXH"
+                        address: "123 Lê Lợi, Phường Bến Thành, Quận 1, TP.HCM"
+                        moveInDate: "2026-11-20"
+                        missingFields: []
+                        isComplete: true
+                      - userId: "bbbb2222-cccc-4ddd-8eee-ffff22222222"
+                        contractId: "11111111-2222-4333-8444-555555555555"
+                        contractStatus: "ACTIVE"
+                        roomId: "22222222-3333-4444-8555-666666666666"
+                        roomCode: "P.101"
+                        residentRole: "CO_RESIDENT"
+                        fullName: "Trần Thị Bình"
+                        phone: "0909876543"
+                        dateOfBirth: "2002-09-20"
+                        idCardNumber: null
+                        idCardIssuedDate: null
+                        idCardIssuedPlace: null
+                        address: "45 Nguyễn Huệ, TP. Huế"
+                        moveInDate: "2026-11-25"
+                        missingFields:
+                          - idCardNumber
+                          - idCardIssuedDate
+                          - idCardIssuedPlace
+                        isComplete: false
+                    missingRequiredData:
+                      missingCount: 1
+                      incompleteResidents:
+                        - userId: "bbbb2222-cccc-4ddd-8eee-ffff22222222"
+                          roomId: "22222222-3333-4444-8555-666666666666"
+                          roomCode: "P.101"
+                          roomCodes:
+                            - "P.101"
+                          residentRole: "CO_RESIDENT"
+                          fullName: "Trần Thị Bình"
+                          phone: "0909876543"
+                          missingFields:
+                            - idCardNumber
+                            - idCardIssuedDate
+                            - idCardIssuedPlace
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PropertyNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/properties/{propertyId}/residence-report/export:
+    post:
+      tags:
+        - Residence Reports
+      summary: Xuất file danh sách khai báo tạm trú định dạng CSV hoặc XLSX (tải trực tiếp)
+      description: |
+        Kết xuất trực tiếp file danh sách khai báo tạm trú dạng binary download (`CSV` gắn UTF-8 BOM hoặc `XLSX` sinh bởi `exceljs`).
+        Các dòng xuất được khử trùng lặp theo cặp `(roomId, userId)`, ngày hiển thị định dạng `DD/MM/YYYY` chuẩn mẫu CT01 Việt Nam.
+        Không chặn cứng nếu có cư dân thiếu trường (vẫn xuất kèm cột `Trạng thái hồ sơ` ghi rõ các trường thiếu).
+        Áp dụng vô hiệu hóa CSV/Excel Formula Injection cho mọi ô dữ liệu và ghi nhận `AuditLog` (`RESIDENCE_REPORT_EXPORTED`, không lưu PII CCCD trong log).
+      operationId: exportResidenceReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PropertyIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportResidenceReportRequest'
+            examples:
+              exportCsvRecent30Days:
+                summary: Xuất CSV cho cư dân mới chuyển vào trong 30 ngày gần nhất
+                value:
+                  format: "CSV"
+                  newResidentsWithinDays: 30
+              exportXlsxByRooms:
+                summary: Xuất XLSX cho một số phòng cụ thể
+                value:
+                  format: "XLSX"
+                  roomIds:
+                    - "22222222-3333-4444-8555-666666666666"
+      responses:
+        '200':
+          description: Tải xuống file danh sách tạm trú thành công (CSV UTF-8 BOM hoặc XLSX)
+          headers:
+            Content-Disposition:
+              description: Tên file tải xuống đã được chuẩn hóa ASCII an toàn (chống header injection)
+              schema:
+                type: string
+                example: 'attachment; filename="khai-bao-tam-tru-nha-tro-hoa-mai-20261203.csv"'
+            Cache-Control:
+              description: Ngăn lưu cache file chứa CCCD
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+            X-Export-Row-Count:
+              description: Tổng số dòng cư trú `(roomId, userId)` được xuất trong file
+              schema:
+                type: integer
+                minimum: 0
+            X-Export-Missing-Count:
+              description: Số công dân duy nhất (`userId`) trong file xuất còn thiếu ít nhất 1 trường bắt buộc
+              schema:
+                type: integer
+                minimum: 0
+            Access-Control-Expose-Headers:
+              description: Cho phép Frontend đọc tên file và bộ đếm qua CORS
+              schema:
+                type: string
+                example: "Content-Disposition, X-Export-Row-Count, X-Export-Missing-Count"
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+                description: File CSV chuẩn RFC 4180 có tiền tố UTF-8 BOM (`\uFEFF`), ngày `DD/MM/YYYY`, hiển thị tiếng Việt chuẩn trên Excel.
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+                description: File Excel `.xlsx` tạo bằng `exceljs` (sheet `Danh sách tạm trú`, các cột định danh `CCCD`, `SĐT`, `Mã phòng` và ngày dùng `numFmt = '@'` bảo toàn số `0` đầu).
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PropertyNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/properties/{propertyId}/residence-report/remind:
+    post:
+      tags:
+        - Residence Reports
+      summary: Gửi thông báo nhắc nhở cư dân bổ sung CCCD / ngày sinh / địa chỉ thường trú
+      description: |
+        Gửi `Notification` In-App (`eventType = RESIDENCE_INFO_REMINDER`, `category = SYSTEM`) nhắc các cư dân đang thiếu thông tin nhân thân cập nhật tại `PUT /api/v1/users/me`.
+        Mỗi cư dân được khử trùng lặp theo `userId` và chỉ nhận tối đa 1 thông báo mỗi lần gọi (gộp danh sách phòng `roomCodes[]` nếu cư trú ở nhiều phòng trong khu trọ).
+        - Nếu bỏ trống `residentUserIds`: hệ thống tự động lọc toàn bộ cư dân đang thiếu ít nhất 1 trường bắt buộc thuộc khu trọ `propertyId`.
+        - Nếu truyền `residentUserIds`: hệ thống xác minh **100%** các UUID này thực sự đang cư trú tại khu trọ `propertyId` (`ACTIVE`/`LIQUIDATING`, `leftAt IS NULL`). Nếu có bất kỳ UUID nào không hợp lệ (ngoài khu trọ, đã rời phòng hoặc không tồn tại), toàn bộ yêu cầu bị từ chối với `400 INVALID_RESIDENT_RECIPIENTS` (chống spam và Anti-IDOR).
+        - Nếu cư dân thuộc khu trọ nhưng đã bổ sung đầy đủ cả 5 trường, hệ thống tự động bỏ qua và liệt kê trong `skippedCompleteUserIds`.
+        - Ghi nhận `AuditLog` (`RESIDENCE_REMINDER_SENT`, không lưu PII CCCD). Không áp đặt cooldown 24h ở v1.
+      operationId: remindMissingResidenceInfo
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PropertyIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemindResidenceInfoRequest'
+            examples:
+              remindAllIncomplete:
+                summary: Nhắc tất cả cư dân còn thiếu thông tin trong khu trọ
+                value: {}
+              remindSpecificResidents:
+                summary: Nhắc một số cư dân cụ thể kèm lời nhắn
+                value:
+                  residentUserIds:
+                    - "bbbb2222-cccc-4ddd-8eee-ffff22222222"
+                  customMessage: "Vui lòng cập nhật trước 17h ngày 05/12 để chủ trọ nộp khai báo tạm trú."
+      responses:
+        '200':
+          description: Xử lý gửi nhắc nhở thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemindResidenceInfoResponse'
+              examples:
+                sentSuccess:
+                  value:
+                    propertyId: "33333333-4444-4555-8666-777777777777"
+                    sentCount: 1
+                    skippedCompleteCount: 0
+                    notifiedResidents:
+                      - userId: "bbbb2222-cccc-4ddd-8eee-ffff22222222"
+                        fullName: "Trần Thị Bình"
+                        roomCode: "P.101"
+                        roomCodes:
+                          - "P.101"
+                        missingFields:
+                          - idCardNumber
+                          - idCardIssuedDate
+                          - idCardIssuedPlace
+                    skippedCompleteUserIds: []
+        '400':
+          description: Dữ liệu đầu vào không hợp lệ hoặc danh sách người nhận chứa tài khoản ngoài khu trọ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+              examples:
+                validationError:
+                  summary: Sai định dạng UUID hoặc mảng rỗng
+                  value:
+                    success: false
+                    code: "VALIDATION_ERROR"
+                    message: "Dữ liệu đầu vào không hợp lệ"
+                    errors:
+                      residentUserIds:
+                        - "Danh sách cư dân cần nhắc phải có ít nhất 1 phần tử nếu được cung cấp"
+                    traceId: "9f3c7e20-6f29-4a12-9b11-123456789abc"
+                invalidResidentRecipients:
+                  summary: Chứa tài khoản không phải cư dân hiện tại của khu trọ
+                  value:
+                    success: false
+                    code: "INVALID_RESIDENT_RECIPIENTS"
+                    message: "Danh sách người nhận chứa tài khoản không phải cư dân hiện tại của khu trọ này"
+                    traceId: "9f3c7e20-6f29-4a12-9b11-123456789abd"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PropertyNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "JWT Access Token cấp từ API Login/Refresh gửi qua header `Authorization: Bearer <token>`."
+
+  parameters:
+    PropertyIdParam:
+      name: propertyId
+      in: path
+      required: true
+      description: Mã định danh UUID của khu trọ thuộc quyền sở hữu của Chủ trọ
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    ResidenceRole:
+      type: string
+      enum:
+        - CONTRACT_HOLDER
+        - CO_RESIDENT
+      description: Vai trò cư trú trong hợp đồng (`CONTRACT_HOLDER` = Chủ hợp đồng, `CO_RESIDENT` = Người ở cùng).
+
+    ResidenceContractStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - LIQUIDATING
+
+    ResidenceRequiredField:
+      type: string
+      enum:
+        - idCardNumber
+        - idCardIssuedDate
+        - idCardIssuedPlace
+        - dateOfBirth
+        - address
+      description: Một trong 5 trường nhân thân bắt buộc phục vụ khai báo tạm trú (`UC-37`).
+
+    ResidenceExportFormat:
+      type: string
+      enum:
+        - CSV
+        - XLSX
+      default: CSV
+
+    PropertyBasicInfo:
+      type: object
+      required:
+        - id
+        - name
+        - address
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 200
+        address:
+          type: string
+
+    ResidenceReportAppliedFilters:
+      type: object
+      required:
+        - roomIds
+        - residentUserIds
+        - newResidentsWithinDays
+        - onlyMissingData
+      properties:
+        roomIds:
+          type:
+            - array
+            - 'null'
+          items:
+            type: string
+            format: uuid
+        residentUserIds:
+          type:
+            - array
+            - 'null'
+          items:
+            type: string
+            format: uuid
+        newResidentsWithinDays:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          maximum: 3650
+        onlyMissingData:
+          type: boolean
+
+    MissingFieldBreakdown:
+      type: object
+      required:
+        - idCardNumber
+        - idCardIssuedDate
+        - idCardIssuedPlace
+        - dateOfBirth
+        - address
+      description: Số công dân duy nhất (`userId`) thiếu từng trường bắt buộc.
+      properties:
+        idCardNumber:
+          type: integer
+          minimum: 0
+        idCardIssuedDate:
+          type: integer
+          minimum: 0
+        idCardIssuedPlace:
+          type: integer
+          minimum: 0
+        dateOfBirth:
+          type: integer
+          minimum: 0
+        address:
+          type: integer
+          minimum: 0
+
+    ResidenceReportSummary:
+      type: object
+      required:
+        - totalRecords
+        - totalResidents
+        - completeCount
+        - missingCount
+        - missingFieldBreakdown
+      properties:
+        totalRecords:
+          type: integer
+          minimum: 0
+          description: Tổng số dòng bản ghi cư trú theo cặp `(roomId, userId)` trong `residents[]`.
+        totalResidents:
+          type: integer
+          minimum: 0
+          description: Tổng số công dân duy nhất theo `userId` (`totalResidents = completeCount + missingCount`).
+        completeCount:
+          type: integer
+          minimum: 0
+          description: Số công dân duy nhất đã đủ cả 5 trường nhân thân bắt buộc.
+        missingCount:
+          type: integer
+          minimum: 0
+          description: Số công dân duy nhất còn thiếu ít nhất 1 trường bắt buộc (bằng `missingRequiredData.missingCount`).
+        missingFieldBreakdown:
+          $ref: '#/components/schemas/MissingFieldBreakdown'
+
+    ResidenceReportItem:
+      type: object
+      required:
+        - userId
+        - contractId
+        - contractStatus
+        - roomId
+        - roomCode
+        - residentRole
+        - fullName
+        - phone
+        - dateOfBirth
+        - idCardNumber
+        - idCardIssuedDate
+        - idCardIssuedPlace
+        - address
+        - moveInDate
+        - missingFields
+        - isComplete
+      properties:
+        userId:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        contractStatus:
+          $ref: '#/components/schemas/ResidenceContractStatus'
+        roomId:
+          type: string
+          format: uuid
+        roomCode:
+          type: string
+          maxLength: 50
+        residentRole:
+          $ref: '#/components/schemas/ResidenceRole'
+        fullName:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          maxLength: 20
+        dateOfBirth:
+          type:
+            - string
+            - 'null'
+          format: date
+          description: Ngày sinh định dạng `YYYY-MM-DD` (hoặc `null` nếu chưa cập nhật).
+        idCardNumber:
+          type:
+            - string
+            - 'null'
+          maxLength: 20
+        idCardIssuedDate:
+          type:
+            - string
+            - 'null'
+          format: date
+          description: Ngày cấp CCCD định dạng `YYYY-MM-DD` (hoặc `null` nếu chưa cập nhật).
+        idCardIssuedPlace:
+          type:
+            - string
+            - 'null'
+          maxLength: 200
+        address:
+          type:
+            - string
+            - 'null'
+          description: Địa chỉ thường trú.
+        moveInDate:
+          type: string
+          format: date
+          description: Ngày bắt đầu cư trú theo lịch Việt Nam (`UTC+7`), định dạng `YYYY-MM-DD`.
+        missingFields:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResidenceRequiredField'
+        isComplete:
+          type: boolean
+
+    IncompleteResidentSummary:
+      type: object
+      required:
+        - userId
+        - roomId
+        - roomCode
+        - roomCodes
+        - residentRole
+        - fullName
+        - phone
+        - missingFields
+      description: Bản ghi cư dân thiếu hồ sơ đã khử trùng lặp theo `userId`.
+      properties:
+        userId:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+          description: Mã phòng đại diện đầu tiên (ưu tiên theo `roomCode ASC`).
+        roomCode:
+          type: string
+          description: Mã phòng đại diện (`roomCodes[0]`).
+        roomCodes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Toàn bộ mã phòng mà cư dân này đang cư trú trong khu trọ (sắp xếp `roomCode ASC`).
+        residentRole:
+          $ref: '#/components/schemas/ResidenceRole'
+        fullName:
+          type: string
+        phone:
+          type: string
+        missingFields:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ResidenceRequiredField'
+
+    MissingRequiredDataSummary:
+      type: object
+      required:
+        - missingCount
+        - incompleteResidents
+      properties:
+        missingCount:
+          type: integer
+          minimum: 0
+          description: Số công dân duy nhất (`userId`) đang thiếu ít nhất 1 trường bắt buộc.
+        incompleteResidents:
+          type: array
+          items:
+            $ref: '#/components/schemas/IncompleteResidentSummary'
+
+    ResidenceReportResponse:
+      type: object
+      required:
+        - property
+        - generatedAt
+        - filters
+        - summary
+        - residents
+        - missingRequiredData
+      properties:
+        property:
+          $ref: '#/components/schemas/PropertyBasicInfo'
+        generatedAt:
+          type: string
+          format: date-time
+        filters:
+          $ref: '#/components/schemas/ResidenceReportAppliedFilters'
+        summary:
+          $ref: '#/components/schemas/ResidenceReportSummary'
+        residents:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResidenceReportItem'
+        missingRequiredData:
+          $ref: '#/components/schemas/MissingRequiredDataSummary'
+
+    ExportResidenceReportRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        format:
+          $ref: '#/components/schemas/ResidenceExportFormat'
+        roomIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+          description: Tùy chọn lọc danh sách phòng cần xuất. Không truyền trường này để xuất toàn khu trọ; truyền mảng rỗng `[]` sẽ trả `400 VALIDATION_ERROR`.
+        residentUserIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+          description: Tùy chọn lọc danh sách cư dân cụ thể cần xuất. Không truyền trường này để xuất toàn khu trọ; truyền mảng rỗng `[]` sẽ trả `400 VALIDATION_ERROR`.
+        newResidentsWithinDays:
+          type: integer
+          minimum: 1
+          maximum: 3650
+          description: Tùy chọn chỉ xuất cư dân mới chuyển vào trong `N` ngày lịch Việt Nam (`UTC+7`) gần nhất.
+
+    RemindResidenceInfoRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        residentUserIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+          description: Danh sách UUID cư dân cần gửi nhắc nhở. Nếu bỏ trống (không truyền trường này), hệ thống tự động lọc toàn bộ cư dân đang thiếu thông tin thuộc khu trọ.
+        customMessage:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: Ghi chú bổ sung tùy chọn của Chủ trọ đính kèm trong nội dung thông báo.
+
+    NotifiedResidentItem:
+      type: object
+      required:
+        - userId
+        - fullName
+        - roomCode
+        - roomCodes
+        - missingFields
+      properties:
+        userId:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        roomCode:
+          type: string
+          description: Mã phòng đại diện (`roomCodes[0]`).
+        roomCodes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Toàn bộ mã phòng liên quan mà cư dân đang cư trú trong khu trọ.
+        missingFields:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ResidenceRequiredField'
+
+    RemindResidenceInfoResponse:
+      type: object
+      required:
+        - propertyId
+        - sentCount
+        - skippedCompleteCount
+        - notifiedResidents
+        - skippedCompleteUserIds
+      properties:
+        propertyId:
+          type: string
+          format: uuid
+        sentCount:
+          type: integer
+          minimum: 0
+        skippedCompleteCount:
+          type: integer
+          minimum: 0
+        notifiedResidents:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotifiedResidentItem'
+        skippedCompleteUserIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    ApiErrorResponse:
+      type: object
+      required:
+        - success
+        - code
+        - message
+        - traceId
+      properties:
+        success:
+          type: boolean
+          enum:
+            - false
+          example: false
+        code:
+          type: string
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          example: "Dữ liệu đầu vào không hợp lệ"
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        traceId:
+          type: string
+          format: uuid
+          example: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+  responses:
+    ValidationError:
+      description: Dữ liệu đầu vào hoặc tham số truy vấn không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "VALIDATION_ERROR"
+            message: "Dữ liệu đầu vào không hợp lệ"
+            errors:
+              propertyId:
+                - "Mã khu trọ phải là UUID hợp lệ"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    Unauthorized:
+      description: Chưa xác thực (thiếu, sai hoặc hết hạn Bearer JWT Token)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNAUTHORIZED"
+            message: "Cần access token"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    Forbidden:
+      description: Tài khoản bị khóa hoặc không có vai trò LANDLORD
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            wrongRole:
+              summary: Vai trò không phải LANDLORD
+              value:
+                success: false
+                code: "FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+            accountLocked:
+              summary: Tài khoản bị khóa
+              value:
+                success: false
+                code: "ACCOUNT_LOCKED"
+                message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f43"
+
+    PropertyNotFound:
+      description: Khu trọ không tồn tại hoặc không thuộc quyền sở hữu của Chủ trọ (Anti-IDOR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "PROPERTY_NOT_FOUND"
+            message: "Khu trọ không tồn tại hoặc bạn không có quyền truy cập"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    InternalError:
+      description: Lỗi máy chủ nội bộ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INTERNAL_ERROR"
+            message: "Lỗi hệ thống"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
