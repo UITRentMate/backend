@@ -134,6 +134,20 @@ describe('billing.util.ts — Proration (BR-17) & Phạt quá hạn 50k/ngày (U
     assert.throws(() => calculateProratedRent(-1000, 30, 10), RangeError);
   });
 
+  test('calculateProratedRent làm tròn chính xác các trường hợp chia lẻ (/ 30, / 31) và tránh sai số chia trước nhân sau', () => {
+    // Chia lẻ theo tháng 30 ngày
+    assert.equal(calculateProratedRent(1_000_000, 30, 1), 33_333);
+    assert.equal(calculateProratedRent(1_000_000, 30, 2), 66_667);
+
+    // Chia lẻ theo tháng 31 ngày
+    assert.equal(calculateProratedRent(3_000_000, 31, 1), 96_774);
+    assert.equal(calculateProratedRent(3_000_000, 31, 10), 967_742);
+
+    // Trường hợp biên làm tròn 0.5: (1_966_105 * 15) / 30 = 983_052.5 -> 983_053
+    // (Nếu chia trước (1_966_105 / 30) * 15 sẽ ra 983_052.4999999999 -> làm tròn sai xuống 983_052)
+    assert.equal(calculateProratedRent(1_966_105, 30, 15), 983_053);
+  });
+
   test('calculateOverdueDays & calculateDailyLateFee tính đúng 50k/ngày theo ngày dương lịch VN (UTC+7)', () => {
     // Hết hạn 23:59:59 ngày 03/11/2026 giờ VN (= 16:59:59Z 03/11/2026)
     const dueAt = new Date('2026-11-03T16:59:59.000Z');
@@ -147,5 +161,20 @@ describe('billing.util.ts — Proration (BR-17) & Phạt quá hạn 50k/ngày (U
     assert.equal(calculateOverdueDays(dueAt, paidOnDay7Morning), 4);
     assert.equal(calculateDailyLateFee(dueAt, paidOnDay7Morning), 200_000);
     assert.equal(BILLING_RULES.DAILY_LATE_FEE_VND, 50_000);
+  });
+
+  test('calculateOverdueDays xử lý đúng ranh giới cùng ngày VN (UTC+7) và nửa đêm 17:00:00Z', () => {
+    // (a) Quá hạn trong cùng một ngày dương lịch VN (12:00+07:00 -> 23:59:59.999+07:00 ngày 03/11/2026) -> 0 ngày
+    const dueAtNoonVn = new Date('2026-11-03T05:00:00.000Z');
+    const beforeMidnightVn = new Date('2026-11-03T16:59:59.999Z');
+    assert.equal(calculateOverdueDays(dueAtNoonVn, beforeMidnightVn), 0);
+    assert.equal(calculateDailyLateFee(dueAtNoonVn, beforeMidnightVn), 0);
+
+    // (b) Vượt ranh giới nửa đêm giờ VN (17:00:00Z = 00:00:00+07:00 ngày 04/11/2026) -> +1 ngày
+    const atMidnightVn = new Date('2026-11-03T17:00:00.000Z');
+    const dueAtEndOfDayVn = new Date('2026-11-03T16:59:59.000Z');
+    assert.equal(calculateOverdueDays(dueAtNoonVn, atMidnightVn), 1);
+    assert.equal(calculateOverdueDays(dueAtEndOfDayVn, atMidnightVn), 1);
+    assert.equal(calculateDailyLateFee(dueAtEndOfDayVn, atMidnightVn), 50_000);
   });
 });

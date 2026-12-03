@@ -27,10 +27,11 @@ paths:
       summary: Cập nhật thông tin hồ sơ cá nhân
       description: |
         Cập nhật một phần hoặc toàn bộ các trường được phép trong hồ sơ cá nhân của người dùng đang đăng nhập:
-        `fullName`, `phone`, `dateOfBirth`, `address`.
+        `fullName`, `phone`, `dateOfBirth`, `address`, `idCardNumber`, `idCardIssuedDate`, `idCardIssuedPlace`.
         - Không cho phép thay đổi hoặc truyền thêm các trường nhạy cảm/bất biến (`email`, `role`, `accountStatus`, `passwordHash`, `id`, ...); các trường lạ sẽ bị từ chối với `400 VALIDATION_ERROR`.
-        - `dateOfBirth` và `address` chấp nhận `null` để xóa dữ liệu hiện tại; `fullName` và `phone` không chấp nhận `null`.
+        - `dateOfBirth`, `address`, `idCardNumber`, `idCardIssuedDate`, `idCardIssuedPlace` chấp nhận `null` để xóa dữ liệu hiện tại; `fullName` và `phone` không chấp nhận `null`.
         - `dateOfBirth` phải đúng định dạng lịch `YYYY-MM-DD`, từ `1900-01-01` trở đi và đủ 16 tuổi tính đến ngày hiện tại (UTC).
+        - `idCardNumber` gồm đúng 9 hoặc 12 chữ số; `idCardIssuedDate` phải đúng định dạng lịch `YYYY-MM-DD`, từ `1970-01-01` đến không quá ngày hiện tại (UTC); `idCardIssuedPlace` từ 2 đến 200 ký tự.
       operationId: updateMyProfile
       security:
         - BearerAuth: []
@@ -190,6 +191,9 @@ components:
         - avatarUrl
         - dateOfBirth
         - address
+        - idCardNumber
+        - idCardIssuedDate
+        - idCardIssuedPlace
       properties:
         userId:
           type: string
@@ -231,6 +235,26 @@ components:
             - string
             - "null"
           example: "KTX Khu B ĐHQG, TP. Thủ Đức, TP.HCM"
+        idCardNumber:
+          type:
+            - string
+            - "null"
+          pattern: '^(\d{9}|\d{12})$'
+          example: "079201001234"
+          description: Số CCCD/CMND gồm 9 hoặc 12 chữ số hoặc null nếu chưa thiết lập
+        idCardIssuedDate:
+          type:
+            - string
+            - "null"
+          format: date
+          example: "2021-05-10"
+          description: Ngày cấp CCCD/CMND định dạng YYYY-MM-DD hoặc null nếu chưa thiết lập
+        idCardIssuedPlace:
+          type:
+            - string
+            - "null"
+          example: "Cục CSQLHC về TTXH"
+          description: Nơi cấp CCCD/CMND hoặc null nếu chưa thiết lập
 
     UpdateUserProfileRequest:
       type: object
@@ -264,6 +288,29 @@ components:
           maxLength: 500
           example: "123 Võ Văn Ngân, TP. Thủ Đức, TP.HCM"
           description: Địa chỉ liên hệ (1 đến 500 ký tự sau khi trim, không chấp nhận chuỗi rỗng/toàn khoảng trắng, truyền null để xóa)
+        idCardNumber:
+          type:
+            - string
+            - "null"
+          pattern: '^(\d{9}|\d{12})$'
+          example: "079201001234"
+          description: Số CCCD/CMND gồm đúng 9 hoặc 12 chữ số sau khi trim (truyền null để xóa)
+        idCardIssuedDate:
+          type:
+            - string
+            - "null"
+          format: date
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          example: "2021-05-10"
+          description: Ngày cấp CCCD/CMND hợp lệ định dạng YYYY-MM-DD, từ 1970-01-01 đến không quá ngày hiện tại (truyền null để xóa)
+        idCardIssuedPlace:
+          type:
+            - string
+            - "null"
+          minLength: 2
+          maxLength: 200
+          example: "Cục CSQLHC về TTXH"
+          description: Nơi cấp CCCD/CMND (2 đến 200 ký tự sau khi trim, truyền null để xóa)
 
     ChangePasswordRequest:
       type: object

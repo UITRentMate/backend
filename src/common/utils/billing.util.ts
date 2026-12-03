@@ -35,7 +35,7 @@ export function calculateProratedRent(
   if (activeDays === 0) return 0;
   if (activeDays === totalDaysInMonth) return Math.round(monthlyRent);
 
-  return Math.round((monthlyRent / totalDaysInMonth) * activeDays);
+  return Math.round((monthlyRent * activeDays) / totalDaysInMonth);
 }
 
 function getVietnamCalendarDayIndex(date: Date): number {

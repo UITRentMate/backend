@@ -343,6 +343,9 @@ components:
         - avatarUrl
         - dateOfBirth
         - address
+        - idCardNumber
+        - idCardIssuedDate
+        - idCardIssuedPlace
       properties:
         userId:
           type: string
@@ -383,6 +386,26 @@ components:
             - string
             - "null"
           example: "KTX Khu B ĐHQG, TP. Thủ Đức, TP.HCM"
+        idCardNumber:
+          type:
+            - string
+            - "null"
+          pattern: '^(\d{9}|\d{12})$'
+          example: "079201001234"
+          description: Số CCCD/CMND gồm 9 hoặc 12 chữ số hoặc null nếu chưa cập nhật
+        idCardIssuedDate:
+          type:
+            - string
+            - "null"
+          format: date
+          example: "2021-05-10"
+          description: Ngày cấp CCCD/CMND định dạng YYYY-MM-DD hoặc null nếu chưa cập nhật
+        idCardIssuedPlace:
+          type:
+            - string
+            - "null"
+          example: "Cục CSQLHC về TTXH"
+          description: Nơi cấp CCCD/CMND hoặc null nếu chưa cập nhật
 
     ApiErrorResponse:
       type: object
