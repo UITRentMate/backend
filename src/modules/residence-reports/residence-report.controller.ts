@@ -1,0 +1,93 @@
+import type { NextFunction, Request, Response } from 'express';
+import { ApiError } from '../../common/errors/api-error';
+import type { CurrentUser } from '../../common/middleware/require-role';
+import { ResidenceReportService } from './residence-report.service';
+import {
+  validateExportResidenceReportBody,
+  validatePropertyId,
+  validateRemindResidenceReportBody,
+  validateResidenceReportQuery,
+} from './residence-report.validation';
+
+function requireCurrentUser(res: Response): CurrentUser {
+  const currentUser = res.locals.currentUser;
+  if (!currentUser) {
+    throw new ApiError(401, 'UNAUTHORIZED', 'Cần access token');
+  }
+  return currentUser;
+}
+
+export class ResidenceReportController {
+  public static async getResidenceReport(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const currentUser = requireCurrentUser(res);
+      const propertyId = validatePropertyId(req.params.propertyId);
+      const query = validateResidenceReportQuery(req.query);
+      const result = await ResidenceReportService.getResidenceReport(
+        propertyId,
+        query,
+        currentUser,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async exportResidenceReport(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const currentUser = requireCurrentUser(res);
+      const propertyId = validatePropertyId(req.params.propertyId);
+      const input = validateExportResidenceReportBody(req.body);
+      const result = await ResidenceReportService.exportResidenceReport(
+        propertyId,
+        input,
+        currentUser,
+      );
+
+      res.setHeader('Content-Type', result.contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+      res.setHeader('Content-Length', String(result.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Export-Row-Count', String(result.rowCount));
+      res.setHeader('X-Export-Missing-Count', String(result.missingCount));
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        'Content-Disposition, X-Export-Row-Count, X-Export-Missing-Count',
+      );
+      res.status(200).send(result.buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async remindMissingResidenceInfo(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const currentUser = requireCurrentUser(res);
+      const propertyId = validatePropertyId(req.params.propertyId);
+      const input = validateRemindResidenceReportBody(req.body);
+      const result = await ResidenceReportService.remindMissingResidenceInfo(
+        propertyId,
+        input,
+        currentUser,
+      );
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+}
