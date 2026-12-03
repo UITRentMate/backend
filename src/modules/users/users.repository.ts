@@ -22,6 +22,9 @@ export const USER_PROFILE_SELECT = {
   avatarUrl: true,
   dateOfBirth: true,
   address: true,
+  idCardNumber: true,
+  idCardIssuedDate: true,
+  idCardIssuedPlace: true,
 } satisfies Prisma.UserSelect;
 
 /**
@@ -88,6 +91,13 @@ export class UsersRepository {
       ...(input.phone !== undefined ? { phone: input.phone } : {}),
       ...(input.dateOfBirth !== undefined ? { dateOfBirth: input.dateOfBirth } : {}),
       ...(input.address !== undefined ? { address: input.address } : {}),
+      ...(input.idCardNumber !== undefined ? { idCardNumber: input.idCardNumber } : {}),
+      ...(input.idCardIssuedDate !== undefined
+        ? { idCardIssuedDate: input.idCardIssuedDate }
+        : {}),
+      ...(input.idCardIssuedPlace !== undefined
+        ? { idCardIssuedPlace: input.idCardIssuedPlace }
+        : {}),
     };
 
     return tx.user.update({

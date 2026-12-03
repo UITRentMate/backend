@@ -37,6 +37,9 @@ function toUserProfileDTO(user: UserProfileRecord): UserProfileDTO {
     avatarUrl: user.avatarUrl ?? null,
     dateOfBirth: formatDateOnly(user.dateOfBirth),
     address: user.address ?? null,
+    idCardNumber: user.idCardNumber ?? null,
+    idCardIssuedDate: formatDateOnly(user.idCardIssuedDate),
+    idCardIssuedPlace: user.idCardIssuedPlace ?? null,
   };
 }
 

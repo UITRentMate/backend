@@ -23,6 +23,10 @@ model User {
   avatarCloudinaryPublicId String?   @map("avatar_cloudinary_public_id") @db.VarChar(255)
   dateOfBirth              DateTime? @map("date_of_birth") @db.Date
   address                  String?   @db.Text
+  idCardNumber             String?   @map("id_card_number") @db.VarChar(20)
+  idCardIssuedDate         DateTime? @map("id_card_issued_date") @db.Date
+  idCardIssuedPlace        String?   @map("id_card_issued_place") @db.VarChar(200)
+  hasBadDebt               Boolean   @default(false) @map("has_bad_debt")
   createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -39,9 +43,11 @@ model User {
   residentInvitationsReceived     ResidentInvitation[]  @relation("InvitedUser")
   residentInvitationsSent         ResidentInvitation[]  @relation("InvitedByUser")
   depositReceiptsConfirmed        DepositReceipt[]
+  meterReadingsRecorded           MeterReading[]
   paymentProofsSubmitted          InvoicePaymentProof[] @relation("PaymentProofSubmittedBy")
   paymentProofsConfirmed          InvoicePaymentProof[] @relation("PaymentProofConfirmedBy")
-  renewalRequests                 RenewalRequest[]
+  renewalRequests                 RenewalRequest[]      @relation("RenewalRequestedBy")
+  renewalRequestsResponded        RenewalRequest[]      @relation("RenewalRespondedBy")
   terminationNotices              TerminationNotice[]
   repairTicketsCreated            RepairTicket[]
   repairAttachmentsUploaded       RepairAttachment[]
@@ -136,10 +142,13 @@ model Room {
   depositRequired  Decimal  @map("deposit_required") @db.Decimal(14, 2)
   electricityRate  Decimal  @map("electricity_rate") @db.Decimal(12, 2)
   waterRate        Decimal  @map("water_rate") @db.Decimal(12, 2)
-  occupancyStatus  String   @map("occupancy_status") @db.VarChar(25)
-  visibilityStatus String   @map("visibility_status") @db.VarChar(25)
-  isArchived       Boolean  @default(false) @map("is_archived")
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  occupancyStatus  String    @map("occupancy_status") @db.VarChar(25)
+  visibilityStatus String    @map("visibility_status") @db.VarChar(25)
+  isArchived       Boolean   @default(false) @map("is_archived")
+  adminLocked      Boolean   @default(false) @map("admin_locked")
+  adminLockReason  String?   @map("admin_lock_reason") @db.Text
+  adminLockedAt    DateTime? @map("admin_locked_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   // Relations
   property            Property             @relation(fields: [propertyId], references: [id], onDelete: Restrict)
@@ -302,6 +311,7 @@ model Contract {
   acceptedAt         DateTime? @map("accepted_at") @db.Timestamptz(6)
   depositDeadlineAt  DateTime? @map("deposit_deadline_at") @db.Timestamptz(6)
   activatedAt        DateTime? @map("activated_at") @db.Timestamptz(6)
+  expiryNotifiedAt   DateTime? @map("expiry_notified_at") @db.Timestamptz(6)
 
   // Relations
   room                Room                 @relation(fields: [roomId], references: [id], onDelete: Restrict)
@@ -318,7 +328,9 @@ model Contract {
   renewalRequests     RenewalRequest[]
   terminationNotices  TerminationNotice[]
   liquidation         Liquidation?
+  complaints          Complaint[]
 
+  @@index([status, endDate])
   @@map("contracts")
 }
 
@@ -413,8 +425,15 @@ model Invoice {
   baseAmount       Decimal   @map("base_amount") @db.Decimal(14, 2)
   oldDebt          Decimal   @default(0) @map("old_debt") @db.Decimal(14, 2)
   totalAmount      Decimal   @map("total_amount") @db.Decimal(14, 2)
+  paidAmount       Decimal   @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  lateFee          Decimal   @default(0) @map("late_fee") @db.Decimal(14, 2)
+  isWaterEstimated Boolean   @default(false) @map("is_water_estimated")
+  cancelledReason  String?   @map("cancelled_reason") @db.Text
   dueAt            DateTime? @map("due_at") @db.Timestamptz(6)
   issuedAt         DateTime? @map("issued_at") @db.Timestamptz(6)
+  paidAt           DateTime? @map("paid_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
   contract           Contract              @relation(fields: [contractId], references: [id], onDelete: Restrict)
@@ -424,7 +443,10 @@ model Invoice {
   meterReadings      MeterReading[]
   paymentProofs      InvoicePaymentProof[]
   liquidation        Liquidation?
+  repairTicketsBilled RepairTicket[]
 
+  @@index([contractId, status])
+  @@index([status, dueAt])
   @@map("invoices")
 }
 
@@ -448,6 +470,7 @@ model InvoiceItem {
 model MeterReading {
   id            String   @id @default(uuid()) @db.Uuid
   invoiceId     String   @map("invoice_id") @db.Uuid
+  recordedById  String?  @map("recorded_by_id") @db.Uuid
   meterType     String   @map("meter_type") @db.VarChar(12)
   previousValue Decimal  @map("previous_value") @db.Decimal(12, 3)
   currentValue  Decimal  @map("current_value") @db.Decimal(12, 3)
@@ -456,8 +479,10 @@ model MeterReading {
   recordedAt    DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
 
   // Relations
-  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  invoice    Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  recordedBy User?   @relation(fields: [recordedById], references: [id], onDelete: SetNull)
 
+  @@unique([invoiceId, meterType])
   @@map("meter_readings")
 }
 
@@ -466,9 +491,11 @@ model InvoicePaymentProof {
   invoiceId       String    @map("invoice_id") @db.Uuid
   submittedById   String    @map("submitted_by_id") @db.Uuid
   amountReported  Decimal   @map("amount_reported") @db.Decimal(14, 2)
+  confirmedAmount Decimal?  @map("confirmed_amount") @db.Decimal(14, 2)
   proofUrl        String    @map("proof_url") @db.Text
   status          String    @db.VarChar(20)
   confirmedById   String?   @map("confirmed_by_id") @db.Uuid
+  submittedAt     DateTime  @default(now()) @map("submitted_at") @db.Timestamptz(6)
   reviewedAt      DateTime? @map("reviewed_at") @db.Timestamptz(6)
   rejectionReason String?   @map("rejection_reason") @db.Text
 
@@ -488,15 +515,20 @@ model RenewalRequest {
   id              String    @id @default(uuid()) @db.Uuid
   contractId      String    @map("contract_id") @db.Uuid
   requestedById   String    @map("requested_by_id") @db.Uuid
+  respondedById   String?   @map("responded_by_id") @db.Uuid
   proposedEndDate DateTime  @map("proposed_end_date") @db.Date
   proposedRent    Decimal?  @map("proposed_rent") @db.Decimal(14, 2)
+  note            String?   @db.Text
+  responseNote    String?   @map("response_note") @db.Text
   status          String    @db.VarChar(20)
   acceptedAt      DateTime? @map("accepted_at") @db.Timestamptz(6)
+  respondedAt     DateTime? @map("responded_at") @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   // Relations
   contract    Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
-  requestedBy User     @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+  requestedBy User     @relation("RenewalRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  respondedBy User?    @relation("RenewalRespondedBy", fields: [respondedById], references: [id], onDelete: SetNull)
 
   @@map("renewal_requests")
 }
@@ -508,7 +540,9 @@ model TerminationNotice {
   noticeDate     DateTime @map("notice_date") @db.Date
   plannedMoveout DateTime @map("planned_moveout") @db.Date
   reason         String?  @db.Text
+  isShortNotice  Boolean  @default(false) @map("is_short_notice")
   status         String   @db.VarChar(20)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   // Relations
   contract    Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
@@ -518,17 +552,24 @@ model TerminationNotice {
 }
 
 model Liquidation {
-  id               String    @id @default(uuid()) @db.Uuid
-  contractId       String    @unique @map("contract_id") @db.Uuid
-  invoiceId        String    @unique @map("invoice_id") @db.Uuid
-  actualMoveout    DateTime? @map("actual_moveout") @db.Date
-  depositCredit    Decimal   @map("deposit_credit") @db.Decimal(14, 2)
-  finalBalance     Decimal   @map("final_balance") @db.Decimal(14, 2)
-  status           String    @db.VarChar(25)
-  responseDeadline DateTime? @map("response_deadline") @db.Timestamptz(6)
-  inspectionUrl    String?   @map("inspection_url") @db.Text
-  unilateralReason String?   @map("unilateral_reason") @db.Text
-  finalizedAt      DateTime? @map("finalized_at") @db.Timestamptz(6)
+  id                 String    @id @default(uuid()) @db.Uuid
+  contractId         String    @unique @map("contract_id") @db.Uuid
+  invoiceId          String    @unique @map("invoice_id") @db.Uuid
+  actualMoveout      DateTime? @map("actual_moveout") @db.Date
+  depositCredit      Decimal   @map("deposit_credit") @db.Decimal(14, 2)
+  finalBalance       Decimal   @map("final_balance") @db.Decimal(14, 2)
+  status             String    @db.VarChar(40)
+  targetRoomStatus   String    @default("VACANT") @map("target_room_status") @db.VarChar(25)
+  responseDeadline   DateTime? @map("response_deadline") @db.Timestamptz(6)
+  inspectionUrl      String?   @map("inspection_url") @db.Text
+  unilateralReason   String?   @map("unilateral_reason") @db.Text
+  refundProofUrl     String?   @map("refund_proof_url") @db.Text
+  refundConfirmedAt  DateTime? @map("refund_confirmed_at") @db.Timestamptz(6)
+  disputeReason      String?   @map("dispute_reason") @db.Text
+  disputeEvidenceUrl String?   @map("dispute_evidence_url") @db.Text
+  finalizedAt        DateTime? @map("finalized_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
@@ -538,30 +579,33 @@ model Liquidation {
 }
 
 model RepairTicket {
-  id             String    @id @default(uuid()) @db.Uuid
-  propertyId     String    @map("property_id") @db.Uuid
-  roomId         String?   @map("room_id") @db.Uuid
-  createdById    String    @map("created_by_id") @db.Uuid
-  title          String    @db.VarChar(200)
-  description    String    @db.Text
-  priority       String    @default("MEDIUM") @db.VarChar(20)
-  status         String    @db.VarChar(28)
-  resolutionPlan String?   @map("resolution_plan") @db.Text
-  repairCost     Decimal?  @map("repair_cost") @db.Decimal(14, 2)
-  costBearer     String?   @map("cost_bearer") @db.VarChar(20)
-  scheduledAt    DateTime? @map("scheduled_at") @db.Timestamptz(6)
-  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
-  closedAt       DateTime? @map("closed_at") @db.Timestamptz(6)
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  id              String    @id @default(uuid()) @db.Uuid
+  propertyId      String    @map("property_id") @db.Uuid
+  roomId          String?   @map("room_id") @db.Uuid
+  createdById     String    @map("created_by_id") @db.Uuid
+  billedInvoiceId String?   @map("billed_invoice_id") @db.Uuid
+  title           String    @db.VarChar(200)
+  description     String    @db.Text
+  priority        String    @default("MEDIUM") @db.VarChar(20)
+  status          String    @db.VarChar(28)
+  resolutionPlan  String?   @map("resolution_plan") @db.Text
+  repairCost      Decimal?  @map("repair_cost") @db.Decimal(14, 2)
+  costBearer      String?   @map("cost_bearer") @db.VarChar(20)
+  scheduledAt     DateTime? @map("scheduled_at") @db.Timestamptz(6)
+  completedAt     DateTime? @map("completed_at") @db.Timestamptz(6)
+  closedAt        DateTime? @map("closed_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   // Relations
-  property    Property           @relation(fields: [propertyId], references: [id], onDelete: Restrict)
-  room        Room?              @relation(fields: [roomId], references: [id], onDelete: Restrict)
-  createdBy   User               @relation(fields: [createdById], references: [id], onDelete: Restrict)
-  attachments RepairAttachment[]
-  complaints  Complaint[]
+  property      Property           @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  room          Room?              @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  createdBy     User               @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  billedInvoice Invoice?           @relation(fields: [billedInvoiceId], references: [id], onDelete: SetNull)
+  attachments   RepairAttachment[]
+  complaints    Complaint[]
 
   @@index([propertyId, status])
+  @@index([billedInvoiceId])
   @@map("repair_tickets")
 }
 
@@ -623,25 +667,35 @@ model RoommateConnection {
 }
 
 model Complaint {
-  id             String   @id @default(uuid()) @db.Uuid
-  reporterId     String   @map("reporter_id") @db.Uuid
-  targetUserId   String?  @map("target_user_id") @db.Uuid
-  targetRoomId   String?  @map("target_room_id") @db.Uuid
-  originTicketId String?  @map("origin_ticket_id") @db.Uuid
-  reason         String   @db.VarChar(60)
-  evidenceUrl    String   @map("evidence_url") @db.Text
-  status         String   @db.VarChar(25)
-  handledById    String?  @map("handled_by_id") @db.Uuid
-  resolution     String?  @db.Text
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                     String   @id @default(uuid()) @db.Uuid
+  reporterId             String   @map("reporter_id") @db.Uuid
+  targetUserId           String?  @map("target_user_id") @db.Uuid
+  targetRoomId           String?  @map("target_room_id") @db.Uuid
+  originTicketId         String?  @map("origin_ticket_id") @db.Uuid
+  contractId             String?  @map("contract_id") @db.Uuid
+  subject                String   @default("Khiếu nại") @db.VarChar(150)
+  reason                 String   @db.VarChar(60)
+  description            String?  @db.Text
+  evidenceUrl            String?  @map("evidence_url") @db.Text
+  evidenceRequestMessage String?  @map("evidence_request_message") @db.Text
+  extraEvidenceUrl       String?  @map("extra_evidence_url") @db.Text
+  evidenceNote           String?  @map("evidence_note") @db.Text
+  status                 String   @db.VarChar(25)
+  handledById            String?  @map("handled_by_id") @db.Uuid
+  resolution             String?  @db.Text
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
   reporter     User          @relation("ComplaintReporter", fields: [reporterId], references: [id], onDelete: Restrict)
   targetUser   User?         @relation("ComplaintTargetUser", fields: [targetUserId], references: [id], onDelete: SetNull)
   targetRoom   Room?         @relation(fields: [targetRoomId], references: [id], onDelete: SetNull)
   originTicket RepairTicket? @relation(fields: [originTicketId], references: [id], onDelete: SetNull)
+  contract     Contract?     @relation(fields: [contractId], references: [id], onDelete: SetNull)
   handledBy    User?         @relation("ComplaintHandledBy", fields: [handledById], references: [id], onDelete: SetNull)
 
+  @@index([contractId, status])
+  @@index([status, createdAt(sort: Desc)])
   @@map("complaints")
 }
 
@@ -658,6 +712,9 @@ model AuditLog {
   // Relations
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
+  @@index([createdAt(sort: Desc)])
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt(sort: Desc)])
   @@map("audit_logs")
 }
 

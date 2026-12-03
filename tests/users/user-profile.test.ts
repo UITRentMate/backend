@@ -221,6 +221,9 @@ describe('users.service — getCurrentUser & updateCurrentUser', () => {
       avatarUrl: baseUser.avatarUrl,
       dateOfBirth: '2000-05-15',
       address: baseUser.address,
+      idCardNumber: null,
+      idCardIssuedDate: null,
+      idCardIssuedPlace: null,
     });
     assert.equal('passwordHash' in profile, false);
     assert.equal('avatarCloudinaryPublicId' in profile, false);
@@ -311,6 +314,9 @@ describe('HTTP GET /api/v1/users/me & PUT /api/v1/users/me', () => {
       avatarUrl: baseUser.avatarUrl,
       dateOfBirth: '2000-05-15',
       address: baseUser.address,
+      idCardNumber: null,
+      idCardIssuedDate: null,
+      idCardIssuedPlace: null,
     });
     assert.equal('passwordHash' in body, false);
     assert.equal('avatarCloudinaryPublicId' in body, false);
@@ -436,7 +442,47 @@ describe('HTTP GET /api/v1/users/me & PUT /api/v1/users/me', () => {
       avatarUrl: baseUser.avatarUrl,
       dateOfBirth: '1999-03-20',
       address: baseUser.address,
+      idCardNumber: null,
+      idCardIssuedDate: null,
+      idCardIssuedPlace: null,
     });
+  });
+
+  test('validateUpdateUserProfile accepts and validates CCCD fields for UC-37 residence reporting', () => {
+    const parsed = validateUpdateUserProfile({
+      idCardNumber: ' 079201001234 ',
+      idCardIssuedDate: '2021-05-10',
+      idCardIssuedPlace: ' Cục CSQLHC về TTXH ',
+    });
+    assert.equal(parsed.idCardNumber, '079201001234');
+    assert.ok(parsed.idCardIssuedDate instanceof Date);
+    assert.equal(parsed.idCardIssuedDate.toISOString(), '2021-05-10T00:00:00.000Z');
+    assert.equal(parsed.idCardIssuedPlace, 'Cục CSQLHC về TTXH');
+
+    const cleared = validateUpdateUserProfile({
+      idCardNumber: null,
+      idCardIssuedDate: null,
+      idCardIssuedPlace: null,
+    });
+    assert.deepEqual(cleared, {
+      idCardNumber: null,
+      idCardIssuedDate: null,
+      idCardIssuedPlace: null,
+    });
+
+    for (const invalidCccd of [
+      { idCardNumber: '12345' },
+      { idCardNumber: '07920100123A' },
+      { idCardIssuedDate: '1969-12-31' },
+      { idCardIssuedDate: getUtcDateOffsetYears(0, 2) },
+      { idCardIssuedPlace: 'A' },
+    ]) {
+      assert.throws(
+        () => validateUpdateUserProfile(invalidCccd),
+        (err: unknown) =>
+          err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
+      );
+    }
   });
 
   test('PUT /api/v1/users/me clears dateOfBirth and address when null is passed', async () => {

@@ -99,9 +99,12 @@ test('Live DB: GET & PUT /api/v1/users/me profile read, partial update, null cle
       avatarUrl: null,
       dateOfBirth: null,
       address: null,
+      idCardNumber: null,
+      idCardIssuedDate: null,
+      idCardIssuedPlace: null,
     });
 
-    // 2. PUT /api/v1/users/me updates fields cleanly
+    // 2. PUT /api/v1/users/me updates fields cleanly (including CCCD for UC-37)
     const putRes = await fetch(`${baseUrl}/api/v1/users/me`, {
       method: 'PUT',
       headers: {
@@ -112,6 +115,9 @@ test('Live DB: GET & PUT /api/v1/users/me profile read, partial update, null cle
         fullName: 'Nguyễn Văn Hồ Sơ',
         dateOfBirth: '2001-08-19',
         address: 'TP. Thủ Đức, TP.HCM',
+        idCardNumber: '079201001234',
+        idCardIssuedDate: '2021-05-10',
+        idCardIssuedPlace: 'Cục CSQLHC về TTXH',
       }),
     });
     assert.equal(putRes.status, 200);
@@ -119,6 +125,9 @@ test('Live DB: GET & PUT /api/v1/users/me profile read, partial update, null cle
     assert.equal(putBody.fullName, 'Nguyễn Văn Hồ Sơ');
     assert.equal(putBody.dateOfBirth, '2001-08-19');
     assert.equal(putBody.address, 'TP. Thủ Đức, TP.HCM');
+    assert.equal(putBody.idCardNumber, '079201001234');
+    assert.equal(putBody.idCardIssuedDate, '2021-05-10');
+    assert.equal(putBody.idCardIssuedPlace, 'Cục CSQLHC về TTXH');
 
     // 3. PUT /api/v1/users/me clears dateOfBirth & address with null
     const clearRes = await fetch(`${baseUrl}/api/v1/users/me`, {
