@@ -105,12 +105,36 @@ test('GET /contracts & GET /contracts/:contractId kiểm tra phân trang, Anti-I
     assert.equal(notFoundRes.status, 404);
     assert.equal((await notFoundRes.json()).code, 'NOT_FOUND');
 
-    stub(prisma.contract, 'findFirst', async () => makeContract({ status: 'ACTIVE', activatedAt: new Date() }));
+    // GET /contracts?status=RENEWED được chấp nhận (200)
+    const renewedList = await fetch(`${base}/contracts?status=RENEWED`, { headers: authHeader(tenantId) });
+    assert.equal(renewedList.status, 200);
+
+    stub(prisma.contract, 'findFirst', async () => makeContract({
+      status: 'ACTIVE',
+      activatedAt: new Date(),
+      tenant: { id: tenantId, fullName: 'Primary Tenant', avatarUrl: null },
+      contractResidents: [{ joinedAt: new Date(), user: { id: '550e8400-e29b-41d4-a716-446655440199', fullName: 'Co Res', avatarUrl: null } }],
+      depositReceipts: [{
+        id: 'rcpt-1',
+        amount: new Prisma.Decimal(3500000),
+        proofUrl: 'https://res.cloudinary.com/demo/r.png',
+        status: 'CONFIRMED',
+        submittedAt: new Date(),
+        confirmedById: landlordId,
+        confirmedAt: new Date(),
+        rejectionReason: null,
+      }],
+    }));
     const detailRes = await fetch(`${base}/contracts/${contractId}`, { headers: authHeader(tenantId) });
     assert.equal(detailRes.status, 200);
     const detailBody = await detailRes.json();
     assert.equal(detailBody.status, 'ACTIVE');
     assert.equal(detailBody.room.roomCode, 'P101');
+    assert.equal(detailBody.depositReceipts.length, 1);
+    assert.equal(detailBody.depositReceipts[0].amount, '3500000.00');
+    assert.equal(detailBody.residents.length, 2);
+    assert.equal(detailBody.residents[0].role, 'PRIMARY_TENANT');
+    assert.equal(detailBody.residents[1].role, 'CO_RESIDENT');
   });
 });
 
@@ -135,6 +159,21 @@ test('PUT, send, request-revision, accept kiểm tra trạng thái BR-12 và dep
       }),
     });
     assert.equal(badDates.status, 400);
+
+    // PUT validation: trùng feeName (case-insensitive) -> 400
+    const dupFee = await fetch(`${base}/contracts/${contractId}`, {
+      method: 'PUT',
+      headers: authHeader(landlordId),
+      body: JSON.stringify({
+        startDate: '2027-02-01',
+        endDate: '2027-08-01',
+        serviceFees: [
+          { feeName: 'Wifi', monthlyAmount: 100000 },
+          { feeName: '  wifi ', monthlyAmount: 150000 },
+        ],
+      }),
+    });
+    assert.equal(dupFee.status, 400);
 
     // PUT khi PENDING_TENANT_CONFIRMATION -> 409
     stub(prisma, '$transaction', async (work: any) =>
@@ -226,12 +265,7 @@ test('POST /handover validate 2 ảnh, rollback Cloudinary khi lỗi và PATCH /
     assert.equal(negRes.status, 400);
 
     // Upload thất bại ở ảnh thứ 2 -> 502 và xóa ảnh thứ 1
-    stub(prisma.contract, 'findFirst', async () => ({ roomId }));
-    stub(prisma, '$transaction', async (work: any) =>
-      work({
-        contract: { findUnique: async () => makeContract({ status: 'DEPOSIT_CONFIRMED' }) },
-      }),
-    );
+    stub(prisma.contract, 'findUnique', async () => makeContract({ status: 'DEPOSIT_CONFIRMED' }));
     const deletedPublicIds: string[] = [];
     let uploadCall = 0;
     stub(mediaService, 'uploadStream', async () => {
@@ -279,5 +313,99 @@ test('POST /handover validate 2 ảnh, rollback Cloudinary khi lỗi và PATCH /
     });
     assert.equal(missingHandoverRes.status, 409);
     assert.equal((await missingHandoverRes.json()).code, 'HANDOVER_RECORD_REQUIRED');
+
+    // Upload cả 2 ảnh thành công (pub-1, pub-2) nhưng DB transaction fail -> xóa đủ CẢ 2 ảnh
+    const deletedBoth: string[] = [];
+    let seq = 0;
+    stub(prisma.contract, 'findUnique', async () =>
+      makeContract({ status: 'DEPOSIT_CONFIRMED', room: { occupancyStatus: 'HELD', isArchived: false, adminLocked: false, property: { landlordId, status: 'ACTIVE' } }, tenant: { accountStatus: 'ACTIVE' } }),
+    );
+    stub(mediaService, 'uploadStream', async () => {
+      seq += 1;
+      return { publicId: `pub-${seq}`, secureUrl: `https://res.cloudinary.com/demo/${seq}.png`, width: 10, height: 10, format: 'png', bytes: 12 };
+    });
+    stub(mediaService, 'deleteResource', async (id: string) => {
+      deletedBoth.push(id);
+      return true;
+    });
+    stub(prisma, '$transaction', async () => {
+      throw new Error('DB connection lost');
+    });
+    const dbFailForm = new FormData();
+    dbFailForm.set('electricityE0', '10');
+    dbFailForm.set('waterW0', '5');
+    dbFailForm.set('electricPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'e.png');
+    dbFailForm.set('waterPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'w.png');
+    const dbFailRes = await fetch(`${base}/contracts/${contractId}/handover`, {
+      method: 'POST',
+      headers: authHeader(landlordId, false),
+      body: dbFailForm,
+    });
+    assert.equal(dbFailRes.status, 500);
+    assert.deepEqual(deletedBoth, ['pub-1', 'pub-2']);
+
+    // Magic bytes giả -> 400 INVALID_FILE_UPLOAD
+    const fakeForm = new FormData();
+    fakeForm.set('electricityE0', '10');
+    fakeForm.set('waterW0', '5');
+    fakeForm.set('electricPhoto', new Blob([Buffer.from('not-an-image')], { type: 'image/png' }), 'e.png');
+    fakeForm.set('waterPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'w.png');
+    const fakeRes = await fetch(`${base}/contracts/${contractId}/handover`, {
+      method: 'POST',
+      headers: authHeader(landlordId, false),
+      body: fakeForm,
+    });
+    assert.equal(fakeRes.status, 400);
+    assert.equal((await fakeRes.json()).code, 'INVALID_FILE_UPLOAD');
+
+    // /activate khi Room.adminLocked = true -> 409 ROOM_NOT_ELIGIBLE
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () =>
+            makeContract({
+              status: 'DEPOSIT_CONFIRMED',
+              acceptedAt: new Date(),
+              depositReceipts: [{ id: 'rcpt-1', status: 'CONFIRMED' }],
+              handoverRecord: { id: 'ho-1' },
+              room: { occupancyStatus: 'HELD', isArchived: false, adminLocked: true, property: { landlordId, status: 'ACTIVE' } },
+              tenant: { accountStatus: 'ACTIVE' },
+            }),
+        },
+      }),
+    );
+    const lockedRoomRes = await fetch(`${base}/contracts/${contractId}/activate`, {
+      method: 'PATCH',
+      headers: authHeader(landlordId),
+    });
+    assert.equal(lockedRoomRes.status, 409);
+    assert.equal((await lockedRoomRes.json()).code, 'ROOM_NOT_ELIGIBLE');
+
+    // /activate khi Tenant LOCKED -> 403 ACCOUNT_LOCKED
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () =>
+            makeContract({
+              status: 'DEPOSIT_CONFIRMED',
+              acceptedAt: new Date(),
+              depositReceipts: [{ id: 'rcpt-1', status: 'CONFIRMED' }],
+              handoverRecord: { id: 'ho-1' },
+              room: { occupancyStatus: 'HELD', isArchived: false, adminLocked: false, property: { landlordId, status: 'ACTIVE' } },
+              tenant: { accountStatus: 'LOCKED' },
+            }),
+        },
+      }),
+    );
+    const lockedTenantRes = await fetch(`${base}/contracts/${contractId}/activate`, {
+      method: 'PATCH',
+      headers: authHeader(landlordId),
+    });
+    assert.equal(lockedTenantRes.status, 403);
+    assert.equal((await lockedTenantRes.json()).code, 'ACCOUNT_LOCKED');
   });
 });

@@ -10,8 +10,19 @@ import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
 import { mediaService } from '../../src/modules/media/media.service';
 
-const isolatedDb = Boolean(process.env.RENTMATE_CONTRACT_TEST_DATABASE_URL)
-  && process.env.DATABASE_URL === process.env.RENTMATE_CONTRACT_TEST_DATABASE_URL;
+function isIsolatedTestDb(): boolean {
+  const dbUrl = process.env.DATABASE_URL;
+  const holdUrl = process.env.RENTMATE_CONTRACT_TEST_DATABASE_URL;
+  if (!dbUrl || !holdUrl || dbUrl !== holdUrl) return false;
+  try {
+    const dbName = new URL(dbUrl).pathname.replace(/^\//, '');
+    return /(_test|-test|^test)/i.test(dbName);
+  } catch {
+    return false;
+  }
+}
+
+const isolatedDb = isIsolatedTestDb();
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 
 test('PostgreSQL E2E: approve -> edit -> send -> revision -> resend -> accept -> deposit -> confirm -> handover -> activate & co-resident read-only', {
@@ -32,10 +43,15 @@ test('PostgreSQL E2E: approve -> edit -> send -> revision -> resend -> accept ->
       bytes: 12,
     };
   };
-  mediaService.deleteResource = async () => true;
-  t.after(() => {
+  const deletedPublicIds: string[] = [];
+  mediaService.deleteResource = async (publicId: string) => {
+    deletedPublicIds.push(publicId);
+    return true;
+  };
+  t.after(async () => {
     mediaService.uploadStream = originalUpload;
     mediaService.deleteResource = originalDelete;
+    await prisma.$disconnect();
   });
 
   const [landlord, tenant, coResident] = await Promise.all(['LANDLORD', 'TENANT', 'TENANT'].map((role) =>
@@ -169,18 +185,30 @@ test('PostgreSQL E2E: approve -> edit -> send -> revision -> resend -> accept ->
     assert.equal(activateEarly.status, 409);
     assert.equal((await activateEarly.json()).code, 'HANDOVER_RECORD_REQUIRED');
 
-    // 5. Record Handover E0/W0 -> Activate -> ACTIVE & Room = RENTED
-    const handoverForm = new FormData();
-    handoverForm.set('electricityE0', '123.450');
-    handoverForm.set('waterW0', '45.5');
-    handoverForm.set('electricPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'e0.png');
-    handoverForm.set('waterPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'w0.png');
-    const handoverRes = await fetch(`${base}/contracts/${contractId}/handover`, {
-      method: 'POST',
-      headers: auth(landlord.id, false),
-      body: handoverForm,
-    });
-    assert.equal(handoverRes.status, 201);
+    // 5. Concurrent Promise.all 2x POST /handover -> 1 thành công (201), 1 bị chặn (409) & xóa đủ 2 ảnh thua
+    const makeHandoverForm = () => {
+      const form = new FormData();
+      form.set('electricityE0', '123.450');
+      form.set('waterW0', '45.5');
+      form.set('electricPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'e0.png');
+      form.set('waterPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'w0.png');
+      return form;
+    };
+    const [h1, h2] = await Promise.all([
+      fetch(`${base}/contracts/${contractId}/handover`, {
+        method: 'POST',
+        headers: auth(landlord.id, false),
+        body: makeHandoverForm(),
+      }),
+      fetch(`${base}/contracts/${contractId}/handover`, {
+        method: 'POST',
+        headers: auth(landlord.id, false),
+        body: makeHandoverForm(),
+      }),
+    ]);
+    const handoverStatuses = [h1.status, h2.status].sort();
+    assert.deepEqual(handoverStatuses, [201, 409]);
+    assert.equal(deletedPublicIds.length, 2);
 
     const activateRes = await fetch(`${base}/contracts/${contractId}/activate`, {
       method: 'PATCH',
@@ -203,7 +231,28 @@ test('PostgreSQL E2E: approve -> edit -> send -> revision -> resend -> accept ->
 
     const coDetail = await fetch(`${base}/contracts/${contractId}`, { headers: auth(coResident.id) });
     assert.equal(coDetail.status, 200);
-    assert.equal((await coDetail.json()).handoverRecord.electricityE0, 123.45);
+    const coDetailBody = await coDetail.json();
+    assert.equal(coDetailBody.handoverRecord.electricityE0, 123.45);
+    assert.equal(coDetailBody.depositReceipts.length, 1);
+    assert.equal(coDetailBody.residents.length, 2);
+
+    const coRevision = await fetch(`${base}/contracts/${contractId}/request-revision`, {
+      method: 'PATCH',
+      headers: auth(coResident.id),
+      body: JSON.stringify({ note: 'Co-resident cannot request revision' }),
+    });
+    assert.equal(coRevision.status, 404);
+
+    // Co-resident rời phòng (leftAt != null) -> mất quyền GET /contracts và GET /contracts/:id
+    await prisma.contractResident.update({
+      where: { contractId_userId: { contractId, userId: coResident.id } },
+      data: { leftAt: new Date() },
+    });
+    const leftList = await fetch(`${base}/contracts`, { headers: auth(coResident.id) });
+    assert.equal(leftList.status, 200);
+    assert.equal((await leftList.json()).items.length, 0);
+    const leftDetail = await fetch(`${base}/contracts/${contractId}`, { headers: auth(coResident.id) });
+    assert.equal(leftDetail.status, 404);
 
     const coAccept = await fetch(`${base}/contracts/${contractId}/accept`, {
       method: 'PATCH',
@@ -225,7 +274,14 @@ test('PostgreSQL E2E: approve -> edit -> send -> revision -> resend -> accept ->
     assert.ok(activatedLog);
   } finally {
     await prisma.notification.deleteMany({ where: { recipientId: { in: [landlord.id, tenant.id, coResident.id] } } });
-    await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id, coResident.id] } } });
+    await prisma.auditLog.deleteMany({
+      where: {
+        OR: [
+          { actorId: { in: [landlord.id, tenant.id, coResident.id] } },
+          { entityType: 'CONTRACT', entityId: { in: await prisma.contract.findMany({ where: { roomId: room.id }, select: { id: true } }).then((rows) => rows.map((r) => r.id)) } },
+        ],
+      },
+    });
     await prisma.contractResident.deleteMany({ where: { userId: coResident.id } });
     await prisma.handoverRecord.deleteMany({ where: { contract: { roomId: room.id } } });
     await prisma.depositReceipt.deleteMany({ where: { contract: { roomId: room.id } } });

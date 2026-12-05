@@ -7,7 +7,8 @@ import {
 } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
-import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
+import { createNotificationsBatch } from '../../common/utils/notification.util';
+import { prisma } from '../../infrastructure/database/prisma';
 import { mediaService } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
 import {
@@ -229,6 +230,21 @@ export function updateContractDraft(
       throw invalidContractStatus('Chỉ có thể chỉnh sửa điều khoản khi hợp đồng đang ở trạng thái DRAFT');
     }
     const updated = await updateContractDraftTerms(tx, contractId, input);
+    await recordAuditLog(tx, {
+      actorId: landlordId,
+      entityType: 'CONTRACT',
+      entityId: contractId,
+      action: 'CONTRACT_DRAFT_UPDATED',
+      oldData: {
+        startDate: contract.startDate.toISOString().slice(0, 10),
+        endDate: contract.endDate.toISOString().slice(0, 10),
+      },
+      newData: {
+        startDate: input.startDate.toISOString().slice(0, 10),
+        endDate: input.endDate.toISOString().slice(0, 10),
+        serviceFeesCount: input.serviceFees.length,
+      },
+    });
     return mapToContract(updated);
   });
 }
@@ -375,10 +391,7 @@ export async function recordContractHandover(
   },
 ) {
   const actor: HoldActor = { id: landlordId, role: 'LANDLORD' };
-  const preCheckRoom = await findPrimaryContractRoom(input.contractId, actor);
-  if (!preCheckRoom) throw contractNotFound();
-
-  const preCheck = await withHoldTransaction(async (tx) => findLifecycleContract(tx, input.contractId));
+  const preCheck = await findLifecycleContract(prisma, input.contractId);
   if (!preCheck || preCheck.room.property.landlordId !== landlordId) throw contractNotFound();
   if (preCheck.status !== CONTRACT_STATUS.DEPOSIT_CONFIRMED) {
     throw invalidContractStatus('Chỉ có thể lập biên bản bàn giao khi hợp đồng ở trạng thái DEPOSIT_CONFIRMED');
@@ -422,13 +435,25 @@ export async function recordContractHandover(
       if (contract.handoverRecord) {
         throw new ApiError(409, 'HANDOVER_ALREADY_RECORDED', 'Hợp đồng này đã có biên bản bàn giao');
       }
-      return createHandoverRecord(tx, {
+      const created = await createHandoverRecord(tx, {
         contractId: input.contractId,
         electricityE0: input.electricityE0,
         waterW0: input.waterW0,
         electricPhotoUrl: uploads[0].secureUrl,
         waterPhotoUrl: uploads[1].secureUrl,
       });
+      await recordAuditLog(tx, {
+        actorId: landlordId,
+        entityType: 'CONTRACT',
+        entityId: input.contractId,
+        action: 'CONTRACT_HANDOVER_RECORDED',
+        newData: {
+          handoverId: created.id,
+          electricityE0: input.electricityE0.toNumber(),
+          waterW0: input.waterW0.toNumber(),
+        },
+      });
+      return created;
     });
     return mapToHandoverRecord(record);
   } catch (error) {
@@ -454,6 +479,18 @@ export function activateContract(landlordId: string, contractId: string) {
     }
     if (!contract.handoverRecord) {
       throw new ApiError(409, 'HANDOVER_RECORD_REQUIRED', 'Cần lập biên bản bàn giao trước khi kích hoạt hợp đồng');
+    }
+    if (
+      !contract.room.property
+      || contract.room.property.status !== 'ACTIVE'
+      || contract.room.isArchived
+      || contract.room.adminLocked
+      || contract.room.occupancyStatus !== 'HELD'
+    ) {
+      throw new ApiError(409, 'ROOM_NOT_ELIGIBLE', 'Phòng không còn đủ điều kiện kích hoạt hợp đồng');
+    }
+    if (contract.tenant.accountStatus !== 'ACTIVE') {
+      throw new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản người thuê đang bị khóa');
     }
     if (await findOtherOccupiedContract(tx, contract.roomId, contractId)) {
       throw new ApiError(409, 'ROOM_ALREADY_OCCUPIED', 'Phòng đang có hợp đồng hoạt động hoặc thanh lý khác');

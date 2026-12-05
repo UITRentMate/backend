@@ -20,7 +20,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [DRAFT, PENDING_TENANT_CONFIRMATION, AWAITING_DEPOSIT, DEPOSIT_CONFIRMED, ACTIVE, LIQUIDATING, TERMINATED, CANCELLED, EXPIRED]
+            enum: [DRAFT, PENDING_TENANT_CONFIRMATION, AWAITING_DEPOSIT, DEPOSIT_CONFIRMED, ACTIVE, RENEWED, LIQUIDATING, TERMINATED, CANCELLED, EXPIRED]
         - name: page
           in: query
           required: false
@@ -100,7 +100,7 @@ paths:
                     additionalProperties: false
                     properties:
                       feeName: { type: string, minLength: 1, maxLength: 100 }
-                      monthlyAmount: { type: number, minimum: 0 }
+                      monthlyAmount: { type: number, minimum: 0, maximum: 999999999999.99 }
       responses:
         '200':
           description: Hợp đồng đã cập nhật
@@ -636,7 +636,7 @@ components:
         endDate: { type: string, format: date }
         status:
           type: string
-          enum: [DRAFT, PENDING_TENANT_CONFIRMATION, AWAITING_DEPOSIT, DEPOSIT_CONFIRMED, ACTIVE, LIQUIDATING, TERMINATED, CANCELLED, EXPIRED]
+          enum: [DRAFT, PENDING_TENANT_CONFIRMATION, AWAITING_DEPOSIT, DEPOSIT_CONFIRMED, ACTIVE, RENEWED, LIQUIDATING, TERMINATED, CANCELLED, EXPIRED]
         rentSnapshot: { type: number }
         depositSnapshot: { type: number }
         electricityRate: { type: number }
@@ -667,7 +667,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/Contract'
         - type: object
-          required: [renewedFromId, pendingMoveout, depositCarried, tenantNote, acceptedAt, activatedAt, handoverRecord]
+          required: [renewedFromId, pendingMoveout, depositCarried, tenantNote, acceptedAt, activatedAt, handoverRecord, depositReceipts, residents, room]
           properties:
             renewedFromId: { type: [string, "null"], format: uuid }
             pendingMoveout: { type: boolean }
@@ -679,6 +679,31 @@ components:
               oneOf:
                 - $ref: '#/components/schemas/HandoverRecord'
                 - type: "null"
+            depositReceipts:
+              type: array
+              items:
+                type: object
+                required: [id, amount, proofUrl, status, submittedAt, confirmedById, confirmedAt, rejectionReason]
+                properties:
+                  id: { type: string, format: uuid }
+                  amount: { type: string, pattern: '^[0-9]{1,12}\.[0-9]{2}$' }
+                  proofUrl: { type: string, format: uri }
+                  status: { type: string, enum: [PENDING, CONFIRMED, REJECTED] }
+                  submittedAt: { type: string, format: date-time }
+                  confirmedById: { type: [string, "null"], format: uuid }
+                  confirmedAt: { type: [string, "null"], format: date-time }
+                  rejectionReason: { type: [string, "null"] }
+            residents:
+              type: array
+              items:
+                type: object
+                required: [id, fullName, avatarUrl, role, joinedAt]
+                properties:
+                  id: { type: string, format: uuid }
+                  fullName: { type: string }
+                  avatarUrl: { type: [string, "null"] }
+                  role: { type: string, enum: [PRIMARY_TENANT, CO_RESIDENT] }
+                  joinedAt: { type: [string, "null"], format: date-time }
             room:
               type: object
               required: [id, roomCode, property]

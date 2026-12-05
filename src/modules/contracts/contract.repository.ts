@@ -10,6 +10,28 @@ const serviceFees = {
 const contractDetailInclude = {
   ...serviceFees,
   handoverRecord: true,
+  depositReceipts: {
+    select: {
+      id: true,
+      amount: true,
+      proofUrl: true,
+      status: true,
+      submittedAt: true,
+      confirmedById: true,
+      confirmedAt: true,
+      rejectionReason: true,
+    },
+    orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+  },
+  tenant: { select: { id: true, fullName: true, avatarUrl: true } },
+  contractResidents: {
+    where: { leftAt: null },
+    select: {
+      joinedAt: true,
+      user: { select: { id: true, fullName: true, avatarUrl: true } },
+    },
+    orderBy: [{ joinedAt: 'asc' }],
+  },
   room: {
     select: {
       id: true,
@@ -169,13 +191,21 @@ export function findPrimaryContractRoom(
   });
 }
 
-export function findLifecycleContract(tx: Prisma.TransactionClient, id: string) {
+export function findLifecycleContract(tx: Prisma.TransactionClient | typeof prisma, id: string) {
   return tx.contract.findUnique({
     where: { id },
     include: {
       ...serviceFees,
       handoverRecord: true,
-      room: { select: { property: { select: { landlordId: true } } } },
+      tenant: { select: { accountStatus: true } },
+      room: {
+        select: {
+          occupancyStatus: true,
+          isArchived: true,
+          adminLocked: true,
+          property: { select: { landlordId: true, status: true } },
+        },
+      },
       depositReceipts: {
         where: { status: { in: [DEPOSIT_RECEIPT_STATUS.PENDING, DEPOSIT_RECEIPT_STATUS.CONFIRMED] } },
         select: { id: true, status: true },

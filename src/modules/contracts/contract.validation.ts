@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import multer from 'multer';
 import { z } from 'zod';
 
+import { CONTRACT_RENEWED_STATUS } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS, type ContractStatus } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { validateUploadedImageFile } from '../../common/utils/cloudinary.util';
@@ -64,7 +65,10 @@ export function validateCancelContractHold(contractId: unknown, body: unknown) {
   return { contractId: validId, reason: input.data.reason };
 }
 
-const contractStatusValues = Object.values(CONTRACT_STATUS) as [ContractStatus, ...ContractStatus[]];
+const contractStatusValues = [
+  CONTRACT_RENEWED_STATUS,
+  ...Object.values(CONTRACT_STATUS),
+] as const;
 const listContractsQuerySchema = z.strictObject({
   status: z.enum(contractStatusValues).optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -102,6 +106,16 @@ export function validateUpdateContractDraft(contractId: unknown, body: unknown) 
     throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày kết thúc phải sau ngày bắt đầu ít nhất 1 tháng', {
       endDate: ['Ngày kết thúc phải sau ngày bắt đầu ít nhất 1 tháng'],
     });
+  }
+  const seenFees = new Set<string>();
+  for (const fee of parsed.data.serviceFees) {
+    const normalized = fee.feeName.trim().toLowerCase();
+    if (seenFees.has(normalized)) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Tên phí dịch vụ không được trùng lặp', {
+        serviceFees: [`Phí dịch vụ "${fee.feeName}" bị trùng lặp`],
+      });
+    }
+    seenFees.add(normalized);
   }
   return {
     contractId: validId,

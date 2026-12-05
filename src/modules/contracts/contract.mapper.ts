@@ -36,6 +36,25 @@ export function mapToContract(contract: ContractWithFees) {
 }
 
 export function mapToContractDetail(contract: ContractDetailRecord) {
+  const residents = [
+    ...(contract.tenant
+      ? [{
+          id: contract.tenant.id,
+          fullName: contract.tenant.fullName,
+          avatarUrl: contract.tenant.avatarUrl,
+          role: 'PRIMARY_TENANT' as const,
+          joinedAt: contract.acceptedAt?.toISOString() ?? null,
+        }]
+      : []),
+    ...(contract.contractResidents ?? []).map((resident) => ({
+      id: resident.user.id,
+      fullName: resident.user.fullName,
+      avatarUrl: resident.user.avatarUrl,
+      role: 'CO_RESIDENT' as const,
+      joinedAt: resident.joinedAt.toISOString(),
+    })),
+  ];
+
   return {
     ...mapToContract(contract),
     renewedFromId: contract.renewedFromId,
@@ -45,6 +64,17 @@ export function mapToContractDetail(contract: ContractDetailRecord) {
     acceptedAt: contract.acceptedAt?.toISOString() ?? null,
     activatedAt: contract.activatedAt?.toISOString() ?? null,
     handoverRecord: contract.handoverRecord ? mapToHandoverRecord(contract.handoverRecord) : null,
+    depositReceipts: (contract.depositReceipts ?? []).map((receipt) => ({
+      id: receipt.id,
+      amount: receipt.amount.toFixed(2),
+      proofUrl: receipt.proofUrl,
+      status: receipt.status,
+      submittedAt: receipt.submittedAt.toISOString(),
+      confirmedById: receipt.confirmedById,
+      confirmedAt: receipt.confirmedAt?.toISOString() ?? null,
+      rejectionReason: receipt.rejectionReason,
+    })),
+    residents,
     room: contract.room
       ? {
           id: contract.room.id,
