@@ -22,6 +22,7 @@ export async function lockHoldRoom(tx: Prisma.TransactionClient, roomId: string)
   await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${roomId}::uuid FOR UPDATE`;
 }
 
+/** Đọc lại hợp đồng sau khi khóa để sử dụng trạng thái mới nhất. */
 export async function lockHoldContract(tx: Prisma.TransactionClient, contractId: string) {
   await tx.$queryRaw`SELECT id FROM contracts WHERE id = ${contractId}::uuid FOR UPDATE`;
 }

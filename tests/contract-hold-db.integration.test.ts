@@ -161,4 +161,16 @@ test('PostgreSQL: duyệt đồng thời, đóng băng giá, hủy và hết h�
     entityId: last.body.contract.id, action: 'CONTRACT_HOLD_EXPIRED',
   } }), 1);
   assert.equal(await roomIsDiscoverable(), true);
+
+  const overdueRequest = await prisma.rentalRequest.create({ data: {
+    roomId: room.id, tenantId: contract.tenantId, desiredStartDate: new Date('2099-08-31'), status: 'PENDING',
+  } });
+  const overdue = await approve(overdueRequest.id);
+  assert.equal(overdue.status, 200);
+  await prisma.contract.update({ where: { id: overdue.body.contract.id }, data: { holdExpiresAt: new Date(Date.now() - 1000) } });
+  const overdueCancellation = await cancel(overdue.body.contract.id);
+  assert.equal(overdueCancellation.status, 409);
+  assert.equal(overdueCancellation.body.code, 'INVALID_CONTRACT_STATUS');
+  assert.equal((await prisma.contract.findUniqueOrThrow({ where: { id: overdue.body.contract.id } })).status, 'EXPIRED');
+  assert.equal((await prisma.room.findUniqueOrThrow({ where: { id: room.id } })).occupancyStatus, 'VACANT');
 });

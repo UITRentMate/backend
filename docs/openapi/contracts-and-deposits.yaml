@@ -38,7 +38,7 @@ paths:
                 allOf:
                   - $ref: '#/components/schemas/Contract'
                   - properties:
-                      status: { const: CANCELLED }
+                      status: { type: string, enum: [CANCELLED] }
         '400':
           $ref: './rental-requests.yaml#/components/responses/ValidationError'
         '401':

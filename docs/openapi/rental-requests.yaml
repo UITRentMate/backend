@@ -3,17 +3,11 @@ info:
   title: RentMate — Rental Requests API Specification
   version: 1.0.0
   description: |
-    Tài liệu đặc tả API (OpenAPI 3.1 Contract) cho phân hệ **Yêu cầu thuê phòng (BE-P2-06 / Issue #19)** thuộc nền tảng RentMate.
-    Bao gồm các endpoint gửi yêu cầu thuê phòng công khai, xem danh sách, xem chi tiết và chủ trọ từ chối yêu cầu.
+    Tài liệu đặc tả API (OpenAPI 3.1 Contract) cho phân hệ **Yêu cầu thuê phòng (BE-P2-06 / BE-P3-04)** thuộc nền tảng RentMate.
+    Bao gồm gửi, xem, duyệt và từ chối yêu cầu thuê. Khi duyệt, phòng được giữ chỗ và hợp đồng nháp được tạo.
 
-    ### Vòng đời trạng thái (State Machine):
-    ```text
-    PENDING ──► REJECTED (Chỉ chủ trọ sở hữu phòng được phép từ chối kèm lý do)
-    ```
-    - Trong Phase 2, chỉ cho phép chuyển trạng thái `PENDING -> REJECTED`.
-    - Trạng thái `PENDING` được giữ nguyên cho tới khi có thao tác từ chối hợp lệ hoặc xử lý ở phase sau.
-    - Loại trừ rõ ràng khỏi Phase 2: Phê duyệt (`/approve`), giữ phòng (`HELD`), hợp đồng, đặt cọc và các nghiệp vụ tài chính.
-    - Tạo hoặc từ chối yêu cầu thuê **không thay đổi** `Room.occupancyStatus` và không đồng nghĩa với giữ phòng.
+    ### Vòng đời trạng thái
+    Yêu cầu PENDING có thể chuyển sang APPROVED hoặc REJECTED bởi chủ trọ sở hữu phòng.
 
     ### Rào chắn bảo mật & Phân quyền (Data Scopes):
     - **Người thuê (`TENANT`):** Chỉ được gửi yêu cầu cho phòng công khai (`VACANT`, `VISIBLE`, `isArchived=false`, `Property.status=ACTIVE`, `Landlord.accountStatus=ACTIVE`); chỉ xem được danh sách và chi tiết yêu cầu do chính mình tạo (`tenantId`).
@@ -255,13 +249,13 @@ paths:
                 required: [rentalRequestId, status, reviewedAt, contract]
                 properties:
                   rentalRequestId: { type: string, format: uuid }
-                  status: { const: APPROVED }
+                  status: { type: string, enum: [APPROVED] }
                   reviewedAt: { type: string, format: date-time }
                   contract:
                     allOf:
                       - $ref: './contracts-and-deposits.yaml#/components/schemas/Contract'
                       - properties:
-                          status: { const: DRAFT }
+                          status: { type: string, enum: [DRAFT] }
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':

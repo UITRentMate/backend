@@ -62,6 +62,7 @@ export class RentalRequestRepository {
         occupancyStatus: 'VACANT',
         visibilityStatus: 'VISIBLE',
         isArchived: false,
+        adminLocked: false,
         property: {
           status: 'ACTIVE',
           landlord: {
@@ -71,6 +72,8 @@ export class RentalRequestRepository {
       },
       select: {
         id: true,
+        roomCode: true,
+        property: { select: { name: true, landlordId: true } },
       },
     });
   }
@@ -317,9 +320,10 @@ export class RentalRequestRepository {
     requestId: string,
     landlordId: string,
     reason: string,
+    tx: Prisma.TransactionClient,
   ) {
     const now = new Date();
-    const result = await prisma.rentalRequest.updateMany({
+    const result = await tx.rentalRequest.updateManyAndReturn({
       where: {
         id: requestId,
         status: 'PENDING',
@@ -334,8 +338,9 @@ export class RentalRequestRepository {
         rejectionReason: reason,
         reviewedAt: now,
       },
+      select: { tenantId: true },
     });
 
-    return { count: result.count, reviewedAt: now };
+    return { count: result.length, tenantId: result[0]?.tenantId, reviewedAt: now };
   }
 }

@@ -22,12 +22,26 @@ import type {
   RejectRentalRequestResponse,
 } from './rental-request.types';
 
+function isSerializationConflict(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) {
+    return false;
+  }
+  if (error.code === 'P2034') {
+    return true;
+  }
+  if (error.code === 'P2010' && 'meta' in error && error.meta && typeof error.meta === 'object') {
+    return (error.meta as { code?: unknown }).code === '40001';
+  }
+  return false;
+}
+
 async function withSerializableRetry<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const MAX_RETRY = 5;
+  for (let attempt = 0; attempt < MAX_RETRY; attempt++) {
     try {
       return await withHoldTransaction(work, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'P2034') || attempt === 2) {
+      if (!isSerializationConflict(error) || attempt === MAX_RETRY - 1) {
         throw error;
       }
     }
@@ -61,7 +75,7 @@ export class RentalRequestService {
         if (!request || request.roomId !== roomId) throw notFound;
         if (request.status !== 'PENDING') throw invalidStatus;
         const { room } = request;
-        if (room.occupancyStatus !== 'VACANT' || room.isArchived || room.property.status !== 'ACTIVE'
+        if (room.occupancyStatus !== 'VACANT' || room.isArchived || room.adminLocked || room.property.status !== 'ACTIVE'
           || await findLiveContract(tx, roomId)) throw unavailable;
 
         const now = new Date();
@@ -159,7 +173,7 @@ export class RentalRequestService {
         }
 
         // 3. Tạo yêu cầu thuê
-        return await RentalRequestRepository.createRentalRequest(
+        const request = await RentalRequestRepository.createRentalRequest(
           {
             roomId: input.roomId,
             tenantId,
@@ -169,6 +183,18 @@ export class RentalRequestService {
           },
           tx,
         );
+        await createNotification(tx, {
+          recipientId: eligibleRoom.property.landlordId,
+          title: 'Có yêu cầu thuê phòng mới',
+          eventType: NOTIFICATION_EVENT_TYPE.RENTAL_REQUEST_CREATED,
+          payload: {
+            content: `Có yêu cầu thuê phòng ${eligibleRoom.roomCode} tại ${eligibleRoom.property.name}.`,
+            actionUrl: `/rental-requests/${request.id}`,
+            relatedEntityType: 'RENTAL_REQUEST',
+            relatedEntityId: request.id,
+          },
+        });
+        return request;
       });
 
       return mapToRentalRequestCreated(created);
@@ -227,7 +253,12 @@ export class RentalRequestService {
       );
     }
 
-    await expireHoldForRoom(detail.roomId);
+    const expired = await expireHoldForRoom(detail.roomId);
+    if (expired) {
+      const refreshed = await RentalRequestRepository.findDetailById(requestId, currentUser);
+      if (!refreshed) throw new ApiError(404, 'RENTAL_REQUEST_NOT_FOUND', 'Yêu cầu thuê không tồn tại hoặc bạn không có quyền truy cập');
+      return mapToRentalRequestDetail(refreshed);
+    }
     return mapToRentalRequestDetail(detail);
   }
 
@@ -239,11 +270,18 @@ export class RentalRequestService {
     requestId: string,
     input: RejectRentalRequestInput,
   ): Promise<RejectRentalRequestResponse> {
-    const result = await RentalRequestRepository.rejectPendingRequest(
-      requestId,
-      landlordId,
-      input.reason,
-    );
+    const result = await withHoldTransaction(async (tx) => {
+      const updated = await RentalRequestRepository.rejectPendingRequest(requestId, landlordId, input.reason, tx);
+      if (updated.tenantId) {
+        await createNotification(tx, {
+          recipientId: updated.tenantId,
+          title: 'Yêu cầu thuê phòng đã bị từ chối',
+          eventType: NOTIFICATION_EVENT_TYPE.RENTAL_REQUEST_REJECTED,
+          payload: { content: input.reason, actionUrl: `/rental-requests/${requestId}`, relatedEntityType: 'RENTAL_REQUEST', relatedEntityId: requestId },
+        });
+      }
+      return updated;
+    });
 
     if (result.count === 0) {
       // Kiểm tra nguyên nhân cập nhật thất bại
