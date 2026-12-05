@@ -47,7 +47,7 @@ export function validateRenewalParams(contractId: unknown, renewalId: unknown) {
 
 const createRenewalSchema = z.strictObject({
   proposedEndDate: dateStringSchema,
-  proposedRent: z.number().finite().positive().max(999999999999.99).optional(),
+  proposedRent: z.number().finite().min(0.01).max(999999999999.99).optional(),
   note: z.string().trim().min(1).max(1000).optional(),
 });
 

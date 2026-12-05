@@ -56,7 +56,7 @@ paths:
               additionalProperties: false
               properties:
                 proposedEndDate: { type: string, format: date }
-                proposedRent: { type: number, exclusiveMinimum: 0 }
+                proposedRent: { type: number, minimum: 0.01 }
                 note: { type: string, minLength: 1, maxLength: 1000 }
       responses:
         '201':
@@ -126,7 +126,7 @@ paths:
                     $ref: '#/components/schemas/RenewalRequest'
                   newContract:
                     oneOf:
-                      - $ref: './contracts-and-deposits.yaml#/components/schemas/Contract'
+                      - $ref: '#/components/schemas/RenewedContract'
                       - type: "null"
         '400':
           $ref: './rental-requests.yaml#/components/responses/ValidationError'
@@ -205,6 +205,14 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    RenewedContract:
+      allOf:
+        - $ref: './contracts-and-deposits.yaml#/components/schemas/Contract'
+        - type: object
+          required: [renewedFromId, depositCarried]
+          properties:
+            renewedFromId: { type: string, format: uuid }
+            depositCarried: { type: number }
     RenewalRequest:
       type: object
       required: [id, contractId, requestedById, respondedById, proposedEndDate, proposedRent, note, responseNote, status, acceptedAt, respondedAt, createdAt]

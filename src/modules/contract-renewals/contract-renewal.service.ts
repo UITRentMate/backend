@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { AUDIT_ACTION, AUDIT_ENTITY_TYPE } from '../../common/constants/admin-complaint.constants';
 import {
   CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE, CONTRACT_LIFECYCLE_RULES,
   CONTRACT_RENEWED_STATUS, RENEWAL_STATUS,
@@ -17,7 +18,8 @@ import {
   closeOldContractResidents, createRenewalProposal, createRenewedActiveContract,
   findActiveContractForExpiryTx, findContractForRenewalTx, findContractRoomForRenewal,
   findContractScopeWithCoResident, findExpiredActiveContracts, findExpiringSoonActiveContracts,
-  findRenewalById, findRenewalHistory, markContractRenewed, updateRenewalStatus,
+  findRenewalById, findRenewalHistory, markContractExpired, markContractExpiryNotified,
+  markContractRenewed, updateRenewalStatus,
 } from './contract-renewal.repository';
 
 function contractNotFound() {
@@ -65,6 +67,7 @@ function assertAccountsAndContractEligible(
 export async function listContractRenewals(actor: HoldActor, contractId: string) {
   const scoped = await findContractScopeWithCoResident(contractId, actor);
   if (!scoped) throw contractNotFound();
+  await syncExpiredAndExpiringContracts(new Date(), { contractId });
   const items = await findRenewalHistory(contractId);
   return { items: items.map(mapToRenewalRequest) };
 }
@@ -80,7 +83,6 @@ export async function createContractRenewal(
 ) {
   const preRoom = await findContractRoomForRenewal(input.contractId, actor);
   if (!preRoom) throw contractNotFound();
-  await syncExpiredAndExpiringContracts(new Date(), { contractId: input.contractId });
 
   try {
     const created = await withHoldTransaction(async (tx) => {
@@ -155,9 +157,9 @@ export async function respondContractRenewal(
 ) {
   const preRoom = await findContractRoomForRenewal(input.contractId, actor);
   if (!preRoom) throw contractNotFound();
-  await syncExpiredAndExpiringContracts(new Date(), { contractId: input.contractId });
 
-  return withHoldTransaction(async (tx) => {
+  try {
+    return await withHoldTransaction(async (tx) => {
     const room = await findContractRoomForRenewal(input.contractId, actor, tx);
     if (!room) throw contractNotFound();
     await lockHoldRoom(tx, room.roomId);
@@ -173,11 +175,11 @@ export async function respondContractRenewal(
 
     const renewal = await findRenewalById(input.renewalId, tx);
     if (!renewal || renewal.contractId !== input.contractId) throw renewalNotFound();
-    if (renewal.status !== RENEWAL_STATUS.PENDING) {
-      throw new ApiError(409, 'INVALID_RENEWAL_STATUS', 'Đề xuất gia hạn này đã được xử lý');
-    }
     if (renewal.requestedById === actor.id) {
       throw new ApiError(403, 'FORBIDDEN', 'Người đề xuất không thể tự phản hồi yêu cầu gia hạn của chính mình');
+    }
+    if (renewal.status !== RENEWAL_STATUS.PENDING) {
+      throw new ApiError(409, 'INVALID_RENEWAL_STATUS', 'Đề xuất gia hạn này đã được xử lý');
     }
 
     assertAccountsAndContractEligible(contract);
@@ -220,6 +222,11 @@ export async function respondContractRenewal(
     const todayUtc7 = getTodayUtc7Date(now);
     const dayAfterOldEnd = addDaysUtc(contract.endDate, 1);
     const nextStartDate = todayUtc7 > dayAfterOldEnd ? todayUtc7 : dayAfterOldEnd;
+    if (renewal.proposedEndDate <= nextStartDate || renewal.proposedEndDate < addOneMonthUtc(nextStartDate)) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày kết thúc gia hạn phải sau ngày bắt đầu hợp đồng mới ít nhất 1 tháng', {
+        proposedEndDate: ['Ngày kết thúc gia hạn phải sau ngày bắt đầu hợp đồng mới ít nhất 1 tháng'],
+      });
+    }
     const residentUserIds = contract.contractResidents.map((r) => r.userId);
 
     await closeOldContractResidents(tx, contract.id, now);
@@ -242,9 +249,9 @@ export async function respondContractRenewal(
 
     await recordAuditLog(tx, {
       actorId: actor.id,
-      entityType: 'CONTRACT',
+      entityType: AUDIT_ENTITY_TYPE.CONTRACT,
       entityId: contract.id,
-      action: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.RENEWAL_ACCEPTED,
+      action: AUDIT_ACTION.CONTRACT_RENEWED,
       oldData: { status: CONTRACT_STATUS.ACTIVE, endDate: contract.endDate.toISOString().slice(0, 10) },
       newData: {
         oldContractStatus: CONTRACT_RENEWED_STATUS,
@@ -279,6 +286,12 @@ export async function respondContractRenewal(
       },
     };
   });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      throw new ApiError(409, 'CONTRACT_RENEWAL_CONFLICT', 'Xung đột trạng thái hợp đồng khi gia hạn');
+    }
+    throw error;
+  }
 }
 
 export async function cancelContractRenewal(actor: HoldActor, contractId: string, renewalId: string) {
@@ -321,12 +334,9 @@ export async function syncExpiredAndExpiringContracts(now = new Date(), scope?: 
         if (!contract || contract.status !== CONTRACT_STATUS.ACTIVE || contract.endDate >= todayUtc7) {
           return false;
         }
-        await tx.contract.update({
-          where: { id: contract.id },
-          data: { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
-        });
+        await markContractExpired(tx, contract.id);
         await recordAuditLog(tx, {
-          entityType: 'CONTRACT',
+          entityType: AUDIT_ENTITY_TYPE.CONTRACT,
           entityId: contract.id,
           action: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.CONTRACT_EXPIRED,
           oldData: { status: CONTRACT_STATUS.ACTIVE },
@@ -369,10 +379,7 @@ export async function syncExpiredAndExpiringContracts(now = new Date(), scope?: 
         ) {
           return false;
         }
-        await tx.contract.update({
-          where: { id: contract.id },
-          data: { expiryNotifiedAt: now },
-        });
+        await markContractExpiryNotified(tx, contract.id, now);
         const landlordId = contract.room.property.landlordId;
         await createNotificationsBatch(tx, [landlordId, contract.tenantId].map((recipientId) => ({
           recipientId,

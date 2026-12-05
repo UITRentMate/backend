@@ -189,6 +189,7 @@ export function findExpiredActiveContracts(todayUtc7: Date, contractId?: string)
       endDate: { lt: todayUtc7 },
     },
     select: { id: true, roomId: true },
+    take: contractId ? 1 : 100,
   });
 }
 
@@ -201,6 +202,21 @@ export function findExpiringSoonActiveContracts(todayUtc7: Date, windowEndUtc7: 
       endDate: { gte: todayUtc7, lte: windowEndUtc7 },
     },
     select: { id: true, roomId: true },
+    take: contractId ? 1 : 100,
+  });
+}
+
+export function markContractExpired(tx: Prisma.TransactionClient, id: string) {
+  return tx.contract.update({
+    where: { id },
+    data: { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+  });
+}
+
+export function markContractExpiryNotified(tx: Prisma.TransactionClient, id: string, notifiedAt: Date) {
+  return tx.contract.update({
+    where: { id },
+    data: { expiryNotifiedAt: notifiedAt },
   });
 }
 

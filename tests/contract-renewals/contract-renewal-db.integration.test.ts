@@ -69,7 +69,10 @@ test('PostgreSQL: gia hạn hợp đồng (old -> RENEWED, new -> ACTIVE, deposi
 
   const server = createServer(app).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await prisma.$disconnect();
+  });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
   const auth = (id: string) => ({
     Authorization: `Bearer ${signAccessToken(id)}`,
@@ -82,7 +85,29 @@ test('PostgreSQL: gia hạn hợp đồng (old -> RENEWED, new -> ACTIVE, deposi
     proposedEnd.setUTCMonth(proposedEnd.getUTCMonth() + 6);
     const proposedEndStr = proposedEnd.toISOString().slice(0, 10);
 
-    // 1. Tenant gửi đề xuất gia hạn
+    // 0. Kiểm tra CONTRACT_EXPIRING_SOON + expiryNotifiedAt chống spam (lần 2 không gửi lặp)
+    const exp1 = await syncExpiredAndExpiringContracts(new Date(), { contractId: oldContract.id });
+    assert.equal(exp1.notifiedCount, 1);
+    const exp2 = await syncExpiredAndExpiringContracts(new Date(), { contractId: oldContract.id });
+    assert.equal(exp2.notifiedCount, 0);
+
+    // 1. Tenant gửi đề xuất gia hạn -> Landlord REJECTED -> Tenant gửi lại đề xuất mới
+    const rejectCreate = await fetch(`${base}/contracts/${oldContract.id}/renewals`, {
+      method: 'POST',
+      headers: auth(tenant.id),
+      body: JSON.stringify({ proposedEndDate: proposedEndStr, note: 'Đề xuất lần 1' }),
+    });
+    assert.equal(rejectCreate.status, 201);
+    const rejectedRenewalId = (await rejectCreate.json()).id as string;
+    const rejectRes = await fetch(`${base}/contracts/${oldContract.id}/renewals/${rejectedRenewalId}/respond`, {
+      method: 'PATCH',
+      headers: auth(landlord.id),
+      body: JSON.stringify({ decision: 'REJECTED', responseNote: 'Cần điều chỉnh giá' }),
+    });
+    assert.equal(rejectRes.status, 200);
+    assert.equal((await rejectRes.json()).renewal.status, 'REJECTED');
+
+    // Tenant gửi lại đề xuất gia hạn lần 2
     const createRes = await fetch(`${base}/contracts/${oldContract.id}/renewals`, {
       method: 'POST',
       headers: auth(tenant.id),
@@ -103,7 +128,7 @@ test('PostgreSQL: gia hạn hợp đồng (old -> RENEWED, new -> ACTIVE, deposi
     // 3. Co-resident xem được GET /renewals nhưng không phản hồi được (404)
     const coList = await fetch(`${base}/contracts/${oldContract.id}/renewals`, { headers: auth(coResident.id) });
     assert.equal(coList.status, 200);
-    assert.equal((await coList.json()).items.length, 1);
+    assert.equal((await coList.json()).items.length, 2);
 
     const coRespond = await fetch(`${base}/contracts/${oldContract.id}/renewals/${renewalId}/respond`, {
       method: 'PATCH',
@@ -112,15 +137,28 @@ test('PostgreSQL: gia hạn hợp đồng (old -> RENEWED, new -> ACTIVE, deposi
     });
     assert.equal(coRespond.status, 404);
 
-    // 4. Landlord ACCEPTED -> old = RENEWED, new = ACTIVE (depositCarried = 3000000), room = RENTED
-    const acceptRes = await fetch(`${base}/contracts/${oldContract.id}/renewals/${renewalId}/respond`, {
-      method: 'PATCH',
-      headers: auth(landlord.id),
-      body: JSON.stringify({ decision: 'ACCEPTED', responseNote: 'Đồng ý gia hạn' }),
-    });
-    assert.equal(acceptRes.status, 200);
+    // 4. Concurrent Promise.all 2x PATCH /respond (ACCEPTED) -> 1 thành công (200), 1 bị chặn (409)
+    const [r1, r2] = await Promise.all([
+      fetch(`${base}/contracts/${oldContract.id}/renewals/${renewalId}/respond`, {
+        method: 'PATCH',
+        headers: auth(landlord.id),
+        body: JSON.stringify({ decision: 'ACCEPTED', responseNote: 'Đồng ý gia hạn' }),
+      }),
+      fetch(`${base}/contracts/${oldContract.id}/renewals/${renewalId}/respond`, {
+        method: 'PATCH',
+        headers: auth(landlord.id),
+        body: JSON.stringify({ decision: 'ACCEPTED', responseNote: 'Đồng ý gia hạn' }),
+      }),
+    ]);
+    assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
+    const acceptRes = r1.status === 200 ? r1 : r2;
     const acceptBody = await acceptRes.json();
     assert.equal(acceptBody.renewal.status, 'ACCEPTED');
+
+    const renewedAudit = await prisma.auditLog.findFirst({
+      where: { entityType: 'CONTRACT', entityId: oldContract.id, action: 'CONTRACT_RENEWED' },
+    });
+    assert.ok(renewedAudit);
     newContractId = acceptBody.newContract.id as string;
     assert.equal(acceptBody.newContract.status, 'ACTIVE');
     assert.equal(acceptBody.newContract.renewedFromId, oldContract.id);

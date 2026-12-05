@@ -7,6 +7,9 @@ import { afterEach, test } from 'node:test';
 
 import { app } from '../../src/app';
 import { prisma } from '../../src/infrastructure/database/prisma';
+import {
+  clearRegisteredPhase3Jobs, listRegisteredPhase3Jobs, registerContractLifecycleExpiryJob,
+} from '../../src/infrastructure/scheduler/phase3-timers';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
 
 const undo: Array<() => void> = [];
@@ -145,6 +148,50 @@ test('POST /renewals chặn >30 ngày (422), hóa đơn OVERDUE (422), và trùn
     });
     assert.equal(dupRes.status, 409);
     assert.equal((await dupRes.json()).code, 'PENDING_RENEWAL_EXISTS');
+
+    // proposedRent = 0.001 -> 400 VALIDATION_ERROR
+    const tinyRent = await fetch(`${base}/contracts/${contractId}/renewals`, {
+      method: 'POST',
+      headers: authHeader(tenantId),
+      body: JSON.stringify({ proposedEndDate: '2028-06-01', proposedRent: 0.001 }),
+    });
+    assert.equal(tinyRent.status, 400);
+
+    // ACCOUNT_LOCKED -> 403
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () => makeActiveContract({ tenant: { accountStatus: 'LOCKED' } }),
+        },
+      }),
+    );
+    const lockedRes = await fetch(`${base}/contracts/${contractId}/renewals`, {
+      method: 'POST',
+      headers: authHeader(tenantId),
+      body: JSON.stringify({ proposedEndDate: '2028-06-01' }),
+    });
+    assert.equal(lockedRes.status, 403);
+    assert.equal((await lockedRes.json()).code, 'ACCOUNT_LOCKED');
+
+    // pendingMoveout === true -> 409 INVALID_CONTRACT_STATUS
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () => makeActiveContract({ pendingMoveout: true }),
+        },
+      }),
+    );
+    const moveoutRes = await fetch(`${base}/contracts/${contractId}/renewals`, {
+      method: 'POST',
+      headers: authHeader(tenantId),
+      body: JSON.stringify({ proposedEndDate: '2028-06-01' }),
+    });
+    assert.equal(moveoutRes.status, 409);
+    assert.equal((await moveoutRes.json()).code, 'INVALID_CONTRACT_STATUS');
   });
 });
 
@@ -201,5 +248,45 @@ test('PATCH /respond chặn người đề xuất tự accept (403) và kiểm t
     });
     assert.equal(cancelRes.status, 200);
     assert.equal((await cancelRes.json()).status, 'CANCELLED');
+
+    // Bên nhận (landlord) gọi cancel -> 403 FORBIDDEN
+    stub(prisma.user, 'findUnique', async () => ({
+      id: landlordId,
+      role: 'LANDLORD',
+      accountStatus: 'ACTIVE',
+      fullName: 'Landlord',
+    }));
+    const receiverCancel = await fetch(`${base}/contracts/${contractId}/renewals/${renewalId}/cancel`, {
+      method: 'PATCH',
+      headers: authHeader(landlordId),
+    });
+    assert.equal(receiverCancel.status, 403);
+
+    // PATCH /respond khi có hóa đơn OVERDUE -> 422 OVERDUE_INVOICE_BLOCKS_RENEWAL
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () => makeActiveContract({ invoices: [{ id: 'inv-overdue' }] }),
+        },
+        renewalRequest: { findUnique: async () => mockRenewal },
+      }),
+    );
+    const overdueRespond = await fetch(`${base}/contracts/${contractId}/renewals/${renewalId}/respond`, {
+      method: 'PATCH',
+      headers: authHeader(landlordId),
+      body: JSON.stringify({ decision: 'ACCEPTED' }),
+    });
+    assert.equal(overdueRespond.status, 422);
+    assert.equal((await overdueRespond.json()).code, 'OVERDUE_INVOICE_BLOCKS_RENEWAL');
   });
+});
+
+test('registerContractLifecycleExpiryJob đăng ký job vào phase3-timers', () => {
+  clearRegisteredPhase3Jobs();
+  registerContractLifecycleExpiryJob();
+  const jobs = listRegisteredPhase3Jobs();
+  assert.ok(jobs.some((j) => j.name === 'contract-lifecycle-expiry'));
+  clearRegisteredPhase3Jobs();
 });
