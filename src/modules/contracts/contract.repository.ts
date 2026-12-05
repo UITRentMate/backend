@@ -7,7 +7,21 @@ const serviceFees = {
   contractServiceFees: { select: { feeName: true, monthlyAmount: true }, orderBy: [{ feeName: 'asc' }, { id: 'asc' }] },
 } satisfies Prisma.ContractInclude;
 
+const contractDetailInclude = {
+  ...serviceFees,
+  handoverRecord: true,
+  room: {
+    select: {
+      id: true,
+      roomCode: true,
+      property: { select: { id: true, name: true } },
+    },
+  },
+} satisfies Prisma.ContractInclude;
+
 export type ContractWithFees = Prisma.ContractGetPayload<{ include: typeof serviceFees }>;
+export type ContractDetailRecord = Prisma.ContractGetPayload<{ include: typeof contractDetailInclude }>;
+export type HandoverRecordRow = NonNullable<ContractDetailRecord['handoverRecord']>;
 export type HoldActor = { id: string; role: string };
 
 export function withHoldTransaction<T>(
@@ -93,5 +107,143 @@ export function releaseHeldRoom(tx: Prisma.TransactionClient, roomId: string) {
   return tx.room.updateMany({
     where: { id: roomId, occupancyStatus: 'HELD' },
     data: { occupancyStatus: 'VACANT' },
+  });
+}
+
+function buildActorScopeWhere(actor: HoldActor): Prisma.ContractWhereInput {
+  if (actor.role === 'LANDLORD') {
+    return { room: { property: { landlordId: actor.id } } };
+  }
+  return {
+    OR: [
+      { tenantId: actor.id },
+      { contractResidents: { some: { userId: actor.id, leftAt: null } } },
+    ],
+  };
+}
+
+export async function findContractsForActor(
+  actor: HoldActor,
+  filter: { status?: string; page: number; pageSize: number },
+) {
+  const where: Prisma.ContractWhereInput = {
+    ...buildActorScopeWhere(actor),
+    ...(filter.status ? { status: filter.status } : {}),
+  };
+  const [items, totalItems] = await Promise.all([
+    prisma.contract.findMany({
+      where,
+      include: contractDetailInclude,
+      orderBy: [{ startDate: 'desc' }, { id: 'desc' }],
+      skip: (filter.page - 1) * filter.pageSize,
+      take: filter.pageSize,
+    }),
+    prisma.contract.count({ where }),
+  ]);
+  return { items, totalItems };
+}
+
+export function findContractDetailForActor(contractId: string, actor: HoldActor) {
+  return prisma.contract.findFirst({
+    where: {
+      id: contractId,
+      ...buildActorScopeWhere(actor),
+    },
+    include: contractDetailInclude,
+  });
+}
+
+export function findPrimaryContractRoom(
+  contractId: string,
+  actor: HoldActor,
+  client: Prisma.TransactionClient | typeof prisma = prisma,
+) {
+  return client.contract.findFirst({
+    where: {
+      id: contractId,
+      ...(actor.role === 'LANDLORD'
+        ? { room: { property: { landlordId: actor.id } } }
+        : { tenantId: actor.id }),
+    },
+    select: { roomId: true },
+  });
+}
+
+export function findLifecycleContract(tx: Prisma.TransactionClient, id: string) {
+  return tx.contract.findUnique({
+    where: { id },
+    include: {
+      ...serviceFees,
+      handoverRecord: true,
+      room: { select: { property: { select: { landlordId: true } } } },
+      depositReceipts: {
+        where: { status: { in: [DEPOSIT_RECEIPT_STATUS.PENDING, DEPOSIT_RECEIPT_STATUS.CONFIRMED] } },
+        select: { id: true, status: true },
+      },
+    },
+  });
+}
+
+export async function updateContractDraftTerms(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  data: {
+    startDate: Date;
+    endDate: Date;
+    serviceFees: Array<{ feeName: string; monthlyAmount: Prisma.Decimal }>;
+  },
+) {
+  await tx.contractServiceFee.deleteMany({ where: { contractId } });
+  return tx.contract.update({
+    where: { id: contractId },
+    data: {
+      startDate: data.startDate,
+      endDate: data.endDate,
+      contractServiceFees: { create: data.serviceFees },
+    },
+    include: serviceFees,
+  });
+}
+
+export function updateContractLifecycleState(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  data: Prisma.ContractUncheckedUpdateInput,
+) {
+  return tx.contract.update({
+    where: { id: contractId },
+    data,
+    include: serviceFees,
+  });
+}
+
+export function createHandoverRecord(
+  tx: Prisma.TransactionClient,
+  data: {
+    contractId: string;
+    electricityE0: Prisma.Decimal;
+    waterW0: Prisma.Decimal;
+    electricPhotoUrl: string;
+    waterPhotoUrl: string;
+  },
+) {
+  return tx.handoverRecord.create({ data });
+}
+
+export function findOtherOccupiedContract(tx: Prisma.TransactionClient, roomId: string, excludeContractId: string) {
+  return tx.contract.findFirst({
+    where: {
+      roomId,
+      id: { not: excludeContractId },
+      status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] },
+    },
+    select: { id: true },
+  });
+}
+
+export function activateRoomAsRented(tx: Prisma.TransactionClient, roomId: string) {
+  return tx.room.update({
+    where: { id: roomId },
+    data: { occupancyStatus: 'RENTED' },
   });
 }
