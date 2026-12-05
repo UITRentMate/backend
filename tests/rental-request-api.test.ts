@@ -141,7 +141,9 @@ test('GET detail returns scoped 404 for a request owned by another tenant', asyn
 
 test('PATCH reject returns 409 when the request is no longer PENDING', async () => {
   stub(prisma.user, 'findUnique', async () => landlord);
-  stub(prisma.rentalRequest, 'updateMany', async () => ({ count: 0 }));
+  stub(prisma, '$transaction', async (work: any) =>
+    work({ rentalRequest: { updateManyAndReturn: async () => [] } }),
+  );
   stub(prisma.rentalRequest, 'findFirst', async ({ where }: any) => {
     assert.equal(where.id, requestId);
     assert.equal(where.room.property.landlordId, landlord.id);

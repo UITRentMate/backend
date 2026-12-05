@@ -3,7 +3,7 @@ info:
   title: RentMate — Rental Requests API Specification
   version: 1.0.0
   description: |
-    Tài liệu đặc tả API (OpenAPI 3.1 Contract) cho phân hệ **Yêu cầu thuê phòng (BE-P2-06 / Issue #19)** thuộc nền tảng RentMate.
+    Tài liệu đặc tả API (OpenAPI 3.1 Contract) cho phân hệ **Yêu cầu thuê phòng (BE-P2-06 / BE-P3-04)** thuộc nền tảng RentMate.
     Bao gồm gửi, xem, duyệt và từ chối yêu cầu thuê. Khi duyệt, phòng được giữ chỗ và hợp đồng nháp được tạo.
 
     ### Vòng đời trạng thái

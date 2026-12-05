@@ -21,4 +21,8 @@ test('creating a rental request notifies the landlord in the transaction', async
   await RentalRequestService.createRentalRequest('tenant', { roomId: 'room', desiredMoveInDate: '2027-01-01' });
   assert.equal(notification?.recipientId, 'owner');
   assert.equal(notification?.eventType, 'RENTAL_REQUEST_CREATED');
+  assert.equal(notification?.payload?.content, 'Có yêu cầu thuê phòng A tại House.');
+  assert.equal(notification?.payload?.actionUrl, '/rental-requests/request');
+  assert.equal(notification?.payload?.relatedEntityType, 'RENTAL_REQUEST');
+  assert.equal(notification?.payload?.relatedEntityId, 'request');
 });

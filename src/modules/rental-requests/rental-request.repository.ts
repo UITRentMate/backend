@@ -62,6 +62,7 @@ export class RentalRequestRepository {
         occupancyStatus: 'VACANT',
         visibilityStatus: 'VISIBLE',
         isArchived: false,
+        adminLocked: false,
         property: {
           status: 'ACTIVE',
           landlord: {

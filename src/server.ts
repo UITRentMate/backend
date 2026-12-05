@@ -18,4 +18,12 @@ server.on('close', () => {
   stopPhase3Timers();
 });
 
+const shutdown = () => {
+  stopPhase3Timers();
+  server.close();
+};
+
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
+
 export default server;

@@ -22,12 +22,26 @@ import type {
   RejectRentalRequestResponse,
 } from './rental-request.types';
 
+function isSerializationConflict(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) {
+    return false;
+  }
+  if (error.code === 'P2034') {
+    return true;
+  }
+  if (error.code === 'P2010' && 'meta' in error && error.meta && typeof error.meta === 'object') {
+    return (error.meta as { code?: unknown }).code === '40001';
+  }
+  return false;
+}
+
 async function withSerializableRetry<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const MAX_RETRY = 5;
+  for (let attempt = 0; attempt < MAX_RETRY; attempt++) {
     try {
       return await withHoldTransaction(work, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'P2034') || attempt === 2) {
+      if (!isSerializationConflict(error) || attempt === MAX_RETRY - 1) {
         throw error;
       }
     }
@@ -61,7 +75,7 @@ export class RentalRequestService {
         if (!request || request.roomId !== roomId) throw notFound;
         if (request.status !== 'PENDING') throw invalidStatus;
         const { room } = request;
-        if (room.occupancyStatus !== 'VACANT' || room.isArchived || room.property.status !== 'ACTIVE'
+        if (room.occupancyStatus !== 'VACANT' || room.isArchived || room.adminLocked || room.property.status !== 'ACTIVE'
           || await findLiveContract(tx, roomId)) throw unavailable;
 
         const now = new Date();
