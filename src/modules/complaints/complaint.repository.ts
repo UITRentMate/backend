@@ -175,10 +175,11 @@ export class ComplaintRepository {
   }
 
   public static async findOriginTicketContext(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     ticketId: string,
   ): Promise<OriginTicketContextRow | null> {
-    return db.repairTicket.findUnique({
+    const client = db ?? prisma;
+    return client.repairTicket.findUnique({
       where: { id: ticketId },
       select: {
         id: true,
@@ -204,11 +205,12 @@ export class ComplaintRepository {
   }
 
   public static async findResidentActiveOrLiquidatingContractForRoom(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     roomId: string,
     userId: string,
   ): Promise<{ id: string } | null> {
-    return db.contract.findFirst({
+    const client = db ?? prisma;
+    return client.contract.findFirst({
       where: {
         roomId,
         status: {
@@ -234,11 +236,12 @@ export class ComplaintRepository {
   }
 
   public static async hasActiveOrLiquidatingResidencyForProperty(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     propertyId: string,
     userId: string,
   ): Promise<boolean> {
-    const found = await db.contract.findFirst({
+    const client = db ?? prisma;
+    const found = await client.contract.findFirst({
       where: {
         room: { propertyId },
         status: {
@@ -264,10 +267,11 @@ export class ComplaintRepository {
   }
 
   public static async findContractTargetById(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     contractId: string,
   ): Promise<ContractTargetRow | null> {
-    return db.contract.findUnique({
+    const client = db ?? prisma;
+    return client.contract.findUnique({
       where: { id: contractId },
       select: {
         id: true,
@@ -290,10 +294,11 @@ export class ComplaintRepository {
   }
 
   public static async findRoomTargetById(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     roomId: string,
   ): Promise<RoomTargetRow | null> {
-    return db.room.findUnique({
+    const client = db ?? prisma;
+    return client.room.findUnique({
       where: { id: roomId },
       select: {
         id: true,
@@ -308,10 +313,11 @@ export class ComplaintRepository {
   }
 
   public static async findUserTargetById(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     userId: string,
   ): Promise<UserTargetRow | null> {
-    return db.user.findUnique({
+    const client = db ?? prisma;
+    return client.user.findUnique({
       where: { id: userId },
       select: {
         id: true,
@@ -321,8 +327,9 @@ export class ComplaintRepository {
     });
   }
 
-  public static async findActiveAdminIds(db: PrismaDbClient): Promise<string[]> {
-    const admins = await db.user.findMany({
+  public static async findActiveAdminIds(db: PrismaDbClient | undefined): Promise<string[]> {
+    const client = db ?? prisma;
+    const admins = await client.user.findMany({
       where: {
         role: 'ADMIN',
         accountStatus: 'ACTIVE',
@@ -335,10 +342,11 @@ export class ComplaintRepository {
   }
 
   public static async findOpenComplaintByOriginTicketId(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     originTicketId: string,
   ): Promise<{ id: string } | null> {
-    return db.complaint.findFirst({
+    const client = db ?? prisma;
+    return client.complaint.findFirst({
       where: {
         originTicketId,
         status: { in: [...OPEN_COMPLAINT_STATUSES] },
@@ -348,12 +356,13 @@ export class ComplaintRepository {
   }
 
   public static async findOpenComplaintByContractReason(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     reporterId: string,
     contractId: string,
     reason: string,
   ): Promise<{ id: string } | null> {
-    return db.complaint.findFirst({
+    const client = db ?? prisma;
+    return client.complaint.findFirst({
       where: {
         reporterId,
         contractId,
@@ -405,26 +414,28 @@ export class ComplaintRepository {
   }
 
   public static async findComplaintDetailById(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     complaintId: string,
     scopeWhere?: Prisma.ComplaintWhereInput,
   ): Promise<ComplaintDetailRow | null> {
+    const client = db ?? prisma;
     const where: Prisma.ComplaintWhereInput =
       scopeWhere && Object.keys(scopeWhere).length > 0
         ? { AND: [{ id: complaintId }, scopeWhere] }
         : { id: complaintId };
 
-    return db.complaint.findFirst({
+    return client.complaint.findFirst({
       where,
       select: COMPLAINT_DETAIL_SELECT,
     });
   }
 
   public static async findComplaintForMutation(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     complaintId: string,
   ): Promise<ComplaintMutationRow | null> {
-    return db.complaint.findUnique({
+    const client = db ?? prisma;
+    return client.complaint.findUnique({
       where: { id: complaintId },
       select: COMPLAINT_MUTATION_SELECT,
     });
@@ -452,10 +463,11 @@ export class ComplaintRepository {
   }
 
   public static async findEvidenceAuditLogs(
-    db: PrismaDbClient,
+    db: PrismaDbClient | undefined,
     complaintId: string,
   ): Promise<ComplaintEvidenceAuditRow[]> {
-    return db.auditLog.findMany({
+    const client = db ?? prisma;
+    return client.auditLog.findMany({
       where: {
         entityType: AUDIT_ENTITY_TYPE.COMPLAINT,
         entityId: complaintId,
