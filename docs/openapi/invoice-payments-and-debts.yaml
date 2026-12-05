@@ -1,0 +1,298 @@
+openapi: 3.1.0
+info:
+  title: RentMate API — Thanh toán hóa đơn & Công nợ (BE-P4-02 / Issue #52)
+  version: 1.0.0
+servers:
+  - url: http://localhost:5000
+paths:
+  /api/v1/invoices/{invoiceId}/payment-proofs:
+    post:
+      tags: [Invoice Payments]
+      summary: Nộp ảnh chứng từ thanh toán hóa đơn
+      operationId: submitPaymentProof
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [amountReported, proof]
+              properties:
+                amountReported: { type: string, pattern: '^[0-9]{1,12}(\.[0-9]{1,2})?$' }
+                proof: { type: string, format: binary }
+      responses:
+        '201':
+          description: Đã nộp chứng từ PENDING
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoicePaymentProof'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_INVOICE_STATUS hoặc PENDING_PAYMENT_PROOF_EXISTS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '413':
+          description: FILE_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '502':
+          description: CLOUDINARY_UPLOAD_FAILED
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+    get:
+      tags: [Invoice Payments]
+      summary: Lịch sử chứng từ thanh toán của hóa đơn
+      operationId: listPaymentProofs
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Danh sách chứng từ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InvoicePaymentProof'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+  /api/v1/payment-proofs/{proofId}/confirm:
+    patch:
+      tags: [Invoice Payments]
+      summary: Chủ trọ xác nhận chứng từ thanh toán
+      operationId: confirmPaymentProof
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProofId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                confirmedAmount: { type: number, minimum: 0.01 }
+      responses:
+        '200':
+          description: Đã xác nhận thanh toán (PARTIALLY_PAID hoặc PAID)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proof, invoice]
+                properties:
+                  proof:
+                    $ref: '#/components/schemas/InvoicePaymentProof'
+                  invoice:
+                    type: object
+                    required: [id, status, paidAmount, lateFee, paidAt]
+                    properties:
+                      id: { type: string, format: uuid }
+                      status: { type: string, enum: [PARTIALLY_PAID, OVERDUE, PAID] }
+                      paidAmount: { type: number }
+                      lateFee: { type: number }
+                      paidAt: { type: [string, "null"], format: date-time }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_PAYMENT_PROOF_STATUS hoặc INVALID_INVOICE_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+  /api/v1/payment-proofs/{proofId}/reject:
+    patch:
+      tags: [Invoice Payments]
+      summary: Chủ trọ từ chối chứng từ thanh toán
+      operationId: rejectPaymentProof
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProofId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rejectionReason]
+              additionalProperties: false
+              properties:
+                rejectionReason: { type: string, minLength: 5, maxLength: 500 }
+      responses:
+        '200':
+          description: Đã từ chối chứng từ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoicePaymentProof'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_PAYMENT_PROOF_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+  /api/v1/debts:
+    get:
+      tags: [Debts]
+      summary: Danh sách hóa đơn còn công nợ / quá hạn
+      operationId: listDebts
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [ISSUED, PARTIALLY_PAID, OVERDUE] }
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+      responses:
+        '200':
+          description: Danh sách công nợ phân trang
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, pageSize, totalItems, totalPages]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DebtSummary'
+                  page: { type: integer }
+                  pageSize: { type: integer }
+                  totalItems: { type: integer }
+                  totalPages: { type: integer }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+  /api/v1/debts/{invoiceId}:
+    get:
+      tags: [Debts]
+      summary: Chi tiết công nợ & tiền phạt quá hạn của 1 hóa đơn
+      operationId: getDebtDetail
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Chi tiết công nợ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebtSummary'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+components:
+  parameters:
+    InvoiceId:
+      name: invoiceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ProofId:
+      name: proofId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    InvoicePaymentProof:
+      type: object
+      required: [id, invoiceId, submittedById, amountReported, confirmedAmount, proofUrl, status, confirmedById, submittedAt, reviewedAt, rejectionReason]
+      properties:
+        id: { type: string, format: uuid }
+        invoiceId: { type: string, format: uuid }
+        submittedById: { type: string, format: uuid }
+        amountReported: { type: number }
+        confirmedAmount: { type: [number, "null"] }
+        proofUrl: { type: string, format: uri }
+        status: { type: string, enum: [PENDING, CONFIRMED, REJECTED] }
+        confirmedById: { type: [string, "null"], format: uuid }
+        submittedAt: { type: string, format: date-time }
+        reviewedAt: { type: [string, "null"], format: date-time }
+        rejectionReason: { type: [string, "null"] }
+    DebtSummary:
+      type: object
+      required: [id, contractId, invoiceType, billingMonth, status, totalAmount, paidAmount, lateFee, remainingAmount, overdueDays, isBadDebtEligible, dueAt, issuedAt, paidAt]
+      properties:
+        id: { type: string, format: uuid }
+        contractId: { type: string, format: uuid }
+        invoiceType: { type: string, enum: [MONTHLY, ADJUSTMENT, LIQUIDATION] }
+        billingMonth: { type: [string, "null"], format: date }
+        status: { type: string, enum: [ISSUED, PARTIALLY_PAID, OVERDUE, PAID, CANCELLED] }
+        totalAmount: { type: number }
+        paidAmount: { type: number }
+        lateFee: { type: number }
+        remainingAmount: { type: number }
+        overdueDays: { type: integer }
+        isBadDebtEligible: { type: boolean }
+        dueAt: { type: [string, "null"], format: date-time }
+        issuedAt: { type: [string, "null"], format: date-time }
+        paidAt: { type: [string, "null"], format: date-time }

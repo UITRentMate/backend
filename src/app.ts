@@ -6,6 +6,7 @@ import { authRoutes } from './modules/auth/auth.routes';
 import { contractRouter } from './modules/contracts/contract.routes';
 import { contractRenewalRouter } from './modules/contract-renewals/contract-renewal.routes';
 import { depositRouter } from './modules/deposits/deposit.routes';
+import { invoicePaymentRouter } from './modules/invoice-payments/invoice-payment.routes';
 import { notificationRouter } from './modules/notifications/notification.routes';
 import { propertyRouter } from './modules/properties/property.routes';
 import { rentalRequestRouter } from './modules/rental-requests/rental-request.routes';
@@ -72,6 +73,7 @@ app.use(rentalRequestRouter);
 app.use(contractRouter);
 app.use(contractRenewalRouter);
 app.use(depositRouter);
+app.use(invoicePaymentRouter);
 app.use(residenceReportRouter);
 app.use(residentRouter);
 
