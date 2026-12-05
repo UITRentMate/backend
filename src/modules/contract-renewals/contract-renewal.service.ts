@@ -64,10 +64,23 @@ function assertAccountsAndContractEligible(
   }
 }
 
+function assertRenewalEndDateValid(oldEndDate: Date, proposedEndDate: Date, todayUtc7: Date) {
+  const minBase = todayUtc7 > oldEndDate ? todayUtc7 : oldEndDate;
+  if (proposedEndDate <= minBase || proposedEndDate < addOneMonthUtc(minBase)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày kết thúc gia hạn phải sau ngày hết hạn cũ (hoặc hôm nay) ít nhất 1 tháng', {
+      proposedEndDate: ['Ngày kết thúc gia hạn phải sau ngày hết hạn cũ (hoặc hôm nay) ít nhất 1 tháng'],
+    });
+  }
+}
+
 export async function listContractRenewals(actor: HoldActor, contractId: string) {
   const scoped = await findContractScopeWithCoResident(contractId, actor);
   if (!scoped) throw contractNotFound();
-  await syncExpiredAndExpiringContracts(new Date(), { contractId });
+  try {
+    await syncExpiredAndExpiringContracts(new Date(), { contractId });
+  } catch (error) {
+    console.warn('[ContractRenewals] Lazy-check hết hạn hợp đồng thất bại:', error);
+  }
   const items = await findRenewalHistory(contractId);
   return { items: items.map(mapToRenewalRequest) };
 }
@@ -105,11 +118,7 @@ export async function createContractRenewal(
       if (contract.endDate > windowEnd) {
         throw new ApiError(422, 'RENEWAL_WINDOW_NOT_OPEN', 'Chỉ có thể đề xuất gia hạn trong vòng 30 ngày trước ngày hết hạn hợp đồng');
       }
-      if (input.proposedEndDate <= contract.endDate || input.proposedEndDate < addOneMonthUtc(contract.endDate)) {
-        throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày kết thúc gia hạn phải sau ngày hết hạn cũ ít nhất 1 tháng', {
-          proposedEndDate: ['Ngày kết thúc gia hạn phải sau ngày hết hạn cũ ít nhất 1 tháng'],
-        });
-      }
+      assertRenewalEndDateValid(contract.endDate, input.proposedEndDate, todayUtc7);
       if (contract.renewalRequests.length > 0) {
         throw new ApiError(409, 'PENDING_RENEWAL_EXISTS', 'Hợp đồng đang có đề xuất gia hạn chờ phản hồi');
       }
@@ -208,6 +217,9 @@ export async function respondContractRenewal(
       return { renewal: mapToRenewalRequest(updated), newContract: null };
     }
 
+    const todayUtc7 = getTodayUtc7Date(now);
+    assertRenewalEndDateValid(contract.endDate, renewal.proposedEndDate, todayUtc7);
+
     const updatedRenewal = await updateRenewalStatus(tx, renewal.id, {
       status: RENEWAL_STATUS.ACCEPTED,
       acceptedAt: now,
@@ -219,14 +231,8 @@ export async function respondContractRenewal(
     // Chuyển hợp đồng cũ sang RENEWED trước khi insert hợp đồng mới để không chạm uq_contracts_live_room.
     await markContractRenewed(tx, contract.id);
 
-    const todayUtc7 = getTodayUtc7Date(now);
     const dayAfterOldEnd = addDaysUtc(contract.endDate, 1);
     const nextStartDate = todayUtc7 > dayAfterOldEnd ? todayUtc7 : dayAfterOldEnd;
-    if (renewal.proposedEndDate <= nextStartDate || renewal.proposedEndDate < addOneMonthUtc(nextStartDate)) {
-      throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày kết thúc gia hạn phải sau ngày bắt đầu hợp đồng mới ít nhất 1 tháng', {
-        proposedEndDate: ['Ngày kết thúc gia hạn phải sau ngày bắt đầu hợp đồng mới ít nhất 1 tháng'],
-      });
-    }
     const residentUserIds = contract.contractResidents.map((r) => r.userId);
 
     await closeOldContractResidents(tx, contract.id, now);

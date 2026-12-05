@@ -141,7 +141,7 @@ paths:
         '404':
           $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
         '409':
-          description: INVALID_RENEWAL_STATUS hoặc INVALID_CONTRACT_STATUS
+          description: INVALID_RENEWAL_STATUS, INVALID_CONTRACT_STATUS hoặc CONTRACT_RENEWAL_CONFLICT
           content:
             application/json:
               schema:

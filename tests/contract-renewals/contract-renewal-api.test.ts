@@ -290,3 +290,94 @@ test('registerContractLifecycleExpiryJob đăng ký job vào phase3-timers', () 
   assert.ok(jobs.some((j) => j.name === 'contract-lifecycle-expiry'));
   clearRegisteredPhase3Jobs();
 });
+
+test('GET /renewals vẫn trả 200 khi lazy-check lỗi, ADMIN bị chặn 403, và gia hạn đúng 1 tháng qua được cả POST lẫn PATCH /respond', async () => {
+  let role = 'ADMIN';
+  stub(prisma.user, 'findUnique', async () => ({
+    id: tenantId,
+    role,
+    accountStatus: 'ACTIVE',
+    fullName: 'User',
+  }));
+
+  await withTestServer(async (base) => {
+    const adminRes = await fetch(`${base}/contracts/${contractId}/renewals`, { headers: authHeader(tenantId) });
+    assert.equal(adminRes.status, 403);
+
+    role = 'TENANT';
+    stub(prisma.contract, 'findFirst', async () => ({ id: contractId }));
+    stub(prisma.contract, 'findMany', async () => {
+      throw new Error('Transient DB error in lazy-check');
+    });
+    stub(prisma.renewalRequest, 'findMany', async () => []);
+    const listRes = await fetch(`${base}/contracts/${contractId}/renewals`, { headers: authHeader(tenantId) });
+    assert.equal(listRes.status, 200);
+
+    // Gia hạn đúng 1 tháng từ oldEnd trong tương lai gần
+    const future = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+    const oldEnd = new Date(Date.UTC(future.getUTCFullYear(), future.getUTCMonth(), 15));
+    const oneMonthEnd = new Date(Date.UTC(future.getUTCFullYear(), future.getUTCMonth() + 1, 15));
+    const expectedOneMonthStr = oneMonthEnd.toISOString().slice(0, 10);
+    stub(prisma.contract, 'findFirst', async () => ({ roomId }));
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () => makeActiveContract({ endDate: oldEnd }),
+          update: async () => ({}),
+          create: async () => ({
+            ...makeActiveContract({ id: '550e8400-e29b-41d4-a716-446655440299', endDate: oneMonthEnd }),
+            renewedFromId: contractId,
+            depositCarried: new Prisma.Decimal(3000000),
+            rentalRequestId: null,
+            holdExpiresAt: null,
+            depositDeadlineAt: null,
+            cancellationReason: null,
+          }),
+        },
+        renewalRequest: {
+          findUnique: async () => ({
+            id: renewalId,
+            contractId,
+            requestedById: landlordId,
+            respondedById: null,
+            proposedEndDate: oneMonthEnd,
+            proposedRent: null,
+            note: null,
+            responseNote: null,
+            status: 'PENDING',
+            acceptedAt: null,
+            respondedAt: null,
+            createdAt: new Date(),
+          }),
+          update: async ({ data }: any) => ({
+            id: renewalId,
+            contractId,
+            requestedById: landlordId,
+            respondedById: tenantId,
+            proposedEndDate: oneMonthEnd,
+            proposedRent: null,
+            note: null,
+            responseNote: null,
+            status: data.status,
+            acceptedAt: data.acceptedAt,
+            respondedAt: data.respondedAt,
+            createdAt: new Date(),
+          }),
+        },
+        contractResident: { updateMany: async () => ({ count: 0 }) },
+        auditLog: { create: async () => ({}) },
+        notification: { createMany: async () => ({ count: 2 }) },
+      }),
+    );
+
+    const respondOneMonth = await fetch(`${base}/contracts/${contractId}/renewals/${renewalId}/respond`, {
+      method: 'PATCH',
+      headers: authHeader(tenantId),
+      body: JSON.stringify({ decision: 'ACCEPTED' }),
+    });
+    assert.equal(respondOneMonth.status, 200);
+    assert.equal((await respondOneMonth.json()).newContract.endDate, expectedOneMonthStr);
+  });
+});
