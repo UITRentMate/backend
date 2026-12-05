@@ -4,7 +4,10 @@ import {
   AUDIT_ACTION,
   AUDIT_ENTITY_TYPE,
   COMPLAINT_STATUS,
+  OPEN_COMPLAINT_STATUSES,
+  type ComplaintStatus,
 } from '../../common/constants/admin-complaint.constants';
+import { LIQUIDATION_STATUS } from '../../common/constants/contract-lifecycle.constants';
 import {
   CONTRACT_STATUS,
   NOTIFICATION_EVENT_TYPE,
@@ -16,13 +19,18 @@ import type { CurrentUser } from '../../common/middleware/require-role';
 import type { CreateNotificationInput } from '../../common/utils/notification.util';
 import { mapComplaintDetail, mapComplaintListItem } from './complaint.mapper';
 import { ComplaintRepository } from './complaint.repository';
-import type {
-  ComplaintDetailDTO,
-  CreateComplaintInput,
-  ListComplaintsQuery,
-  PaginatedComplaintsDTO,
-  PrismaDbClient,
-  UploadedComplaintEvidence,
+import {
+  COMPLAINT_EVIDENCE_SUBMITTED_AUDIT_ACTION,
+  type ComplaintDetailDTO,
+  type ComplaintMutationRow,
+  type CreateComplaintInput,
+  type ListComplaintsQuery,
+  type PaginatedComplaintsDTO,
+  type PrismaDbClient,
+  type RequestComplaintEvidenceInput,
+  type ResolveComplaintInput,
+  type SubmitComplaintEvidenceInput,
+  type UploadedComplaintEvidence,
 } from './complaint.types';
 import {
   cleanupUploadedComplaintEvidence,
@@ -30,9 +38,52 @@ import {
 } from './complaint.upload';
 
 const COMPLAINT_NOT_FOUND_MESSAGE = 'Khiếu nại không tồn tại hoặc bạn không có quyền truy cập';
+const COMPLAINT_ALREADY_CLOSED_MESSAGE = 'Khiếu nại đã được đóng trước đó';
 const REPAIR_TICKET_NOT_FOUND_MESSAGE =
   'Phiếu sự cố không tồn tại hoặc bạn không có quyền truy cập';
 const CONTRACT_NOT_FOUND_MESSAGE = 'Hợp đồng không tồn tại hoặc bạn không có quyền truy cập';
+
+function assertComplaintOpen(status: string): void {
+  if (!OPEN_COMPLAINT_STATUSES.includes(status as ComplaintStatus)) {
+    throw new ApiError(409, 'COMPLAINT_ALREADY_CLOSED', COMPLAINT_ALREADY_CLOSED_MESSAGE);
+  }
+}
+
+function isComplaintParty(
+  complaint: Pick<ComplaintMutationRow, 'reporterId' | 'targetUserId'>,
+  actorId: string,
+): boolean {
+  return (
+    isSameUuid(actorId, complaint.reporterId) ||
+    (complaint.targetUserId !== null && isSameUuid(actorId, complaint.targetUserId))
+  );
+}
+
+async function loadLockedComplaint(
+  tx: Prisma.TransactionClient,
+  complaintId: string,
+): Promise<ComplaintMutationRow> {
+  await ComplaintRepository.lockComplaintRow(tx, complaintId);
+  const complaint = await ComplaintRepository.findComplaintForMutation(tx, complaintId);
+  if (!complaint) {
+    throw new ApiError(404, 'COMPLAINT_NOT_FOUND', COMPLAINT_NOT_FOUND_MESSAGE);
+  }
+  return complaint;
+}
+
+async function reloadComplaintDetailInTx(
+  tx: Prisma.TransactionClient,
+  complaintId: string,
+): Promise<ComplaintDetailDTO> {
+  const [detail, evidenceLogs] = await Promise.all([
+    ComplaintRepository.findComplaintDetailById(tx, complaintId),
+    ComplaintRepository.findEvidenceAuditLogs(tx, complaintId),
+  ]);
+  if (!detail) {
+    throw new ApiError(404, 'COMPLAINT_NOT_FOUND', COMPLAINT_NOT_FOUND_MESSAGE);
+  }
+  return mapComplaintDetail(detail, evidenceLogs);
+}
 
 interface ResolvedComplaintTargets {
   targetUserId: string | null;
@@ -548,6 +599,353 @@ export class ComplaintService {
     }
 
     return mapComplaintDetail(detail, evidenceLogs);
+  }
+
+  public static async submitComplaintEvidence(
+    complaintId: string,
+    input: SubmitComplaintEvidenceInput,
+    file: Express.Multer.File | undefined,
+    currentUser: CurrentUser,
+  ): Promise<ComplaintDetailDTO> {
+    const actorId = normalizeUuid(currentUser.id);
+    const existing = await ComplaintRepository.findComplaintForMutation(undefined, complaintId);
+    if (!existing || !isComplaintParty(existing, actorId)) {
+      throw new ApiError(404, 'COMPLAINT_NOT_FOUND', COMPLAINT_NOT_FOUND_MESSAGE);
+    }
+    assertComplaintOpen(existing.status);
+
+    let uploaded: UploadedComplaintEvidence | null = null;
+    if (file) {
+      uploaded = await uploadComplaintEvidenceToCloudinary(file, {
+        complaintId,
+        stage: 'extra',
+      });
+    }
+
+    try {
+      return await ComplaintRepository.withTransaction(async (tx) => {
+        const complaint = await loadLockedComplaint(tx, complaintId);
+        if (!isComplaintParty(complaint, actorId)) {
+          throw new ApiError(404, 'COMPLAINT_NOT_FOUND', COMPLAINT_NOT_FOUND_MESSAGE);
+        }
+        assertComplaintOpen(complaint.status);
+
+        const nextStatus =
+          complaint.status === COMPLAINT_STATUS.NEED_MORE_INFO
+            ? COMPLAINT_STATUS.INVESTIGATING
+            : (complaint.status as ComplaintStatus);
+
+        await ComplaintRepository.updateComplaint(tx, complaint.id, {
+          status: nextStatus,
+          ...(uploaded ? { extraEvidenceUrl: uploaded.secureUrl } : {}),
+          ...(input.evidenceNote !== undefined ? { evidenceNote: input.evidenceNote } : {}),
+        });
+
+        await ComplaintRepository.recordComplaintAudit(tx, {
+          actorId,
+          entityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+          entityId: complaint.id,
+          action: COMPLAINT_EVIDENCE_SUBMITTED_AUDIT_ACTION,
+          oldData: {
+            status: complaint.status,
+            extraEvidenceUrl: complaint.extraEvidenceUrl,
+            evidenceNote: complaint.evidenceNote,
+          },
+          newData: {
+            status: nextStatus,
+            submittedById: actorId,
+            evidenceUrl: uploaded?.secureUrl ?? null,
+            evidenceNote: input.evidenceNote ?? null,
+          },
+        });
+
+        const adminRecipients = complaint.handledById
+          ? [complaint.handledById]
+          : await ComplaintRepository.findActiveAdminIds(tx);
+
+        const notificationInputs: CreateNotificationInput[] = [];
+        for (const adminId of adminRecipients) {
+          notificationInputs.push({
+            recipientId: adminId,
+            title: formatNotificationTitle(`Bằng chứng mới cho khiếu nại: ${complaint.subject}`),
+            eventType: NOTIFICATION_EVENT_TYPE.COMPLAINT_EVIDENCE_SUBMITTED,
+            payload: {
+              content: `${currentUser.fullName} đã bổ sung bằng chứng/giải trình mới.`,
+              actionUrl: `/admin/complaints/${complaint.id}`,
+              relatedEntityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+              relatedEntityId: complaint.id,
+              metadata: {
+                complaintId: complaint.id,
+                status: nextStatus,
+                hasFile: Boolean(uploaded),
+              },
+            },
+          });
+        }
+
+        const otherPartyId = isSameUuid(actorId, complaint.reporterId)
+          ? complaint.targetUserId
+          : complaint.reporterId;
+        if (otherPartyId) {
+          notificationInputs.push({
+            recipientId: otherPartyId,
+            title: formatNotificationTitle(`Cập nhật bằng chứng khiếu nại: ${complaint.subject}`),
+            eventType: NOTIFICATION_EVENT_TYPE.COMPLAINT_EVIDENCE_SUBMITTED,
+            payload: {
+              content: `${currentUser.fullName} đã nộp bổ sung bằng chứng/giải trình cho khiếu nại.`,
+              actionUrl: `/complaints/${complaint.id}`,
+              relatedEntityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+              relatedEntityId: complaint.id,
+              metadata: {
+                complaintId: complaint.id,
+                status: nextStatus,
+                hasFile: Boolean(uploaded),
+              },
+            },
+          });
+        }
+
+        await ComplaintRepository.createComplaintNotifications(
+          tx,
+          deduplicateNotifications(notificationInputs, actorId),
+        );
+
+        return reloadComplaintDetailInTx(tx, complaint.id);
+      });
+    } catch (error) {
+      if (uploaded) {
+        await cleanupUploadedComplaintEvidence(uploaded.publicId);
+      }
+      throw error;
+    }
+  }
+
+  public static async investigateComplaint(
+    complaintId: string,
+    currentUser: CurrentUser,
+  ): Promise<ComplaintDetailDTO> {
+    const adminId = normalizeUuid(currentUser.id);
+
+    return ComplaintRepository.withTransaction(async (tx) => {
+      const complaint = await loadLockedComplaint(tx, complaintId);
+      assertComplaintOpen(complaint.status);
+
+      if (complaint.status !== COMPLAINT_STATUS.SUBMITTED) {
+        throw new ApiError(
+          409,
+          'COMPLAINT_INVALID_STATUS',
+          'Chỉ có thể tiếp nhận thụ lý khiếu nại đang ở trạng thái SUBMITTED',
+        );
+      }
+
+      await ComplaintRepository.updateComplaint(tx, complaint.id, {
+        status: COMPLAINT_STATUS.INVESTIGATING,
+        handledById: adminId,
+      });
+
+      await ComplaintRepository.recordComplaintAudit(tx, {
+        actorId: adminId,
+        entityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+        entityId: complaint.id,
+        action: AUDIT_ACTION.COMPLAINT_INVESTIGATED,
+        oldData: {
+          status: complaint.status,
+          handledById: complaint.handledById,
+        },
+        newData: {
+          status: COMPLAINT_STATUS.INVESTIGATING,
+          handledById: adminId,
+        },
+      });
+
+      const partyIds = [complaint.reporterId, complaint.targetUserId].filter(
+        (id): id is string => Boolean(id),
+      );
+      const notificationInputs: CreateNotificationInput[] = partyIds.map((recipientId) => ({
+        recipientId,
+        title: formatNotificationTitle(`Khiếu nại đang được thụ lý: ${complaint.subject}`),
+        eventType: NOTIFICATION_EVENT_TYPE.COMPLAINT_INVESTIGATING,
+        payload: {
+          content: `Quản trị viên đã tiếp nhận thụ lý khiếu nại "${complaint.subject}".`,
+          actionUrl: `/complaints/${complaint.id}`,
+          relatedEntityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+          relatedEntityId: complaint.id,
+          metadata: {
+            complaintId: complaint.id,
+            status: COMPLAINT_STATUS.INVESTIGATING,
+          },
+        },
+      }));
+
+      await ComplaintRepository.createComplaintNotifications(
+        tx,
+        deduplicateNotifications(notificationInputs, adminId),
+      );
+
+      return reloadComplaintDetailInTx(tx, complaint.id);
+    });
+  }
+
+  public static async requestComplaintEvidence(
+    complaintId: string,
+    input: RequestComplaintEvidenceInput,
+    currentUser: CurrentUser,
+  ): Promise<ComplaintDetailDTO> {
+    const adminId = normalizeUuid(currentUser.id);
+
+    return ComplaintRepository.withTransaction(async (tx) => {
+      const complaint = await loadLockedComplaint(tx, complaintId);
+      assertComplaintOpen(complaint.status);
+
+      const isValidRecipient =
+        isSameUuid(input.recipientUserId, complaint.reporterId) ||
+        (complaint.targetUserId !== null &&
+          isSameUuid(input.recipientUserId, complaint.targetUserId));
+
+      if (!isValidRecipient) {
+        throw new ApiError(
+          422,
+          'INVALID_EVIDENCE_RECIPIENT',
+          'Người nhận yêu cầu bổ sung bằng chứng phải là người gửi hoặc bên bị khiếu nại',
+        );
+      }
+
+      await ComplaintRepository.updateComplaint(tx, complaint.id, {
+        status: COMPLAINT_STATUS.NEED_MORE_INFO,
+        handledById: adminId,
+        evidenceRequestMessage: input.message,
+      });
+
+      await ComplaintRepository.recordComplaintAudit(tx, {
+        actorId: adminId,
+        entityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+        entityId: complaint.id,
+        action: AUDIT_ACTION.COMPLAINT_EVIDENCE_REQUESTED,
+        oldData: {
+          status: complaint.status,
+          evidenceRequestMessage: complaint.evidenceRequestMessage,
+          handledById: complaint.handledById,
+        },
+        newData: {
+          status: COMPLAINT_STATUS.NEED_MORE_INFO,
+          recipientUserId: input.recipientUserId,
+          message: input.message,
+          handledById: adminId,
+        },
+      });
+
+      await ComplaintRepository.createComplaintNotifications(tx, [
+        {
+          recipientId: input.recipientUserId,
+          title: formatNotificationTitle(`Yêu cầu bổ sung bằng chứng: ${complaint.subject}`),
+          eventType: NOTIFICATION_EVENT_TYPE.COMPLAINT_EVIDENCE_REQUESTED,
+          payload: {
+            content: input.message,
+            actionUrl: `/complaints/${complaint.id}`,
+            relatedEntityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+            relatedEntityId: complaint.id,
+            metadata: {
+              complaintId: complaint.id,
+              status: COMPLAINT_STATUS.NEED_MORE_INFO,
+            },
+          },
+        },
+      ]);
+
+      return reloadComplaintDetailInTx(tx, complaint.id);
+    });
+  }
+
+  public static async resolveComplaint(
+    complaintId: string,
+    input: ResolveComplaintInput,
+    currentUser: CurrentUser,
+  ): Promise<ComplaintDetailDTO> {
+    const adminId = normalizeUuid(currentUser.id);
+
+    return ComplaintRepository.withTransaction(async (tx) => {
+      const complaint = await loadLockedComplaint(tx, complaintId);
+      assertComplaintOpen(complaint.status);
+
+      await ComplaintRepository.updateComplaint(tx, complaint.id, {
+        status: input.status,
+        handledById: adminId,
+        resolution: input.resolution,
+      });
+
+      await ComplaintRepository.recordComplaintAudit(tx, {
+        actorId: adminId,
+        entityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+        entityId: complaint.id,
+        action: AUDIT_ACTION.COMPLAINT_RESOLVED,
+        oldData: {
+          status: complaint.status,
+          handledById: complaint.handledById,
+          resolution: complaint.resolution,
+        },
+        newData: {
+          status: input.status,
+          handledById: adminId,
+          resolution: input.resolution,
+        },
+      });
+
+      const disputedLiquidation =
+        complaint.contract?.liquidation?.status === LIQUIDATION_STATUS.DISPUTED
+          ? complaint.contract.liquidation
+          : null;
+
+      const eventType =
+        input.status === COMPLAINT_STATUS.RESOLVED
+          ? NOTIFICATION_EVENT_TYPE.COMPLAINT_RESOLVED
+          : NOTIFICATION_EVENT_TYPE.COMPLAINT_REJECTED;
+
+      const statusLabel = input.status === COMPLAINT_STATUS.RESOLVED ? 'đã được giải quyết' : 'đã bị bác bỏ';
+      const baseContent = `Khiếu nại "${complaint.subject}" ${statusLabel}. Kết luận: ${input.resolution}`;
+      const content = disputedLiquidation
+        ? `${baseContent} Hợp đồng liên quan đang có bảng thanh lý ở trạng thái tranh chấp (DISPUTED); vui lòng tiếp tục cập nhật và chốt thanh lý tại phân hệ Thanh lý.`
+        : baseContent;
+
+      const metadata: Record<string, Prisma.InputJsonValue> = {
+        complaintId: complaint.id,
+        status: input.status,
+        ...(complaint.contractId ? { contractId: complaint.contractId } : {}),
+        ...(disputedLiquidation
+          ? {
+              liquidationId: disputedLiquidation.id,
+              liquidationStatus: LIQUIDATION_STATUS.DISPUTED,
+              liquidationFollowUpRequired: true,
+            }
+          : {}),
+      };
+
+      const partyIds = [complaint.reporterId, complaint.targetUserId].filter(
+        (id): id is string => Boolean(id),
+      );
+      const notificationInputs: CreateNotificationInput[] = partyIds.map((recipientId) => ({
+        recipientId,
+        title: formatNotificationTitle(
+          input.status === COMPLAINT_STATUS.RESOLVED
+            ? `Khiếu nại đã được giải quyết: ${complaint.subject}`
+            : `Khiếu nại đã bị bác bỏ: ${complaint.subject}`,
+        ),
+        eventType,
+        payload: {
+          content,
+          actionUrl: `/complaints/${complaint.id}`,
+          relatedEntityType: AUDIT_ENTITY_TYPE.COMPLAINT,
+          relatedEntityId: complaint.id,
+          metadata,
+        },
+      }));
+
+      await ComplaintRepository.createComplaintNotifications(
+        tx,
+        deduplicateNotifications(notificationInputs, adminId),
+      );
+
+      return reloadComplaintDetailInTx(tx, complaint.id);
+    });
   }
 
   public static async hasOpenComplaintForContract(

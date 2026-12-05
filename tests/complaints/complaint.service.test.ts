@@ -13,15 +13,18 @@ import {
   NOTIFICATION_EVENT_TYPE,
   REPAIR_TICKET_STATUS,
 } from '../../src/common/constants/phase3-status';
+import { LIQUIDATION_STATUS } from '../../src/common/constants/contract-lifecycle.constants';
 import { ApiError } from '../../src/common/errors/api-error';
 import type { CurrentUser } from '../../src/common/middleware/require-role';
 import { ComplaintRepository } from '../../src/modules/complaints/complaint.repository';
 import { ComplaintService } from '../../src/modules/complaints/complaint.service';
-import type {
-  ComplaintDetailRow,
-  ComplaintListRow,
-  ContractTargetRow,
-  OriginTicketContextRow,
+import {
+  COMPLAINT_EVIDENCE_SUBMITTED_AUDIT_ACTION,
+  type ComplaintDetailRow,
+  type ComplaintListRow,
+  type ComplaintMutationRow,
+  type ContractTargetRow,
+  type OriginTicketContextRow,
 } from '../../src/modules/complaints/complaint.types';
 import { mediaService } from '../../src/modules/media/media.service';
 
@@ -749,3 +752,385 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
     assert.equal(detail.id, COMPLAINT_ID);
   });
 });
+
+function makeMutationRow(overrides: Partial<ComplaintMutationRow> = {}): ComplaintMutationRow {
+  return {
+    id: COMPLAINT_ID,
+    reporterId: TENANT_ID,
+    targetUserId: LANDLORD_ID,
+    targetRoomId: ROOM_ID,
+    originTicketId: null,
+    contractId: CONTRACT_ID,
+    subject: 'Khiếu nại mẫu workflow',
+    reason: COMPLAINT_REASON_CODE.LIQUIDATION_DISPUTE,
+    status: COMPLAINT_STATUS.SUBMITTED,
+    handledById: null,
+    evidenceUrl: 'https://res.cloudinary.com/demo/image/upload/v1/initial.webp',
+    evidenceRequestMessage: null,
+    extraEvidenceUrl: null,
+    evidenceNote: null,
+    resolution: null,
+    contract: {
+      id: CONTRACT_ID,
+      liquidation: null,
+    },
+    ...overrides,
+  };
+}
+
+describe('ComplaintService — Part 2 (Evidence Loop & Admin Workflows)', () => {
+  test('investigateComplaint: SUBMITTED -> INVESTIGATING, rejects invalid status/closed/404', async () => {
+    const audits: any[] = [];
+    const notifications: any[] = [];
+    const updates: any[] = [];
+
+    stubMethod(ComplaintRepository, 'withTransaction', async (fn) => fn({} as any));
+    stubMethod(ComplaintRepository, 'lockComplaintRow', async () => true);
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () => makeMutationRow());
+    stubMethod(ComplaintRepository, 'updateComplaint', async (_tx, _id, data) => {
+      updates.push(data);
+    });
+    stubMethod(ComplaintRepository, 'recordComplaintAudit', async (_tx, input) => {
+      audits.push(input);
+    });
+    stubMethod(ComplaintRepository, 'createComplaintNotifications', async (_tx, inputs) => {
+      notifications.push(...inputs);
+    });
+    stubMethod(ComplaintRepository, 'findComplaintDetailById', async () =>
+      makeDetailRow({ status: COMPLAINT_STATUS.INVESTIGATING, handledById: ADMIN_ID }),
+    );
+    stubMethod(ComplaintRepository, 'findEvidenceAuditLogs', async () => []);
+
+    const result = await ComplaintService.investigateComplaint(COMPLAINT_ID, ADMIN_USER);
+    assert.equal(result.status, COMPLAINT_STATUS.INVESTIGATING);
+    assert.deepEqual(updates[0], {
+      status: COMPLAINT_STATUS.INVESTIGATING,
+      handledById: ADMIN_ID,
+    });
+    assert.equal(audits[0].action, AUDIT_ACTION.COMPLAINT_INVESTIGATED);
+    assert.deepEqual(
+      notifications.map((n) => n.recipientId).sort(),
+      [TENANT_ID, LANDLORD_ID].sort(),
+    );
+    assert.ok(
+      notifications.every((n) => n.eventType === NOTIFICATION_EVENT_TYPE.COMPLAINT_INVESTIGATING),
+    );
+
+    // Non-SUBMITTED open status -> 409 COMPLAINT_INVALID_STATUS
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({ status: COMPLAINT_STATUS.NEED_MORE_INFO }),
+    );
+    await assertApiErrorAsync(
+      () => ComplaintService.investigateComplaint(COMPLAINT_ID, ADMIN_USER),
+      409,
+      'COMPLAINT_INVALID_STATUS',
+    );
+
+    // Closed -> 409 COMPLAINT_ALREADY_CLOSED
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({ status: COMPLAINT_STATUS.RESOLVED }),
+    );
+    await assertApiErrorAsync(
+      () => ComplaintService.investigateComplaint(COMPLAINT_ID, ADMIN_USER),
+      409,
+      'COMPLAINT_ALREADY_CLOSED',
+    );
+
+    // Missing -> 404 COMPLAINT_NOT_FOUND
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () => null);
+    await assertApiErrorAsync(
+      () => ComplaintService.investigateComplaint(COMPLAINT_ID, ADMIN_USER),
+      404,
+      'COMPLAINT_NOT_FOUND',
+    );
+  });
+
+  test('requestComplaintEvidence: transitions to NEED_MORE_INFO, validates recipientUserId, blocks closed', async () => {
+    const audits: any[] = [];
+    const notifications: any[] = [];
+    const updates: any[] = [];
+
+    stubMethod(ComplaintRepository, 'withTransaction', async (fn) => fn({} as any));
+    stubMethod(ComplaintRepository, 'lockComplaintRow', async () => true);
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({ status: COMPLAINT_STATUS.INVESTIGATING }),
+    );
+    stubMethod(ComplaintRepository, 'updateComplaint', async (_tx, _id, data) => {
+      updates.push(data);
+    });
+    stubMethod(ComplaintRepository, 'recordComplaintAudit', async (_tx, input) => {
+      audits.push(input);
+    });
+    stubMethod(ComplaintRepository, 'createComplaintNotifications', async (_tx, inputs) => {
+      notifications.push(...inputs);
+    });
+    stubMethod(ComplaintRepository, 'findComplaintDetailById', async () =>
+      makeDetailRow({
+        status: COMPLAINT_STATUS.NEED_MORE_INFO,
+        handledById: ADMIN_ID,
+        evidenceRequestMessage: 'Vui lòng gửi biên bản bàn giao phòng.',
+      }),
+    );
+    stubMethod(ComplaintRepository, 'findEvidenceAuditLogs', async () => []);
+
+    const res = await ComplaintService.requestComplaintEvidence(
+      COMPLAINT_ID,
+      { recipientUserId: LANDLORD_ID, message: 'Vui lòng gửi biên bản bàn giao phòng.' },
+      ADMIN_USER,
+    );
+    assert.equal(res.status, COMPLAINT_STATUS.NEED_MORE_INFO);
+    assert.equal(updates[0].status, COMPLAINT_STATUS.NEED_MORE_INFO);
+    assert.equal(updates[0].evidenceRequestMessage, 'Vui lòng gửi biên bản bàn giao phòng.');
+    assert.equal(audits[0].action, AUDIT_ACTION.COMPLAINT_EVIDENCE_REQUESTED);
+    assert.equal(audits[0].newData.recipientUserId, LANDLORD_ID);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].recipientId, LANDLORD_ID);
+    assert.equal(
+      notifications[0].eventType,
+      NOTIFICATION_EVENT_TYPE.COMPLAINT_EVIDENCE_REQUESTED,
+    );
+
+    // Invalid recipient -> 422 INVALID_EVIDENCE_RECIPIENT
+    await assertApiErrorAsync(
+      () =>
+        ComplaintService.requestComplaintEvidence(
+          COMPLAINT_ID,
+          { recipientUserId: OUTSIDER_ID, message: 'Thông điệp yêu cầu hợp lệ.' },
+          ADMIN_USER,
+        ),
+      422,
+      'INVALID_EVIDENCE_RECIPIENT',
+    );
+
+    // Closed -> 409 COMPLAINT_ALREADY_CLOSED
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({ status: COMPLAINT_STATUS.REJECTED }),
+    );
+    await assertApiErrorAsync(
+      () =>
+        ComplaintService.requestComplaintEvidence(
+          COMPLAINT_ID,
+          { recipientUserId: TENANT_ID, message: 'Thông điệp yêu cầu hợp lệ.' },
+          ADMIN_USER,
+        ),
+      409,
+      'COMPLAINT_ALREADY_CLOSED',
+    );
+  });
+
+  test('submitComplaintEvidence: anti-IDOR, NEED_MORE_INFO->INVESTIGATING, preserves old images, and rolls back new upload on tx fail', async () => {
+    // 1. Outsider -> 404 without Cloudinary upload
+    let uploadCalled = false;
+    stubMethod(mediaService, 'uploadStream', async () => {
+      uploadCalled = true;
+      return { secureUrl: 'https://res.cloudinary.com/demo/extra.webp', publicId: 'extra-1' };
+    });
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () => makeMutationRow());
+
+    await assertApiErrorAsync(
+      () =>
+        ComplaintService.submitComplaintEvidence(
+          COMPLAINT_ID,
+          { evidenceNote: 'Người ngoài gửi ké' },
+          makeFakeFile(),
+          { ...TENANT_USER, id: OUTSIDER_ID },
+        ),
+      404,
+      'COMPLAINT_NOT_FOUND',
+    );
+    assert.equal(uploadCalled, false);
+
+    // 2. Closed -> 409 COMPLAINT_ALREADY_CLOSED without Cloudinary upload
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({ status: COMPLAINT_STATUS.RESOLVED }),
+    );
+    await assertApiErrorAsync(
+      () =>
+        ComplaintService.submitComplaintEvidence(
+          COMPLAINT_ID,
+          { evidenceNote: 'Khiếu nại đã đóng rồi' },
+          makeFakeFile(),
+          TENANT_USER,
+        ),
+      409,
+      'COMPLAINT_ALREADY_CLOSED',
+    );
+    assert.equal(uploadCalled, false);
+
+    // 3. NEED_MORE_INFO + existing extraEvidenceUrl -> transitions to INVESTIGATING, does NOT delete old extraEvidenceUrl, notifies handledById + opposing party
+    const deletedPublicIds: string[] = [];
+    const updates: any[] = [];
+    const audits: any[] = [];
+    const notifications: any[] = [];
+
+    stubMethod(mediaService, 'deleteResource', async (publicId) => {
+      deletedPublicIds.push(publicId);
+      return true;
+    });
+    stubMethod(ComplaintRepository, 'withTransaction', async (fn) => fn({} as any));
+    stubMethod(ComplaintRepository, 'lockComplaintRow', async () => true);
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({
+        status: COMPLAINT_STATUS.NEED_MORE_INFO,
+        handledById: ADMIN_ID,
+        extraEvidenceUrl: 'https://res.cloudinary.com/demo/image/upload/v1/old-extra.webp',
+      }),
+    );
+    stubMethod(ComplaintRepository, 'updateComplaint', async (_tx, _id, data) => {
+      updates.push(data);
+    });
+    stubMethod(ComplaintRepository, 'recordComplaintAudit', async (_tx, input) => {
+      audits.push(input);
+    });
+    stubMethod(ComplaintRepository, 'createComplaintNotifications', async (_tx, inputs) => {
+      notifications.push(...inputs);
+    });
+    stubMethod(ComplaintRepository, 'findComplaintDetailById', async () =>
+      makeDetailRow({ status: COMPLAINT_STATUS.INVESTIGATING }),
+    );
+    stubMethod(ComplaintRepository, 'findEvidenceAuditLogs', async () => []);
+
+    // Text-only round: extraEvidenceUrl must NOT be cleared
+    await ComplaintService.submitComplaintEvidence(
+      COMPLAINT_ID,
+      { evidenceNote: 'Bổ sung giải trình văn bản không kèm ảnh' },
+      undefined,
+      TENANT_USER,
+    );
+    assert.equal(updates[0].status, COMPLAINT_STATUS.INVESTIGATING);
+    assert.equal('extraEvidenceUrl' in updates[0], false);
+    assert.equal('evidenceUrl' in updates[0], false);
+    assert.equal(deletedPublicIds.length, 0);
+    assert.equal(audits[0].action, COMPLAINT_EVIDENCE_SUBMITTED_AUDIT_ACTION);
+    assert.deepEqual(
+      notifications.map((n) => n.recipientId).sort(),
+      [ADMIN_ID, LANDLORD_ID].sort(),
+    );
+
+    // Photo round by Landlord when handledById is null -> falls back to active admins + reporterId, never deletes old extraEvidenceUrl
+    updates.length = 0;
+    notifications.length = 0;
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({
+        status: COMPLAINT_STATUS.SUBMITTED,
+        handledById: null,
+        extraEvidenceUrl: 'https://res.cloudinary.com/demo/image/upload/v1/old-extra.webp',
+      }),
+    );
+    stubMethod(ComplaintRepository, 'findActiveAdminIds', async () => [ADMIN_ID]);
+    stubMethod(mediaService, 'uploadStream', async (_buf, options) => ({
+      secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+      publicId: options.publicId ?? '',
+    }));
+
+    await ComplaintService.submitComplaintEvidence(
+      COMPLAINT_ID,
+      {},
+      makeFakeFile(),
+      LANDLORD_USER,
+    );
+    assert.equal(updates[0].status, COMPLAINT_STATUS.SUBMITTED);
+    assert.ok(updates[0].extraEvidenceUrl?.includes('/extra_'));
+    assert.equal('evidenceUrl' in updates[0], false);
+    assert.equal(deletedPublicIds.length, 0);
+    assert.deepEqual(
+      notifications.map((n) => n.recipientId).sort(),
+      [ADMIN_ID, TENANT_ID].sort(),
+    );
+
+    // 4. Tx error after uploading new extra photo -> rolls back ONLY newly uploaded publicId
+    stubMethod(ComplaintRepository, 'withTransaction', async () => {
+      throw new Error('Tx aborted');
+    });
+    await assert.rejects(
+      () =>
+        ComplaintService.submitComplaintEvidence(
+          COMPLAINT_ID,
+          { evidenceNote: 'Rollback test' },
+          makeFakeFile(),
+          TENANT_USER,
+        ),
+      /Tx aborted/,
+    );
+    assert.equal(deletedPublicIds.length, 1);
+    assert.match(deletedPublicIds[0], new RegExp(`^rentmate/complaints/${COMPLAINT_ID}/extra_`));
+  });
+
+  test('resolveComplaint: resolves from SUBMITTED/INVESTIGATING/NEED_MORE_INFO, handles DISPUTED liquidation context, blocks closed', async () => {
+    const liquidationId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const audits: any[] = [];
+    const notifications: any[] = [];
+
+    stubMethod(ComplaintRepository, 'withTransaction', async (fn) => fn({} as any));
+    stubMethod(ComplaintRepository, 'lockComplaintRow', async () => true);
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({
+        status: COMPLAINT_STATUS.NEED_MORE_INFO,
+        contract: {
+          id: CONTRACT_ID,
+          liquidation: {
+            id: liquidationId,
+            status: LIQUIDATION_STATUS.DISPUTED,
+          },
+        },
+      }),
+    );
+    stubMethod(ComplaintRepository, 'updateComplaint', async () => {});
+    stubMethod(ComplaintRepository, 'recordComplaintAudit', async (_tx, input) => {
+      audits.push(input);
+    });
+    stubMethod(ComplaintRepository, 'createComplaintNotifications', async (_tx, inputs) => {
+      notifications.push(...inputs);
+    });
+    stubMethod(ComplaintRepository, 'findComplaintDetailById', async () =>
+      makeDetailRow({
+        status: COMPLAINT_STATUS.RESOLVED,
+        handledById: ADMIN_ID,
+        resolution: 'Chấp nhận yêu cầu hoàn cọc.',
+      }),
+    );
+    stubMethod(ComplaintRepository, 'findEvidenceAuditLogs', async () => []);
+
+    const res = await ComplaintService.resolveComplaint(
+      COMPLAINT_ID,
+      { status: COMPLAINT_STATUS.RESOLVED, resolution: 'Chấp nhận yêu cầu hoàn cọc.' },
+      ADMIN_USER,
+    );
+    assert.equal(res.status, COMPLAINT_STATUS.RESOLVED);
+    assert.equal(audits[0].action, AUDIT_ACTION.COMPLAINT_RESOLVED);
+    assert.equal(audits[0].newData.status, COMPLAINT_STATUS.RESOLVED);
+    assert.equal(notifications.length, 2);
+    assert.ok(notifications.every((n) => n.eventType === NOTIFICATION_EVENT_TYPE.COMPLAINT_RESOLVED));
+    assert.equal(notifications[0].payload.metadata.liquidationId, liquidationId);
+    assert.equal(notifications[0].payload.metadata.liquidationStatus, LIQUIDATION_STATUS.DISPUTED);
+    assert.equal(notifications[0].payload.metadata.liquidationFollowUpRequired, true);
+
+    // REJECTED from SUBMITTED uses COMPLAINT_REJECTED eventType
+    notifications.length = 0;
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({ status: COMPLAINT_STATUS.SUBMITTED }),
+    );
+    await ComplaintService.resolveComplaint(
+      COMPLAINT_ID,
+      { status: COMPLAINT_STATUS.REJECTED, resolution: 'Không đủ căn cứ chấp nhận khiếu nại.' },
+      ADMIN_USER,
+    );
+    assert.ok(notifications.every((n) => n.eventType === NOTIFICATION_EVENT_TYPE.COMPLAINT_REJECTED));
+
+    // Already closed -> 409 COMPLAINT_ALREADY_CLOSED
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async () =>
+      makeMutationRow({ status: COMPLAINT_STATUS.RESOLVED }),
+    );
+    await assertApiErrorAsync(
+      () =>
+        ComplaintService.resolveComplaint(
+          COMPLAINT_ID,
+          { status: COMPLAINT_STATUS.RESOLVED, resolution: 'Thử đóng lại lần 2.' },
+          ADMIN_USER,
+        ),
+      409,
+      'COMPLAINT_ALREADY_CLOSED',
+    );
+  });
+});
+
