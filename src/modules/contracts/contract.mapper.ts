@@ -1,16 +1,4 @@
-import type { ContractDetailRecord, ContractWithFees, HandoverRecordRow } from './contract.repository';
-
-export function mapToHandoverRecord(record: HandoverRecordRow) {
-  return {
-    id: record.id,
-    contractId: record.contractId,
-    handoverAt: record.handoverAt.toISOString(),
-    electricityE0: record.electricityE0.toNumber(),
-    waterW0: record.waterW0.toNumber(),
-    electricPhotoUrl: record.electricPhotoUrl,
-    waterPhotoUrl: record.waterPhotoUrl,
-  };
-}
+import type { ContractWithFees } from './contract.repository';
 
 export function mapToContract(contract: ContractWithFees) {
   return {
@@ -32,28 +20,5 @@ export function mapToContract(contract: ContractWithFees) {
       feeName,
       monthlyAmount: monthlyAmount.toNumber(),
     })),
-  };
-}
-
-export function mapToContractDetail(contract: ContractDetailRecord) {
-  return {
-    ...mapToContract(contract),
-    renewedFromId: contract.renewedFromId,
-    pendingMoveout: contract.pendingMoveout,
-    depositCarried: contract.depositCarried.toNumber(),
-    tenantNote: contract.tenantNote,
-    acceptedAt: contract.acceptedAt?.toISOString() ?? null,
-    activatedAt: contract.activatedAt?.toISOString() ?? null,
-    handoverRecord: contract.handoverRecord ? mapToHandoverRecord(contract.handoverRecord) : null,
-    room: contract.room
-      ? {
-          id: contract.room.id,
-          roomCode: contract.room.roomCode,
-          property: {
-            id: contract.room.property.id,
-            name: contract.room.property.name,
-          },
-        }
-      : undefined,
   };
 }
