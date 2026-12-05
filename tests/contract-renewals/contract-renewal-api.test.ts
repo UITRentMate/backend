@@ -1,0 +1,205 @@
+import { Prisma } from '@prisma/client';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, test } from 'node:test';
+
+import { app } from '../../src/app';
+import { prisma } from '../../src/infrastructure/database/prisma';
+import { signAccessToken } from '../../src/modules/auth/auth.security';
+
+const undo: Array<() => void> = [];
+afterEach(() => {
+  while (undo.length) undo.pop()!();
+});
+
+function stub(target: any, key: string, impl: (...args: any[]) => any) {
+  const original = target[key];
+  target[key] = impl;
+  undo.push(() => {
+    target[key] = original;
+  });
+}
+
+async function withTestServer(work: (base: string) => Promise<void>) {
+  process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
+  const server = createServer(app).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    await work(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+function authHeader(userId: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${signAccessToken(userId)}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+const landlordId = '550e8400-e29b-41d4-a716-446655440201';
+const tenantId = '550e8400-e29b-41d4-a716-446655440202';
+const roomId = '550e8400-e29b-41d4-a716-446655440203';
+const contractId = '550e8400-e29b-41d4-a716-446655440204';
+const renewalId = '550e8400-e29b-41d4-a716-446655440205';
+
+function makeActiveContract(overrides: Record<string, unknown> = {}) {
+  const soon = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+  return {
+    id: contractId,
+    roomId,
+    tenantId,
+    status: 'ACTIVE',
+    pendingMoveout: false,
+    startDate: new Date('2026-06-01T00:00:00.000Z'),
+    endDate: new Date(Date.UTC(soon.getUTCFullYear(), soon.getUTCMonth(), soon.getUTCDate())),
+    rentSnapshot: new Prisma.Decimal(3000000),
+    depositSnapshot: new Prisma.Decimal(3000000),
+    electricityRate: new Prisma.Decimal(3500),
+    waterRate: new Prisma.Decimal(20000),
+    room: {
+      id: roomId,
+      property: {
+        landlordId,
+        landlord: { accountStatus: 'ACTIVE' },
+      },
+    },
+    tenant: { accountStatus: 'ACTIVE' },
+    contractServiceFees: [],
+    contractResidents: [],
+    terminationNotices: [],
+    invoices: [],
+    renewalRequests: [],
+    ...overrides,
+  };
+}
+
+test('POST /renewals chặn >30 ngày (422), hóa đơn OVERDUE (422), và trùng PENDING (409)', async () => {
+  stub(prisma.user, 'findUnique', async () => ({
+    id: tenantId,
+    role: 'TENANT',
+    accountStatus: 'ACTIVE',
+    fullName: 'Tenant',
+  }));
+  stub(prisma.contract, 'findFirst', async () => ({ roomId }));
+  stub(prisma.contract, 'findMany', async () => []);
+
+  await withTestServer(async (base) => {
+    // Còn > 30 ngày -> 422 RENEWAL_WINDOW_NOT_OPEN
+    const farEnd = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () =>
+            makeActiveContract({
+              endDate: new Date(Date.UTC(farEnd.getUTCFullYear(), farEnd.getUTCMonth(), farEnd.getUTCDate())),
+            }),
+        },
+      }),
+    );
+    const farRes = await fetch(`${base}/contracts/${contractId}/renewals`, {
+      method: 'POST',
+      headers: authHeader(tenantId),
+      body: JSON.stringify({ proposedEndDate: '2028-06-01' }),
+    });
+    assert.equal(farRes.status, 422);
+    assert.equal((await farRes.json()).code, 'RENEWAL_WINDOW_NOT_OPEN');
+
+    // Hóa đơn OVERDUE -> 422 OVERDUE_INVOICE_BLOCKS_RENEWAL
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () => makeActiveContract({ invoices: [{ id: 'inv-1' }] }),
+        },
+      }),
+    );
+    const overdueRes = await fetch(`${base}/contracts/${contractId}/renewals`, {
+      method: 'POST',
+      headers: authHeader(tenantId),
+      body: JSON.stringify({ proposedEndDate: '2028-06-01' }),
+    });
+    assert.equal(overdueRes.status, 422);
+    assert.equal((await overdueRes.json()).code, 'OVERDUE_INVOICE_BLOCKS_RENEWAL');
+
+    // Đã có PENDING -> 409 PENDING_RENEWAL_EXISTS
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () => makeActiveContract({ renewalRequests: [{ id: renewalId }] }),
+        },
+      }),
+    );
+    const dupRes = await fetch(`${base}/contracts/${contractId}/renewals`, {
+      method: 'POST',
+      headers: authHeader(tenantId),
+      body: JSON.stringify({ proposedEndDate: '2028-06-01' }),
+    });
+    assert.equal(dupRes.status, 409);
+    assert.equal((await dupRes.json()).code, 'PENDING_RENEWAL_EXISTS');
+  });
+});
+
+test('PATCH /respond chặn người đề xuất tự accept (403) và kiểm tra CANCEL (200)', async () => {
+  stub(prisma.user, 'findUnique', async () => ({
+    id: tenantId,
+    role: 'TENANT',
+    accountStatus: 'ACTIVE',
+    fullName: 'Tenant',
+  }));
+  stub(prisma.contract, 'findFirst', async () => ({ roomId }));
+  stub(prisma.contract, 'findMany', async () => []);
+
+  const mockRenewal = {
+    id: renewalId,
+    contractId,
+    requestedById: tenantId,
+    respondedById: null,
+    proposedEndDate: new Date('2028-06-01T00:00:00.000Z'),
+    proposedRent: null,
+    note: 'Gia hạn',
+    responseNote: null,
+    status: 'PENDING',
+    acceptedAt: null,
+    respondedAt: null,
+    createdAt: new Date(),
+  };
+
+  await withTestServer(async (base) => {
+    stub(prisma, '$transaction', async (work: any) =>
+      work({
+        $queryRaw: async () => [],
+        contract: {
+          findFirst: async () => ({ roomId }),
+          findUnique: async () => makeActiveContract(),
+        },
+        renewalRequest: {
+          findUnique: async () => mockRenewal,
+          update: async ({ data }: any) => ({ ...mockRenewal, ...data }),
+        },
+      }),
+    );
+
+    const selfRespond = await fetch(`${base}/contracts/${contractId}/renewals/${renewalId}/respond`, {
+      method: 'PATCH',
+      headers: authHeader(tenantId),
+      body: JSON.stringify({ decision: 'ACCEPTED' }),
+    });
+    assert.equal(selfRespond.status, 403);
+
+    const cancelRes = await fetch(`${base}/contracts/${contractId}/renewals/${renewalId}/cancel`, {
+      method: 'PATCH',
+      headers: authHeader(tenantId),
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal((await cancelRes.json()).status, 'CANCELLED');
+  });
+});

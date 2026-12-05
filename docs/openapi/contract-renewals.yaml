@@ -1,0 +1,218 @@
+openapi: 3.1.0
+info:
+  title: RentMate API — Gia hạn hợp đồng (BE-P4-05 / Issue #55)
+  version: 1.0.0
+servers:
+  - url: http://localhost:5000
+paths:
+  /api/v1/contracts/{contractId}/renewals:
+    get:
+      tags: [Contract Renewals]
+      summary: Danh sách lịch sử đề xuất gia hạn hợp đồng
+      operationId: listContractRenewals
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './contracts-and-deposits.yaml#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Danh sách đề xuất gia hạn
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RenewalRequest'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+    post:
+      tags: [Contract Renewals]
+      summary: Đề xuất gia hạn hợp đồng
+      operationId: createContractRenewal
+      description: Chỉ chủ phòng hoặc người thuê đứng tên hợp đồng được đề xuất trong vòng <= 30 ngày trước ngày hết hạn và không có hóa đơn quá hạn.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './contracts-and-deposits.yaml#/components/parameters/ContractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposedEndDate]
+              additionalProperties: false
+              properties:
+                proposedEndDate: { type: string, format: date }
+                proposedRent: { type: number, exclusiveMinimum: 0 }
+                note: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '201':
+          description: Đã tạo đề xuất gia hạn PENDING
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenewalRequest'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          description: ACCOUNT_LOCKED hoặc FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_CONTRACT_STATUS hoặc PENDING_RENEWAL_EXISTS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '422':
+          description: RENEWAL_WINDOW_NOT_OPEN hoặc OVERDUE_INVOICE_BLOCKS_RENEWAL
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/renewals/{renewalId}/respond:
+    patch:
+      tags: [Contract Renewals]
+      summary: Phản hồi đề xuất gia hạn hợp đồng
+      operationId: respondContractRenewal
+      description: Bên còn lại phản hồi ACCEPTED hoặc REJECTED. Nếu ACCEPTED, hợp đồng cũ chuyển sang RENEWED và tạo hợp đồng mới ACTIVE kế thừa depositCarried.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './contracts-and-deposits.yaml#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/RenewalId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              additionalProperties: false
+              properties:
+                decision: { type: string, enum: [ACCEPTED, REJECTED] }
+                responseNote: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '200':
+          description: Kết quả phản hồi gia hạn
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [renewal, newContract]
+                properties:
+                  renewal:
+                    $ref: '#/components/schemas/RenewalRequest'
+                  newContract:
+                    oneOf:
+                      - $ref: './contracts-and-deposits.yaml#/components/schemas/Contract'
+                      - type: "null"
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          description: FORBIDDEN hoặc ACCOUNT_LOCKED
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_RENEWAL_STATUS hoặc INVALID_CONTRACT_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '422':
+          description: OVERDUE_INVOICE_BLOCKS_RENEWAL
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/renewals/{renewalId}/cancel:
+    patch:
+      tags: [Contract Renewals]
+      summary: Hủy đề xuất gia hạn đang PENDING
+      operationId: cancelContractRenewal
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './contracts-and-deposits.yaml#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/RenewalId'
+      responses:
+        '200':
+          description: Đề xuất gia hạn đã chuyển sang CANCELLED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenewalRequest'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_RENEWAL_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+components:
+  parameters:
+    RenewalId:
+      name: renewalId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    RenewalRequest:
+      type: object
+      required: [id, contractId, requestedById, respondedById, proposedEndDate, proposedRent, note, responseNote, status, acceptedAt, respondedAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        contractId: { type: string, format: uuid }
+        requestedById: { type: string, format: uuid }
+        respondedById: { type: [string, "null"], format: uuid }
+        proposedEndDate: { type: string, format: date }
+        proposedRent: { type: [number, "null"] }
+        note: { type: [string, "null"] }
+        responseNote: { type: [string, "null"] }
+        status: { type: string, enum: [PENDING, ACCEPTED, REJECTED, CANCELLED] }
+        acceptedAt: { type: [string, "null"], format: date-time }
+        respondedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
