@@ -109,6 +109,43 @@ describe('Residence Report Validation', () => {
     );
     assertValidationError(() => validateResidenceReportQuery({ newResidentsWithinDays: '3.5' }), 'newResidentsWithinDays');
     assertValidationError(() => validateResidenceReportQuery({ onlyMissingData: 'yes' }), 'onlyMissingData');
+
+    // Chặn query rỗng hoặc sai kiểu âm thầm bỏ bộ lọc
+    assertValidationError(() => validateResidenceReportQuery({ roomIds: '' }), 'roomIds');
+    assertValidationError(() => validateResidenceReportQuery({ roomIds: '   ' }), 'roomIds');
+    assertValidationError(() => validateResidenceReportQuery({ roomIds: [] }), 'roomIds');
+    assertValidationError(() => validateResidenceReportQuery({ roomIds: [UUID_1, ''] }), 'roomIds');
+    assertValidationError(() => validateResidenceReportQuery({ roomIds: null }), 'roomIds');
+    assertValidationError(() => validateResidenceReportQuery({ residentUserIds: '' }), 'residentUserIds');
+    assertValidationError(() => validateResidenceReportQuery({ residentUserIds: '   ' }), 'residentUserIds');
+    assertValidationError(() => validateResidenceReportQuery({ residentUserIds: [] }), 'residentUserIds');
+    assertValidationError(
+      () => validateResidenceReportQuery({ residentUserIds: [UUID_1, ''] }),
+      'residentUserIds',
+    );
+    assertValidationError(
+      () => validateResidenceReportQuery({ newResidentsWithinDays: '' }),
+      'newResidentsWithinDays',
+    );
+    assertValidationError(
+      () => validateResidenceReportQuery({ newResidentsWithinDays: '   ' }),
+      'newResidentsWithinDays',
+    );
+    assertValidationError(
+      () => validateResidenceReportQuery({ newResidentsWithinDays: null }),
+      'newResidentsWithinDays',
+    );
+    assertValidationError(
+      () => validateResidenceReportQuery({ newResidentsWithinDays: ['30'] }),
+      'newResidentsWithinDays',
+    );
+    assertValidationError(() => validateResidenceReportQuery({ onlyMissingData: '' }), 'onlyMissingData');
+    assertValidationError(() => validateResidenceReportQuery({ onlyMissingData: '   ' }), 'onlyMissingData');
+    assertValidationError(() => validateResidenceReportQuery({ onlyMissingData: null }), 'onlyMissingData');
+    assertValidationError(
+      () => validateResidenceReportQuery({ onlyMissingData: ['true'] }),
+      'onlyMissingData',
+    );
   });
 
   test('validateExportResidenceReportBody mặc định CSV và từ chối format/field không hợp lệ', () => {
@@ -160,7 +197,19 @@ describe('Residence Report Validation', () => {
       () => validateRemindResidenceReportBody({ customMessage: 'a'.repeat(MAX_CUSTOM_MESSAGE_LENGTH + 1) }),
       'customMessage',
     );
+    assertValidationError(
+      () =>
+        validateRemindResidenceReportBody({
+          customMessage: `  ${'a'.repeat(MAX_CUSTOM_MESSAGE_LENGTH)}  `,
+        }),
+      'customMessage',
+    );
+    assertValidationError(() => validateRemindResidenceReportBody({ customMessage: '' }), 'customMessage');
     assertValidationError(() => validateRemindResidenceReportBody({ customMessage: '   ' }), 'customMessage');
+    assertValidationError(() => validateRemindResidenceReportBody({ customMessage: '\t\n  ' }), 'customMessage');
+    assert.deepEqual(validateRemindResidenceReportBody({ customMessage: '  Dòng 1\nDòng 2  ' }), {
+      customMessage: 'Dòng 1\nDòng 2',
+    });
     assertValidationError(() => validateRemindResidenceReportBody({ unknownKey: true }));
   });
 

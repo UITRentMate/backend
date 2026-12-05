@@ -221,7 +221,9 @@ git commit -m "feat(residence-reports): add exceljs dependency and CSV/XLSX expo
   - `findOwnedProperty(propertyId: string, landlordId: string): Promise<OwnedPropertyRow | null>`
   - `findActiveContractsWithResidents(propertyId: string, roomIds?: readonly string[]): Promise<ResidenceContractRow[]>`
   - `recordExportAuditLog(params: ExportAuditLogParams): Promise<void>`
-  - `sendRemindersInTx(params: SendRemindersTxParams): Promise<number>`
+  - `withTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>`
+  - `createReminderNotificationsInTx(tx: Prisma.TransactionClient, notifications: readonly CreateNotificationInput[]): Promise<number>`
+  - `recordReminderAuditInTx(tx: Prisma.TransactionClient, params: ReminderAuditLogParams): Promise<void>`
 - Produces (`ResidenceReportService` + exported pure helpers):
   - `detectMissingRequiredFields(user: ResidenceUserRow): ResidenceRequiredField[]`
   - `toVietnamCalendarDate(value: Date, isDateOnly: boolean): { isoDate: string; dayIndex: number }`
@@ -254,10 +256,10 @@ Viết unit tests (mock các phương thức trên `ResidenceReportRepository` v
 - `exportResidenceReport`:
   - Gọi exporter đúng theo `format` (`CSV` sync hoặc `await buildResidenceReportXlsx(...)` cho `XLSX`), trả kèm `filename`, `contentType`, `buffer`, `rowCount` (theo `(roomId, userId)`), `missingCount` (theo `userId` duy nhất), và gọi `recordExportAuditLog` (assert `newData` KHÔNG chứa số CCCD).
 - `remindMissingResidenceInfo`:
-  - Bỏ trống `residentUserIds` → tự lọc toàn bộ cư dân thiếu trường (dedup `userId`), gọi `sendRemindersInTx` với `eventType = 'RESIDENCE_INFO_REMINDER'`, `actionUrl = '/profile'`, `metadata.updateEndpoint = 'PUT /api/v1/users/me'`.
-  - Truyền `residentUserIds` chứa 1 UUID ngoài khu trọ → ném `400 INVALID_RESIDENT_RECIPIENTS` và **không gọi** `sendRemindersInTx`.
+  - Bỏ trống `residentUserIds` → tự lọc toàn bộ cư dân thiếu trường (dedup `userId`), Service điều phối qua `withTransaction((tx) => ...)` gọi `createReminderNotificationsInTx` (`eventType = 'RESIDENCE_INFO_REMINDER'`, `actionUrl = '/profile'`, `metadata.updateEndpoint = 'PUT /api/v1/users/me'`) và `recordReminderAuditInTx`.
+  - Truyền `residentUserIds` chứa 1 UUID ngoài khu trọ → ném `400 INVALID_RESIDENT_RECIPIENTS` và **không gọi** `withTransaction` / `createReminderNotificationsInTx` / `recordReminderAuditInTx`.
   - Truyền `residentUserIds` gồm 1 cư dân thiếu trường + 1 cư dân đã đủ trường → gửi cho 1 người thiếu (`sentCount: 1`), bỏ qua 1 người đủ (`skippedCompleteCount: 1`, `skippedCompleteUserIds`).
-  - Không có ai thiếu thông tin → trả `sentCount: 0` và không gọi `sendRemindersInTx`.
+  - Không có ai thiếu thông tin → trả `sentCount: 0` và không gọi `withTransaction`.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -269,9 +271,9 @@ Expected: FAIL (module not found).
 - Trong `residence-report.repository.ts`:
   - `RESIDENT_USER_SELECT` chỉ gồm `{ id, fullName, phone, dateOfBirth, address, idCardNumber, idCardIssuedDate, idCardIssuedPlace }`.
   - `findActiveContractsWithResidents` lọc `status: { in: [...RESIDENCE_REPORT_CONTRACT_STATUSES] }`, `room: { propertyId, ...(roomIds?.length ? { id: { in: [...roomIds] } } : {}) }`, `contractResidents: { where: { leftAt: null }, ... }`.
-  - `sendRemindersInTx` bọc `createNotificationsBatch(tx, notifications)` + `recordAuditLog(tx, ...)` trong 1 `prisma.$transaction`.
+  - Theo `AGENTS.md §2.2` (Service điều phối transaction nhiều bảng nhưng không import trực tiếp `prisma`), Repository cung cấp `withTransaction(fn)` bọc `prisma.$transaction(fn)` cùng 2 hàm nguyên tử `createReminderNotificationsInTx(tx, notifications)` và `recordReminderAuditInTx(tx, params)`.
 - Trong `residence-report.service.ts`:
-  - Không import `prisma`; gọi `ResidenceReportRepository` và `await buildResidenceReportXlsx` / `buildResidenceReportCsv`.
+  - Không import `prisma`; điều phối transaction nhắc nhở nhiều bảng (`Notification` + `AuditLog`) qua `ResidenceReportRepository.withTransaction(async (tx) => ...)` gọi `createReminderNotificationsInTx` + `recordReminderAuditInTx`, và gọi `await buildResidenceReportXlsx` / `buildResidenceReportCsv`.
 
 - [ ] **Step 4: Run test to verify it passes**
 

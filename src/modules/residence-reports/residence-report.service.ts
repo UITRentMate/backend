@@ -573,13 +573,20 @@ export class ResidenceReportService {
       const notifications = toNotify.map((resident) =>
         buildReminderNotification(property, resident, input.customMessage),
       );
+      const recipientIds = toNotify.map((resident) => resident.userId);
 
-      await ResidenceReportRepository.sendRemindersInTx({
-        actorId: currentUser.id,
-        propertyId: property.id,
-        notifications,
-        recipientIds: toNotify.map((resident) => resident.userId),
-        skippedCompleteCount: skippedCompleteUserIds.length,
+      await ResidenceReportRepository.withTransaction(async (tx) => {
+        const sentCount = await ResidenceReportRepository.createReminderNotificationsInTx(
+          tx,
+          notifications,
+        );
+        await ResidenceReportRepository.recordReminderAuditInTx(tx, {
+          actorId: currentUser.id,
+          propertyId: property.id,
+          sentCount,
+          recipientIds,
+          skippedCompleteCount: skippedCompleteUserIds.length,
+        });
       });
     }
 

@@ -125,6 +125,14 @@ describe('Residence Report Service & Architecture Guard', () => {
     const userKeepCo = makeUser({ id: USER_1_ID, fullName: 'Cư dân Đúng Biên' });
     const userDropCo = makeUser({ id: USER_2_ID, fullName: 'Cư dân Ngoài Biên' });
     const userKeepDateOnly = makeUser({ id: USER_3_ID, fullName: 'Chủ HĐ DateOnly' });
+    const userKeepActivatedHolder = makeUser({
+      id: '44444444-5555-4666-8777-888888888884',
+      fullName: 'Chủ HĐ ActivatedAt Đúng Biên',
+    });
+    const userDropActivatedHolder = makeUser({
+      id: '44444444-5555-4666-8777-888888888885',
+      fullName: 'Chủ HĐ ActivatedAt Ngoài Biên',
+    });
 
     const contracts: ResidenceContractRow[] = [
       {
@@ -147,6 +155,26 @@ describe('Residence Report Service & Architecture Guard', () => {
           },
         ],
       },
+      {
+        id: 'c2-activated-keep',
+        status: CONTRACT_STATUS.ACTIVE,
+        // startDate cũ hơn cutoff nhưng activatedAt nằm đúng biên 00:00+07:00 -> ưu tiên activatedAt và GIỮ
+        startDate: new Date('2026-11-20T00:00:00.000Z'),
+        activatedAt: new Date('2026-11-26T17:00:00.000Z'), // 2026-11-27 00:00 +07:00 -> giữ
+        room: { id: ROOM_102_ID, roomCode: 'P.102' },
+        tenant: userKeepActivatedHolder,
+        contractResidents: [],
+      },
+      {
+        id: 'c3-activated-drop',
+        status: CONTRACT_STATUS.ACTIVE,
+        // startDate nằm trong cutoff nhưng activatedAt ở 23:59:59.999+07:00 hôm trước -> ưu tiên activatedAt và LOẠI
+        startDate: new Date('2026-11-27T00:00:00.000Z'),
+        activatedAt: new Date('2026-11-26T16:59:59.999Z'), // 2026-11-26 23:59:59.999 +07:00 -> loại
+        room: { id: ROOM_2_ID, roomCode: 'P.2' },
+        tenant: userDropActivatedHolder,
+        contractResidents: [],
+      },
     ];
 
     stubRepo('findOwnedProperty', async () => ownedProperty);
@@ -159,12 +187,13 @@ describe('Residence Report Service & Architecture Guard', () => {
       now,
     );
 
-    assert.equal(report.residents.length, 2);
+    assert.equal(report.residents.length, 3);
     assert.deepEqual(
       report.residents.map((r) => ({ userId: r.userId, moveInDate: r.moveInDate })),
       [
         { userId: USER_3_ID, moveInDate: '2026-11-27' },
         { userId: USER_1_ID, moveInDate: '2026-11-27' },
+        { userId: userKeepActivatedHolder.id, moveInDate: '2026-11-27' },
       ],
     );
   });
@@ -241,10 +270,20 @@ describe('Residence Report Service & Architecture Guard', () => {
     stubRepo('findOwnedProperty', async () => ownedProperty);
     stubRepo('findActiveContractsWithResidents', async () => contracts);
 
+    const fakeTx = { __txMarker: true } as unknown as Parameters<
+      Parameters<typeof ResidenceReportRepository.withTransaction>[0]
+    >[0];
     let capturedNotifications: unknown[] = [];
-    stubRepo('sendRemindersInTx', async ({ notifications }) => {
+    let capturedAudit: unknown = null;
+    stubRepo('withTransaction', async (fn) => fn(fakeTx));
+    stubRepo('createReminderNotificationsInTx', async (tx, notifications) => {
+      assert.equal(tx, fakeTx);
       capturedNotifications = [...notifications];
       return notifications.length;
+    });
+    stubRepo('recordReminderAuditInTx', async (tx, params) => {
+      assert.equal(tx, fakeTx);
+      capturedAudit = params;
     });
 
     const report = await ResidenceReportService.getResidenceReport(
@@ -292,6 +331,13 @@ describe('Residence Report Service & Architecture Guard', () => {
     );
     assert.equal(remindRes.sentCount, 1);
     assert.equal(capturedNotifications.length, 1);
+    assert.deepEqual(capturedAudit, {
+      actorId: LANDLORD_ID,
+      propertyId: PROPERTY_ID,
+      sentCount: 1,
+      recipientIds: [USER_1_ID],
+      skippedCompleteCount: 0,
+    });
     assert.deepEqual(remindRes.notifiedResidents[0].roomCodes, ['P.101', 'P.102']);
     const firstNotif = capturedNotifications[0] as {
       eventType: string;
@@ -417,10 +463,24 @@ describe('Residence Report Service & Architecture Guard', () => {
       },
     ]);
 
-    let sendCalls = 0;
-    stubRepo('sendRemindersInTx', async ({ notifications }) => {
-      sendCalls += 1;
+    const fakeTx = { __txMarker: true } as unknown as Parameters<
+      Parameters<typeof ResidenceReportRepository.withTransaction>[0]
+    >[0];
+    let txCalls = 0;
+    let notifCalls = 0;
+    let auditCalls = 0;
+    stubRepo('withTransaction', async (fn) => {
+      txCalls += 1;
+      return fn(fakeTx);
+    });
+    stubRepo('createReminderNotificationsInTx', async (tx, notifications) => {
+      assert.equal(tx, fakeTx);
+      notifCalls += 1;
       return notifications.length;
+    });
+    stubRepo('recordReminderAuditInTx', async (tx) => {
+      assert.equal(tx, fakeTx);
+      auditCalls += 1;
     });
 
     await assert.rejects(
@@ -435,7 +495,9 @@ describe('Residence Report Service & Architecture Guard', () => {
         error.statusCode === 400 &&
         error.code === 'INVALID_RESIDENT_RECIPIENTS',
     );
-    assert.equal(sendCalls, 0);
+    assert.equal(txCalls, 0);
+    assert.equal(notifCalls, 0);
+    assert.equal(auditCalls, 0);
 
     const mixedResult = await ResidenceReportService.remindMissingResidenceInfo(
       PROPERTY_ID,
@@ -445,7 +507,9 @@ describe('Residence Report Service & Architecture Guard', () => {
     assert.equal(mixedResult.sentCount, 1);
     assert.equal(mixedResult.skippedCompleteCount, 1);
     assert.deepEqual(mixedResult.skippedCompleteUserIds, [USER_1_ID]);
-    assert.equal(sendCalls, 1);
+    assert.equal(txCalls, 1);
+    assert.equal(notifCalls, 1);
+    assert.equal(auditCalls, 1);
 
     const onlyCompleteResult = await ResidenceReportService.remindMissingResidenceInfo(
       PROPERTY_ID,
@@ -454,6 +518,8 @@ describe('Residence Report Service & Architecture Guard', () => {
     );
     assert.equal(onlyCompleteResult.sentCount, 0);
     assert.equal(onlyCompleteResult.skippedCompleteCount, 1);
-    assert.equal(sendCalls, 1);
+    assert.equal(txCalls, 1);
+    assert.equal(notifCalls, 1);
+    assert.equal(auditCalls, 1);
   });
 });

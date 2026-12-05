@@ -17,6 +17,40 @@ function requireCurrentUser(res: Response): CurrentUser {
   return currentUser;
 }
 
+function hasUnparsedRequestBody(req: Request): boolean {
+  if (req.body !== undefined) {
+    return false;
+  }
+  if (req.headers['transfer-encoding'] !== undefined) {
+    return true;
+  }
+  const rawContentLength = req.headers['content-length'];
+  if (rawContentLength === undefined) {
+    return false;
+  }
+  const normalized = rawContentLength.trim();
+  if (!/^\d+$/.test(normalized)) {
+    return true;
+  }
+  return Number(normalized) > 0;
+}
+
+function assertOptionalJsonBodyParsed(req: Request): void {
+  if (!hasUnparsedRequestBody(req)) {
+    return;
+  }
+  if (!req.is('application/json')) {
+    throw new ApiError(
+      415,
+      'UNSUPPORTED_MEDIA_TYPE',
+      'Content-Type phải là application/json khi gửi request body',
+    );
+  }
+  throw new ApiError(400, 'VALIDATION_ERROR', 'Dữ liệu đầu vào không hợp lệ', {
+    _: ['Body JSON không hợp lệ hoặc chưa được parse'],
+  });
+}
+
 export class ResidenceReportController {
   public static async getResidenceReport(
     req: Request,
@@ -47,6 +81,7 @@ export class ResidenceReportController {
     try {
       const currentUser = requireCurrentUser(res);
       const propertyId = validatePropertyId(req.params.propertyId);
+      assertOptionalJsonBodyParsed(req);
       const input = validateExportResidenceReportBody(req.body);
       const result = await ResidenceReportService.exportResidenceReport(
         propertyId,
@@ -79,6 +114,7 @@ export class ResidenceReportController {
     try {
       const currentUser = requireCurrentUser(res);
       const propertyId = validatePropertyId(req.params.propertyId);
+      assertOptionalJsonBodyParsed(req);
       const input = validateRemindResidenceReportBody(req.body);
       const result = await ResidenceReportService.remindMissingResidenceInfo(
         propertyId,

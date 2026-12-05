@@ -298,6 +298,7 @@ describe('Residence Report HTTP API Tests', () => {
         'Content-Disposition, X-Export-Row-Count, X-Export-Missing-Count',
       );
       const csvBuf = Buffer.from(await csvRes.arrayBuffer());
+      assert.equal(Number(csvRes.headers.get('content-length')), csvBuf.length);
       assert.deepEqual([...csvBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
 
       const xlsxRes = await fetch(
@@ -315,6 +316,7 @@ describe('Residence Report HTTP API Tests', () => {
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
       const xlsxBuf = Buffer.from(await xlsxRes.arrayBuffer());
+      assert.equal(Number(xlsxRes.headers.get('content-length')), xlsxBuf.length);
       assert.deepEqual([...xlsxBuf.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
     });
   });
@@ -458,6 +460,165 @@ describe('Residence Report HTTP API Tests', () => {
       assert.equal(emptyRowsRes.headers.get('content-type'), 'text/csv; charset=utf-8');
       assert.equal(emptyRowsRes.headers.get('x-export-row-count'), '0');
       assert.equal(emptyRowsRes.headers.get('x-export-missing-count'), '0');
+    });
+  });
+
+  test('POST /export và POST /remind chặn body có payload nhưng thiếu hoặc sai Content-Type với 415 UNSUPPORTED_MEDIA_TYPE', async () => {
+    stubAuthUsers();
+
+    let exportCalls = 0;
+    let remindCalls = 0;
+    stub(
+      ResidenceReportService as unknown as Record<string, any>,
+      'exportResidenceReport',
+      async () => {
+        exportCalls += 1;
+        return {
+          filename: 'unexpected.csv',
+          contentType: 'text/csv; charset=utf-8',
+          buffer: buildResidenceReportCsv([]),
+          rowCount: 0,
+          missingCount: 0,
+        };
+      },
+    );
+    stub(
+      ResidenceReportService as unknown as Record<string, any>,
+      'remindMissingResidenceInfo',
+      async () => {
+        remindCalls += 1;
+        return {
+          propertyId: PROPERTY_ID,
+          sentCount: 0,
+          skippedCompleteCount: 0,
+          notifiedResidents: [],
+          skippedCompleteUserIds: [],
+        };
+      },
+    );
+
+    const sendRawRequest = (
+      baseUrl: string,
+      path: string,
+      options: {
+        headers: Record<string, string>;
+        chunks: string[];
+      },
+    ): Promise<{ status: number; body: { code: string } }> =>
+      new Promise((resolve, reject) => {
+        const url = new URL(`${baseUrl}${path}`);
+        const req = http.request(
+          {
+            hostname: url.hostname,
+            port: url.port,
+            path: url.pathname,
+            method: 'POST',
+            headers: options.headers,
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+            res.on('end', () => {
+              resolve({
+                status: res.statusCode ?? 0,
+                body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as { code: string },
+              });
+            });
+          },
+        );
+        req.on('error', reject);
+        for (const chunk of options.chunks) {
+          req.write(chunk);
+        }
+        req.end();
+      });
+
+    await withServer(async (baseUrl) => {
+      const token = signAccessToken(landlordUser.id);
+      const endpoints = [
+        {
+          path: `/api/v1/properties/${PROPERTY_ID}/residence-report/export`,
+          payload: JSON.stringify({ format: 'XLSX' }),
+        },
+        {
+          path: `/api/v1/properties/${PROPERTY_ID}/residence-report/remind`,
+          payload: JSON.stringify({ residentUserIds: [RESIDENT_ID] }),
+        },
+      ];
+
+      for (const ep of endpoints) {
+        // 1. Content-Type: text/plain với body (Content-Length > 0)
+        const textPlainRes = await fetch(`${baseUrl}${ep.path}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'text/plain',
+          },
+          body: ep.payload,
+        });
+        assert.equal(textPlainRes.status, 415);
+        assert.equal(((await textPlainRes.json()) as { code: string }).code, 'UNSUPPORTED_MEDIA_TYPE');
+
+        // 2. Thiếu hoàn toàn Content-Type header nhưng có Content-Length > 0
+        const missingHeaderRes = await sendRawRequest(baseUrl, ep.path, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Length': String(Buffer.byteLength(ep.payload)),
+          },
+          chunks: [ep.payload],
+        });
+        assert.equal(missingHeaderRes.status, 415);
+        assert.equal(missingHeaderRes.body.code, 'UNSUPPORTED_MEDIA_TYPE');
+
+        // 3. Transfer-Encoding: chunked nhưng thiếu Content-Type
+        const chunkedRes = await sendRawRequest(baseUrl, ep.path, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Transfer-Encoding': 'chunked',
+          },
+          chunks: [ep.payload],
+        });
+        assert.equal(chunkedRes.status, 415);
+        assert.equal(chunkedRes.body.code, 'UNSUPPORTED_MEDIA_TYPE');
+      }
+
+      assert.equal(exportCalls, 0);
+      assert.equal(remindCalls, 0);
+
+      // 4. Request thực sự không có body (Content-Length: 0, không Content-Type) vẫn hoạt động bình thường
+      const emptyRemindRes = await fetch(
+        `${baseUrl}/api/v1/properties/${PROPERTY_ID}/residence-report/remind`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
+      assert.equal(emptyRemindRes.status, 200);
+      assert.equal(remindCalls, 1);
+    });
+  });
+
+  test('GET /residence-report từ chối query rỗng (?newResidentsWithinDays=, ?onlyMissingData=, ?roomIds=)', async () => {
+    stubAuthUsers();
+
+    await withServer(async (baseUrl) => {
+      for (const query of [
+        '?newResidentsWithinDays=',
+        '?onlyMissingData=',
+        '?roomIds=',
+        '?residentUserIds=',
+      ]) {
+        const res = await fetch(
+          `${baseUrl}/api/v1/properties/${PROPERTY_ID}/residence-report${query}`,
+          {
+            method: 'GET',
+            headers: authHeaders(landlordUser.id),
+          },
+        );
+        assert.equal(res.status, 400, `Expected 400 for query ${query}`);
+        const body = (await res.json()) as { code: string };
+        assert.equal(body.code, 'VALIDATION_ERROR');
+      }
     });
   });
 });

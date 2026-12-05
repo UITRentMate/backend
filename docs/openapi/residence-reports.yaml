@@ -64,9 +64,10 @@ paths:
         - name: roomIds
           in: query
           required: false
-          description: Lọc theo danh sách UUID phòng trong khu trọ (hỗ trợ dạng phân tách bằng dấu phẩy `roomIds=id1,id2` hoặc lặp tham số `roomIds=id1&roomIds=id2`, tối đa 200 UUID).
+          description: Lọc theo danh sách UUID phòng trong khu trọ (hỗ trợ dạng phân tách bằng dấu phẩy `roomIds=id1,id2` hoặc lặp tham số `roomIds=id1&roomIds=id2`, tối đa 200 UUID). Nếu truyền tham số nhưng giá trị rỗng (`?roomIds=`) sẽ trả `400 VALIDATION_ERROR`.
           schema:
             type: array
+            minItems: 1
             maxItems: 200
             items:
               type: string
@@ -76,9 +77,10 @@ paths:
         - name: residentUserIds
           in: query
           required: false
-          description: Lọc theo danh sách UUID cư dân cụ thể (hỗ trợ phân tách dấu phẩy hoặc lặp tham số, tối đa 200 UUID).
+          description: Lọc theo danh sách UUID cư dân cụ thể (hỗ trợ phân tách dấu phẩy hoặc lặp tham số, tối đa 200 UUID). Nếu truyền tham số nhưng giá trị rỗng (`?residentUserIds=`) sẽ trả `400 VALIDATION_ERROR`.
           schema:
             type: array
+            minItems: 1
             maxItems: 200
             items:
               type: string
@@ -88,7 +90,7 @@ paths:
         - name: newResidentsWithinDays
           in: query
           required: false
-          description: Chỉ lấy cư dân có ngày bắt đầu cư trú nằm trong `N` ngày dương lịch gần nhất theo múi giờ Việt Nam (`UTC+7`, tính gộp biên). Ví dụ `30`.
+          description: Chỉ lấy cư dân có ngày bắt đầu cư trú nằm trong `N` ngày dương lịch gần nhất theo múi giờ Việt Nam (`UTC+7`, tính gộp biên). Ví dụ `30`. Nếu truyền tham số nhưng giá trị rỗng (`?newResidentsWithinDays=`) sẽ trả `400 VALIDATION_ERROR`.
           schema:
             type: integer
             minimum: 1
@@ -97,7 +99,7 @@ paths:
         - name: onlyMissingData
           in: query
           required: false
-          description: Nếu `true`, mảng `residents` chỉ trả các bản ghi cư trú còn thiếu ít nhất 1 trong 5 trường bắt buộc (mặc định `false`).
+          description: Nếu `true`, mảng `residents` chỉ trả các bản ghi cư trú còn thiếu ít nhất 1 trong 5 trường bắt buộc (mặc định `false` khi không truyền tham số; truyền rỗng `?onlyMissingData=` sẽ trả `400 VALIDATION_ERROR`).
           schema:
             type: boolean
             default: false
@@ -219,6 +221,7 @@ paths:
         - $ref: '#/components/parameters/PropertyIdParam'
       requestBody:
         required: false
+        description: Tùy chọn bộ lọc xuất file. Nếu gửi kèm body (có `Content-Length > 0` hoặc `Transfer-Encoding`), bắt buộc đặt `Content-Type: application/json`, nếu không sẽ trả `415 UNSUPPORTED_MEDIA_TYPE`. Chỉ mặc định `{ "format": "CSV" }` khi request thực sự không có body.
         content:
           application/json:
             schema:
@@ -244,6 +247,11 @@ paths:
               schema:
                 type: string
                 example: 'attachment; filename="khai-bao-tam-tru-nha-tro-hoa-mai-20261203.csv"'
+            Content-Length:
+              description: Kích thước file nhị phân xuất ra tính theo byte
+              schema:
+                type: integer
+                minimum: 0
             Cache-Control:
               description: Ngăn lưu cache file chứa CCCD
               schema:
@@ -290,6 +298,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/PropertyNotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -312,6 +322,7 @@ paths:
         - $ref: '#/components/parameters/PropertyIdParam'
       requestBody:
         required: false
+        description: Tùy chọn danh sách cư dân và ghi chú nhắc nhở. Nếu gửi kèm body (có `Content-Length > 0` hoặc `Transfer-Encoding`), bắt buộc đặt `Content-Type: application/json`, nếu không sẽ trả `415 UNSUPPORTED_MEDIA_TYPE`. Chỉ mặc định `{}` khi request thực sự không có body.
         content:
           application/json:
             schema:
@@ -380,6 +391,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/PropertyNotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -739,7 +752,8 @@ components:
           type: string
           minLength: 1
           maxLength: 300
-          description: Ghi chú bổ sung tùy chọn của Chủ trọ đính kèm trong nội dung thông báo.
+          pattern: '[\s\S]*\S[\s\S]*'
+          description: Ghi chú bổ sung tùy chọn của Chủ trọ đính kèm trong nội dung thông báo (tối đa 300 ký tự trước khi cắt khoảng trắng đầu/cuối; server tự động trim khoảng trắng đầu/cuối và từ chối chuỗi chỉ gồm khoảng trắng).
 
     NotifiedResidentItem:
       type: object
@@ -888,6 +902,18 @@ components:
             success: false
             code: "PROPERTY_NOT_FOUND"
             message: "Khu trọ không tồn tại hoặc bạn không có quyền truy cập"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    UnsupportedMediaType:
+      description: Request có gửi kèm body nhưng thiếu hoặc sai header Content-Type application/json
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNSUPPORTED_MEDIA_TYPE"
+            message: "Content-Type phải là application/json khi gửi request body"
             traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
 
     InternalError:

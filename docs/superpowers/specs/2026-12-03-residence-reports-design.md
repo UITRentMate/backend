@@ -196,8 +196,8 @@ Danh sách hằng số chuẩn `RESIDENCE_REQUIRED_FIELDS` theo đúng thứ t�
      - Tách thành `toNotify` (`missingFields.length > 0`) và `skippedCompleteUserIds` (`missingFields.length === 0`).
    - Nếu request **bỏ trống** `residentUserIds` (`undefined`):
      - Tự động chọn toàn bộ cư dân (duy nhất theo `userId`) có `missingFields.length > 0` tại khu trọ; `skippedCompleteUserIds = []`.
-4. Nếu `toNotify.length > 0`, thực thi nguyên tử trong `prisma.$transaction`:
-   - Gọi `createNotificationsBatch(tx, inputs)` với **đúng 1 thông báo/người**:
+4. Nếu `toNotify.length > 0`, `ResidenceReportService` điều phối giao dịch nguyên tử qua `ResidenceReportRepository.withTransaction(async (tx) => ...)` (không import trực tiếp `prisma` trong Service, giữ đúng `AGENTS.md §2.2`):
+   - Gọi `ResidenceReportRepository.createReminderNotificationsInTx(tx, inputs)` (bên trong gọi `createNotificationsBatch(tx, inputs)`) với **đúng 1 thông báo/người**:
      - `eventType: NOTIFICATION_EVENT_TYPE.RESIDENCE_INFO_REMINDER`
      - `title: "Nhắc bổ sung thông tin khai báo tạm trú - ${property.name}"`
      - `payload`:
@@ -217,7 +217,7 @@ Danh sách hằng số chuẩn `RESIDENCE_REQUIRED_FIELDS` theo đúng thứ t�
          },
        }
        ```
-   - Gọi `recordAuditLog(tx, { actorId: currentUser.id, entityType: 'PROPERTY', entityId: property.id, action: 'RESIDENCE_REMINDER_SENT', oldData: null, newData: { propertyId: property.id, sentCount: toNotify.length, recipientIds: toNotify.map(r => r.userId), skippedCompleteCount: skippedCompleteUserIds.length } })`.
+   - Gọi `ResidenceReportRepository.recordReminderAuditInTx(tx, { actorId: currentUser.id, propertyId: property.id, sentCount, recipientIds: toNotify.map(r => r.userId), skippedCompleteCount: skippedCompleteUserIds.length })` (bên trong gọi `recordAuditLog(tx, ...)` với `entityType: 'PROPERTY'`, `action: 'RESIDENCE_REMINDER_SENT'`).
 5. Trả về `200 OK` kèm `notifiedResidents` (có cả `roomCode` và `roomCodes`) và `skippedCompleteUserIds`. Không áp đặt cooldown 24h ở v1 (Q4).
 
 ---
@@ -238,7 +238,7 @@ Danh sách hằng số chuẩn `RESIDENCE_REQUIRED_FIELDS` theo đúng thứ t�
    - Tuyệt đối không select hoặc trả về `passwordHash` / `password_hash`.
 3. **Chống CSV/Excel Formula Injection:** Mọi ô dữ liệu văn bản (`fullName`, `address`, `idCardIssuedPlace`, `roomCode`, `phone`, `idCardNumber`) đều qua `sanitizeSpreadsheetCell` trước khi ghi ra `.csv` và `.xlsx`.
 4. **Chống HTTP Header Injection:** Tên file xuất trong `Content-Disposition` được chuẩn hóa về slug ASCII thuần `[a-z0-9-]`.
-5. **Input Validation (Zod `.strict()`):** Từ chối trường thừa trong body `POST /export` và `POST /remind`; giới hạn `roomIds <= 200`, `residentUserIds <= 200`, `newResidentsWithinDays ∈ [1, 3650]`, `customMessage <= 300` ký tự.
+5. **Input Validation (Zod `.strict()` & Request Content-Type Guard):** Từ chối trường thừa trong body `POST /export` và `POST /remind`; giới hạn `roomIds <= 200`, `residentUserIds <= 200`, `newResidentsWithinDays ∈ [1, 3650]`, `customMessage <= 300` ký tự (trước khi trim, từ chối chuỗi chỉ gồm khoảng trắng); từ chối query parameter rỗng (ví dụ `?newResidentsWithinDays=`, `?onlyMissingData=`, `?roomIds=`) với `400 VALIDATION_ERROR`; và chặn mọi `POST` request có body (`Content-Length > 0` hoặc `Transfer-Encoding`) nhưng thiếu hoặc sai `Content-Type: application/json` bằng `415 UNSUPPORTED_MEDIA_TYPE` (chỉ mặc định `{}` khi request thực sự không có body).
 6. **Chống Spam User Ngoài Khu Trọ:** `POST /remind` xác minh 100% `residentUserIds` thuộc tập cư dân hiện tại của `propertyId` trước khi ghi bất kỳ `Notification` nào.
 
 ---
@@ -247,12 +247,13 @@ Danh sách hằng số chuẩn `RESIDENCE_REQUIRED_FIELDS` theo đúng thứ t�
 
 | HTTP | `code` | Ngữ cảnh phát sinh |
 |---|---|---|
-| `400` | `VALIDATION_ERROR` | `propertyId` sai UUID; `roomIds`/`residentUserIds` sai UUID hoặc vượt 200 phần tử hoặc mảng rỗng `[]` trên `/export` và `/remind`; `newResidentsWithinDays` không phải số nguyên trong `[1, 3650]`; `format` ngoài `CSV \| XLSX`; trường thừa trong JSON body |
+| `400` | `VALIDATION_ERROR` | `propertyId` sai UUID; `roomIds`/`residentUserIds` sai UUID, rỗng khi đã truyền (`?roomIds=`), vượt 200 phần tử hoặc mảng rỗng `[]` trên `/export` và `/remind`; `newResidentsWithinDays` rỗng hoặc không phải số nguyên trong `[1, 3650]`; `onlyMissingData` rỗng hoặc không phải boolean; `customMessage` rỗng/toàn khoảng trắng hoặc > 300 ký tự; `format` ngoài `CSV \| XLSX`; trường thừa trong JSON body |
 | `400` | `INVALID_RESIDENT_RECIPIENTS` | `POST /remind`: một hoặc nhiều UUID trong `residentUserIds` không phải cư dân đang cư trú (`ACTIVE`/`LIQUIDATING`, `leftAt IS NULL`) của khu trọ `propertyId` |
 | `401` | `UNAUTHORIZED` | Thiếu hoặc JWT Access Token không hợp lệ / hết hạn |
 | `403` | `ACCOUNT_LOCKED` | Tài khoản không ở trạng thái `ACTIVE` |
 | `403` | `FORBIDDEN` | Vai trò không phải `LANDLORD` (`TENANT` hoặc `ADMIN`) |
 | `404` | `PROPERTY_NOT_FOUND` | Khu trọ không tồn tại hoặc không thuộc quyền sở hữu của Chủ trọ gọi API (Anti-IDOR) |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | `POST /export` hoặc `POST /remind` gửi kèm payload (`Content-Length > 0` hoặc `Transfer-Encoding`) nhưng thiếu hoặc không phải `Content-Type: application/json` |
 | `500` | `INTERNAL_ERROR` | Lỗi hệ thống không mong đợi |
 
 ---
@@ -266,8 +267,8 @@ Danh sách hằng số chuẩn `RESIDENCE_REQUIRED_FIELDS` theo đúng thứ t�
   - `residence-report.types.ts` — Hằng số `RESIDENCE_REQUIRED_FIELDS`, `RESIDENCE_REPORT_CONTRACT_STATUSES`, DTOs, query/body interfaces, raw DB row types.
   - `residence-report.validation.ts` — Zod schemas (`validatePropertyId`, `validateResidenceReportQuery`, `validateExportResidenceReportBody`, `validateRemindResidenceReportBody`).
   - `residence-report.exporter.ts` — `sanitizeSpreadsheetCell`, `escapeCsvCell`, `formatIsoDateToVnDisplay`, `buildExportFilename`, `buildResidenceReportCsv` (UTF-8 BOM), `buildResidenceReportXlsx` (`exceljs`, `numFmt = '@'`, async `Promise<Buffer>`).
-  - `residence-report.repository.ts` — Prisma Singleton queries (`findOwnedProperty`, `findActiveContractsWithResidents`, `recordExportAuditLog`, `sendRemindersInTx`).
-  - `residence-report.service.ts` — Logic tổng hợp cư dân, khử trùng lặp 2 tầng `(roomId, userId)` vs `userId`, lọc `UTC+7` `newResidentsWithinDays`, `missingFields`, sắp xếp, xuất file, xác minh người nhận nhắc nhở.
+  - `residence-report.repository.ts` — Prisma Singleton queries (`findOwnedProperty`, `findActiveContractsWithResidents`, `recordExportAuditLog`, `withTransaction`, `createReminderNotificationsInTx`, `recordReminderAuditInTx`).
+  - `residence-report.service.ts` — Logic tổng hợp cư dân, khử trùng lặp 2 tầng `(roomId, userId)` vs `userId`, lọc `UTC+7` `newResidentsWithinDays`, `missingFields`, sắp xếp, xuất file, xác minh người nhận nhắc nhở, điều phối transaction qua `ResidenceReportRepository.withTransaction(...)`.
   - `residence-report.controller.ts` — Express 5 handlers cho 3 endpoints (bao gồm trả binary buffer + headers cho `/export`).
   - `residence-report.routes.ts` — Định nghĩa `residenceReportRouter` với `requireRole('LANDLORD')`.
 - **Cập nhật tối thiểu:**

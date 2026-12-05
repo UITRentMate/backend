@@ -40,10 +40,10 @@ export interface ExportAuditLogParams {
   };
 }
 
-export interface SendRemindersTxParams {
+export interface ReminderAuditLogParams {
   actorId: string;
   propertyId: string;
-  notifications: readonly CreateNotificationInput[];
+  sentCount: number;
   recipientIds: readonly string[];
   skippedCompleteCount: number;
 }
@@ -123,27 +123,39 @@ export const ResidenceReportRepository = {
     });
   },
 
-  async sendRemindersInTx(params: SendRemindersTxParams): Promise<number> {
-    if (params.notifications.length === 0) {
+  async withTransaction<T>(
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return prisma.$transaction(fn);
+  },
+
+  async createReminderNotificationsInTx(
+    tx: Prisma.TransactionClient,
+    notifications: readonly CreateNotificationInput[],
+  ): Promise<number> {
+    if (notifications.length === 0) {
       return 0;
     }
+    const batch = await createNotificationsBatch(tx, notifications);
+    return batch.count;
+  },
 
-    return prisma.$transaction(async (tx) => {
-      const batch = await createNotificationsBatch(tx, params.notifications);
-      await recordAuditLog(tx, {
-        actorId: params.actorId,
-        entityType: RESIDENCE_AUDIT_ENTITY_TYPE.PROPERTY,
-        entityId: params.propertyId,
-        action: RESIDENCE_AUDIT_ACTION.REMINDER_SENT,
-        oldData: null,
-        newData: {
-          propertyId: params.propertyId,
-          sentCount: batch.count,
-          recipientIds: [...params.recipientIds],
-          skippedCompleteCount: params.skippedCompleteCount,
-        },
-      });
-      return batch.count;
+  async recordReminderAuditInTx(
+    tx: Prisma.TransactionClient,
+    params: ReminderAuditLogParams,
+  ): Promise<void> {
+    await recordAuditLog(tx, {
+      actorId: params.actorId,
+      entityType: RESIDENCE_AUDIT_ENTITY_TYPE.PROPERTY,
+      entityId: params.propertyId,
+      action: RESIDENCE_AUDIT_ACTION.REMINDER_SENT,
+      oldData: null,
+      newData: {
+        propertyId: params.propertyId,
+        sentCount: params.sentCount,
+        recipientIds: [...params.recipientIds],
+        skippedCompleteCount: params.skippedCompleteCount,
+      },
     });
   },
 };

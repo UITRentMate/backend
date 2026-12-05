@@ -37,15 +37,14 @@ function parseZod<T>(schema: z.ZodType<T>, data: unknown): T {
 }
 
 function normalizeQueryIdArray(raw: unknown): unknown {
-  if (raw === undefined || raw === null || raw === '') {
+  if (raw === undefined) {
     return undefined;
   }
   if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (trimmed === '') {
-      return undefined;
-    }
-    return trimmed.split(',').map((item) => item.trim());
+    return raw
+      .trim()
+      .split(',')
+      .map((item) => item.trim());
   }
   if (Array.isArray(raw)) {
     const flattened: unknown[] = [];
@@ -73,6 +72,7 @@ const queryIdListSchema = (fieldLabel: string) =>
     normalizeQueryIdArray,
     z
       .array(uuidSchema, { error: `${fieldLabel} phải là danh sách UUID hợp lệ` })
+      .min(1, `${fieldLabel} phải có ít nhất 1 phần tử nếu được cung cấp`)
       .max(MAX_FILTER_IDS, `${fieldLabel} không được vượt quá ${MAX_FILTER_IDS} phần tử`)
       .transform(deduplicate)
       .optional(),
@@ -96,15 +96,12 @@ const bodyIdListSchema = (fieldLabel: string, minItems = 0) => {
 
 const optionalPositiveDaysQuerySchema = z.preprocess(
   (val) => {
-    if (val === undefined || val === null || val === '') {
+    if (val === undefined) {
       return undefined;
     }
     if (typeof val === 'string') {
       const trimmed = val.trim();
-      if (trimmed === '') {
-        return undefined;
-      }
-      if (!/^-?\d+$/.test(trimmed)) {
+      if (trimmed === '' || !/^-?\d+$/.test(trimmed)) {
         return val;
       }
       const parsed = Number(trimmed);
@@ -122,7 +119,7 @@ const optionalPositiveDaysQuerySchema = z.preprocess(
 
 const onlyMissingDataQuerySchema = z.preprocess(
   (val) => {
-    if (val === undefined || val === null || val === '') {
+    if (val === undefined) {
       return false;
     }
     if (typeof val === 'boolean') {
@@ -166,12 +163,12 @@ const remindResidenceReportBodySchema = z
     residentUserIds: bodyIdListSchema('residentUserIds', 1),
     customMessage: z
       .string({ error: 'customMessage phải là chuỗi ký tự' })
-      .trim()
-      .min(1, 'customMessage không được để trống nếu được cung cấp')
       .max(
         MAX_CUSTOM_MESSAGE_LENGTH,
         `customMessage không được vượt quá ${MAX_CUSTOM_MESSAGE_LENGTH} ký tự`,
       )
+      .trim()
+      .min(1, 'customMessage không được để trống nếu được cung cấp')
       .optional(),
   })
   .strict();
