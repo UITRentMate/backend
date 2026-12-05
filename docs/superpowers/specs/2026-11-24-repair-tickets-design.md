@@ -170,7 +170,7 @@ Request ──► repair-ticket.routes.ts (requireRole, uploadRepairAttachments)
    - **Single-ticket lazy-check (`autoCloseSingleTicketIfStale(ticketId, now?, options?)`):**
      - Dùng trong `GET /api/v1/repair-tickets/:ticketId` và pre-check `PATCH /reject-completion` khi thấy `AWAITING_CONFIRMATION` đã quá 5 ngày. Dùng `lockTicketRow(tx, ticketId)` (`FOR UPDATE`), hỗ trợ `options.authorize` re-check quyền cư trú `ACTIVE` dưới khóa trước khi đóng (nếu mất quyền → `404` và tuyệt đối không auto-close), kiểm tra lại hạn 5 ngày theo thời điểm sau khóa, và trả về boolean `true` nếu thực sự vừa đóng ticket (`false` nếu race với request khác đã đóng/mở lại để caller đọc lại trạng thái trả `409` phù hợp).
    - **Scoped list lazy-check (`GET /api/v1/repair-tickets`):**
-     - Gọi `autoCloseStaleRepairTickets({ now, batchSize: 50, extraWhere: scopeWhere, drain: true })` lặp theo từng batch 50 trong phạm vi `scopeWhere` (kèm điều kiện dừng theo tiến triển và loại trừ ID đã skip/lỗi) cho đến khi đóng hết 100% ticket quá hạn 5 ngày trong scope trước khi thực thi `findMany` + `count`, bảo đảm lọc `?status=AWAITING_CONFIRMATION` và `?status=CLOSED` chính xác ngay sau mốc 5 ngày.
+     - Gọi `autoCloseStaleRepairTickets({ now, batchSize: 50, extraWhere: scopeWhere, drain: true, skipLocked: false })` dùng khóa chờ `FOR UPDATE` (không `SKIP LOCKED`) và lặp không giới hạn batch cho đến khi hết 100% ticket quá hạn 5 ngày trong scope trước khi thực thi `findMany` + `count` (nếu gặp lỗi DB thực sự khi drain sẽ ném lỗi thay vì trả về danh sách sai trạng thái), bảo đảm lọc `?status=AWAITING_CONFIRMATION` và `?status=CLOSED` nhất quán tuyệt đối.
 
 ---
 

@@ -818,14 +818,23 @@ describe('RepairTicketService Unit Tests (Q1–Q9 & Cloudinary Rollback)', () =>
     assert.equal(media.uploaded.length, 0);
   });
 
-  test('Point 3: listRepairTickets đóng hết >50 ticket quá hạn theo batch và không kẹt vòng lặp khi có skip/stub cố định', async () => {
+  test('Point 3 (Vòng 2): listRepairTickets dùng khóa chờ FOR UPDATE (không SKIP LOCKED), không cắt sót ở 200 batch và ném lỗi DB khi drain', async () => {
     stubTransaction();
     const expiredAt = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
     const staleIds = Array.from({ length: 55 }, (_, idx) => `stale-ticket-${idx + 1}`);
     const closedIds = new Set<string>();
     const batchLimits: number[] = [];
+    let blockingLockCalls = 0;
+    let skipLockedCalls = 0;
 
-    stubRepo('lockTicketRowSkipLocked', async () => true);
+    stubRepo('lockTicketRow', async () => {
+      blockingLockCalls += 1;
+      return true;
+    });
+    stubRepo('lockTicketRowSkipLocked', async () => {
+      skipLockedCalls += 1;
+      return true;
+    });
     stubRepo('findTicketForMutation', async (_tx, ticketId) =>
       makeMutationRow({ id: ticketId, completedAt: expiredAt }),
     );
@@ -833,7 +842,12 @@ describe('RepairTicketService Unit Tests (Q1–Q9 & Cloudinary Rollback)', () =>
     stubRepo('updateTicket', async (_tx, ticketId) => {
       closedIds.add(ticketId);
     });
-    stubRepo('findStaleAwaitingConfirmationTicketIds', async (_cutoff, limit) => {
+    stubRepo('findStaleAwaitingConfirmationTicketIds', async (_cutoff, limit, extraWhere) => {
+      assert.equal(
+        JSON.stringify(extraWhere).includes('notIn'),
+        false,
+        'drain mode không được chèn notIn vào extraWhere',
+      );
       batchLimits.push(limit);
       return staleIds.filter((id) => !closedIds.has(id)).slice(0, limit);
     });
@@ -844,49 +858,69 @@ describe('RepairTicketService Unit Tests (Q1–Q9 & Cloudinary Rollback)', () =>
 
     await RepairTicketService.listRepairTickets({ page: 1, limit: 20 }, landlordUser);
     assert.equal(closedIds.size, 55);
+    assert.equal(blockingLockCalls, 55);
+    assert.equal(skipLockedCalls, 0);
     assert.deepEqual(batchLimits, [50, 50]);
 
-    // Test drain với batchSize nhỏ (2) và 1 ticket bị SKIP LOCKED vẫn tiến tới hết scope
-    const smallStale = ['s-1', 's-2', 's-3', 's-4', 's-5'];
-    const smallClosed = new Set<string>();
-    const skippedSeen: string[] = [];
+    // Vượt mốc 200 batch cũ (205 batch x batchSize=1) vẫn phải drain 100%, không cắt im lặng
+    const manyStale = Array.from({ length: 205 }, (_, idx) => `many-stale-${idx + 1}`);
+    const manyClosed = new Set<string>();
+    stubRepo('updateTicket', async (_tx, ticketId) => {
+      manyClosed.add(ticketId);
+    });
+    stubRepo('findStaleAwaitingConfirmationTicketIds', async (_cutoff, limit) =>
+      manyStale.filter((id) => !manyClosed.has(id)).slice(0, limit),
+    );
+    const manyRes = await autoCloseStaleRepairTickets({ batchSize: 1, drain: true });
+    assert.deepEqual(manyRes, {
+      scanned: 205,
+      closedCount: 205,
+      skippedCount: 0,
+      failedCount: 0,
+    });
 
-    stubRepo('lockTicketRowSkipLocked', async (_tx, id) => id !== 's-1');
-    stubRepo('updateTicket', async (_tx, id) => {
-      smallClosed.add(id);
+    // Ticket bị đổi trạng thái trong lúc chờ FOR UPDATE -> counted skippedCount, không thêm notIn
+    const raceClosed = new Set<string>();
+    let r1Visited = false;
+    stubRepo('findTicketForMutation', async (_tx, ticketId) => {
+      if (ticketId === 'r-1') {
+        r1Visited = true;
+        return makeMutationRow({ id: ticketId, status: REPAIR_TICKET_STATUS.CLOSED, closedAt: new Date() });
+      }
+      return makeMutationRow({ id: ticketId, completedAt: expiredAt });
+    });
+    stubRepo('updateTicket', async (_tx, ticketId) => {
+      raceClosed.add(ticketId);
     });
     stubRepo('findStaleAwaitingConfirmationTicketIds', async (_cutoff, limit, extraWhere) => {
-      const notIn = new Set<string>();
-      const collectNotIn = (node: unknown) => {
-        if (!node || typeof node !== 'object') return;
-        const rec = node as Record<string, any>;
-        if (rec.id?.notIn && Array.isArray(rec.id.notIn)) {
-          for (const id of rec.id.notIn) notIn.add(id);
-        }
-        if (Array.isArray(rec.AND)) {
-          for (const child of rec.AND) collectNotIn(child);
-        }
-      };
-      collectNotIn(extraWhere);
-      if (notIn.size > 0) skippedSeen.push(...notIn);
-
-      return smallStale
-        .filter((id) => !smallClosed.has(id) && !notIn.has(id))
+      assert.equal(extraWhere, undefined);
+      return ['r-1', 'r-2', 'r-3']
+        .filter((id) => (id === 'r-1' ? !r1Visited : !raceClosed.has(id)))
         .slice(0, limit);
     });
-
-    const drainRes = await autoCloseStaleRepairTickets({ batchSize: 2, drain: true });
-    assert.deepEqual(drainRes, {
-      scanned: 5,
-      closedCount: 4,
+    const raceDrainRes = await autoCloseStaleRepairTickets({ batchSize: 2, drain: true });
+    assert.deepEqual(raceDrainRes, {
+      scanned: 3,
+      closedCount: 2,
       skippedCount: 1,
       failedCount: 0,
     });
-    assert.ok(skippedSeen.includes('s-1'));
+
+    // Lỗi DB thực sự khi drain = true -> phải ném lỗi thay vì trả list sai trạng thái
+    stubRepo('findTicketForMutation', async () => {
+      throw new Error('Simulated DB outage during list drain');
+    });
+    stubRepo('findStaleAwaitingConfirmationTicketIds', async () => ['err-1']);
+    await assert.rejects(
+      () => RepairTicketService.listRepairTickets({ page: 1, limit: 20 }, landlordUser),
+      /Simulated DB outage during list drain/,
+    );
 
     // Guard chống kẹt vòng lặp nếu repo trả lặp nguyên batch cũ
     let calls = 0;
-    stubRepo('lockTicketRowSkipLocked', async () => true);
+    stubRepo('findTicketForMutation', async (_tx, ticketId) =>
+      makeMutationRow({ id: ticketId, completedAt: expiredAt }),
+    );
     stubRepo('findStaleAwaitingConfirmationTicketIds', async () => {
       calls += 1;
       return ['same-1', 'same-2'];

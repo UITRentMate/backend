@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, afterEach, before, describe, test } from 'node:test';
-import { app } from '../../src/app';
+import type { PrismaClient } from '@prisma/client';
+import type { Express } from 'express';
 import {
   CONTRACT_STATUS,
   NOTIFICATION_EVENT_TYPE,
@@ -12,15 +13,15 @@ import {
   REPAIR_TICKET_PRIORITY,
   REPAIR_TICKET_STATUS,
 } from '../../src/common/constants/phase3-status';
-import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
-import { mediaService } from '../../src/modules/media/media.service';
-import { autoCloseStaleRepairTickets } from '../../src/modules/repair-tickets/repair-ticket.service';
+import type { mediaService as mediaServiceInstance } from '../../src/modules/media/media.service';
+import type { autoCloseStaleRepairTickets as autoCloseStaleFn } from '../../src/modules/repair-tickets/repair-ticket.service';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 
 const VALID_PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
 const TEST_DB_ENV_KEY = 'RENTMATE_REPAIR_TEST_DATABASE_URL';
+const TEST_DB_NAME_PATTERN = /(?:_test|-test|^test)/i;
 
 function normalizeDatabaseUrl(rawUrl: string | undefined): string {
   const trimmed = rawUrl?.trim() ?? '';
@@ -34,11 +35,37 @@ function normalizeDatabaseUrl(rawUrl: string | undefined): string {
   }
 }
 
+function parsePostgresDatabaseName(rawUrl: string | undefined): string | null {
+  const trimmed = rawUrl?.trim() ?? '';
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+      return null;
+    }
+    const dbName = parsed.pathname.replace(/^\/+/, '').split('/')[0]?.trim() ?? '';
+    return dbName || null;
+  } catch {
+    return null;
+  }
+}
+
 describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   let dbReady = true;
   let skipReason = 'PostgreSQL is not available';
+  let expectedTestDbName = '';
+  let previousDatabaseUrl: string | undefined;
   let server: http.Server;
   let baseUrl = '';
+
+  let app: Express;
+  let prisma: PrismaClient;
+  let mediaService: typeof mediaServiceInstance;
+  let autoCloseStaleRepairTickets: typeof autoCloseStaleFn;
+  let originalUploadStream: (typeof mediaServiceInstance)['uploadStream'] | undefined;
+  let originalDeleteResource: (typeof mediaServiceInstance)['deleteResource'] | undefined;
 
   const createdUserIds: string[] = [];
   const createdPropertyIds: string[] = [];
@@ -48,9 +75,6 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
 
   const uploadedPublicIds: string[] = [];
   const deletedPublicIds: string[] = [];
-
-  const originalUploadStream = mediaService.uploadStream.bind(mediaService);
-  const originalDeleteResource = mediaService.deleteResource.bind(mediaService);
 
   const uniqueBase = Date.now() % 10_000_000;
   let phoneSeq = 0;
@@ -216,24 +240,62 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   }
 
   before(async () => {
-    const repairTestDbUrl = normalizeDatabaseUrl(process.env[TEST_DB_ENV_KEY]);
-    const appDbUrl = normalizeDatabaseUrl(process.env.DATABASE_URL);
-    if (!repairTestDbUrl) {
+    const rawTestDbUrl = process.env[TEST_DB_ENV_KEY]?.trim() ?? '';
+    if (!rawTestDbUrl) {
       dbReady = false;
       skipReason = `${TEST_DB_ENV_KEY} is not set; skipping Repair Tickets live DB integration tests`;
       return;
     }
-    if (!appDbUrl || repairTestDbUrl !== appDbUrl) {
+
+    const testDbName = parsePostgresDatabaseName(rawTestDbUrl);
+    if (!testDbName || !TEST_DB_NAME_PATTERN.test(testDbName)) {
       dbReady = false;
-      skipReason = `${TEST_DB_ENV_KEY} must match DATABASE_URL to prevent running fixtures against a non-test database`;
+      skipReason = `${TEST_DB_ENV_KEY} must point to a dedicated test database (matching /(_test|-test|^test)/i)`;
       return;
     }
 
+    const rawAppDbUrl = process.env.DATABASE_URL?.trim() ?? '';
+    const appDbName = parsePostgresDatabaseName(rawAppDbUrl);
+    if (
+      (appDbName && appDbName.toLowerCase() === testDbName.toLowerCase()) ||
+      (rawAppDbUrl && normalizeDatabaseUrl(rawTestDbUrl) === normalizeDatabaseUrl(rawAppDbUrl))
+    ) {
+      dbReady = false;
+      skipReason = `${TEST_DB_ENV_KEY} (${testDbName}) must target a separate database from DATABASE_URL (${appDbName ?? 'configured'})`;
+      return;
+    }
+
+    previousDatabaseUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = rawTestDbUrl;
+
     try {
+      const [appMod, prismaMod, mediaMod, serviceMod] = await Promise.all([
+        import('../../src/app'),
+        import('../../src/infrastructure/database/prisma'),
+        import('../../src/modules/media/media.service'),
+        import('../../src/modules/repair-tickets/repair-ticket.service'),
+      ]);
+      app = appMod.app;
+      prisma = prismaMod.prisma;
+      mediaService = mediaMod.mediaService;
+      autoCloseStaleRepairTickets = serviceMod.autoCloseStaleRepairTickets;
+      originalUploadStream = mediaService.uploadStream.bind(mediaService);
+      originalDeleteResource = mediaService.deleteResource.bind(mediaService);
+
       await prisma.$queryRaw`SELECT 1`;
+      const dbRows = await prisma.$queryRaw<Array<{ db_name: string }>>`
+        SELECT current_database() AS db_name
+      `;
+      const currentDbName = dbRows[0]?.db_name ?? '';
+      if (currentDbName.toLowerCase() !== testDbName.toLowerCase()) {
+        dbReady = false;
+        skipReason = `Connected database "${currentDbName}" does not match expected test database "${testDbName}"`;
+        return;
+      }
+      expectedTestDbName = currentDbName;
     } catch {
       dbReady = false;
-      skipReason = 'PostgreSQL is not available';
+      skipReason = 'PostgreSQL test database is not available';
       return;
     }
 
@@ -261,16 +323,21 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   });
 
   after(async () => {
-    mediaService.uploadStream = originalUploadStream;
-    mediaService.deleteResource = originalDeleteResource;
+    try {
+      if (mediaService && originalUploadStream) {
+        mediaService.uploadStream = originalUploadStream;
+      }
+      if (mediaService && originalDeleteResource) {
+        mediaService.deleteResource = originalDeleteResource;
+      }
 
-    if (server) {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
+      if (server) {
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
 
-    if (!dbReady) return;
+      if (!dbReady || !prisma) return;
 
     const dbTicketIds =
       createdPropertyIds.length > 0
@@ -322,10 +389,25 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
         where: { id: { in: createdUserIds } },
       });
     }
+    } finally {
+      if (prisma) {
+        await prisma.$disconnect();
+      }
+      if (previousDatabaseUrl === undefined) {
+        delete process.env.DATABASE_URL;
+      } else {
+        process.env.DATABASE_URL = previousDatabaseUrl;
+      }
+    }
   });
 
   test('1. Tạo sự cố (BR-10): Chủ HĐ & Người ở cùng ACTIVE, Phòng riêng & Khu vực chung, Anti-IDOR', async (t) => {
     if (!dbReady) return t.skip(skipReason);
+    assert.ok(TEST_DB_NAME_PATTERN.test(expectedTestDbName));
+    const currentDbRows = await prisma.$queryRaw<Array<{ db_name: string }>>`
+      SELECT current_database() AS db_name
+    `;
+    assert.equal(currentDbRows[0]?.db_name, expectedTestDbName);
 
     const landlord = await createTestUser('LANDLORD', 'Landlord 1');
     const primaryA = await createTestUser('TENANT', 'Primary A1');

@@ -47,7 +47,6 @@ const TICKET_INVALID_STATUS_MESSAGE =
 const TICKET_AUTO_CLOSED_MESSAGE =
   'Phiếu sự cố đã tự động đóng sau 5 ngày kể từ khi hoàn tất sửa chữa';
 const LAZY_AUTO_CLOSE_BATCH_SIZE = 50;
-const MAX_AUTO_CLOSE_DRAIN_BATCHES = 200;
 
 function normalizeUuid(value: string): string {
   return value.trim().toLowerCase();
@@ -425,6 +424,7 @@ export class RepairTicketService {
       batchSize: LAZY_AUTO_CLOSE_BATCH_SIZE,
       extraWhere: lazyCloseWhere,
       drain: true,
+      skipLocked: false,
     });
 
     const filterClauses: Prisma.RepairTicketWhereInput[] = [scopeWhere];
@@ -1015,31 +1015,25 @@ export class RepairTicketService {
     batchSize?: number;
     extraWhere?: Prisma.RepairTicketWhereInput;
     drain?: boolean;
+    skipLocked?: boolean;
   }): Promise<AutoCloseBatchResult> {
     const now = options?.now ?? new Date();
     const batchSize = options?.batchSize ?? 100;
     const drain = options?.drain ?? false;
+    const skipLocked = options?.skipLocked ?? !drain;
     const cutoff = new Date(now.getTime() - PHASE3_TIME_LIMITS_MS.REPAIR_AUTO_CLOSE_WAIT_MS);
 
-    const unclosedIds = new Set<string>();
     const seenIds = new Set<string>();
     let scanned = 0;
     let closedCount = 0;
     let skippedCount = 0;
     let failedCount = 0;
 
-    for (let iteration = 0; iteration < MAX_AUTO_CLOSE_DRAIN_BATCHES; iteration += 1) {
-      const batchExtraWhere: Prisma.RepairTicketWhereInput | undefined =
-        unclosedIds.size === 0
-          ? options?.extraWhere
-          : options?.extraWhere
-            ? { AND: [options.extraWhere, { id: { notIn: Array.from(unclosedIds) } }] }
-            : { id: { notIn: Array.from(unclosedIds) } };
-
+    while (true) {
       const ticketIds = await RepairTicketRepository.findStaleAwaitingConfirmationTicketIds(
         cutoff,
         batchSize,
-        batchExtraWhere,
+        options?.extraWhere,
       );
 
       const newTicketIds = ticketIds.filter((id) => !seenIds.has(id));
@@ -1055,7 +1049,9 @@ export class RepairTicketService {
       for (const ticketId of newTicketIds) {
         try {
           const result = await prisma.$transaction(async (tx) => {
-            const locked = await RepairTicketRepository.lockTicketRowSkipLocked(tx, ticketId);
+            const locked = skipLocked
+              ? await RepairTicketRepository.lockTicketRowSkipLocked(tx, ticketId)
+              : await RepairTicketRepository.lockTicketRow(tx, ticketId);
             if (!locked) {
               return 'SKIPPED' as const;
             }
@@ -1073,15 +1069,16 @@ export class RepairTicketService {
             closedCount += 1;
           } else {
             skippedCount += 1;
-            unclosedIds.add(ticketId);
           }
         } catch (error) {
+          if (drain) {
+            throw error;
+          }
           console.error('[RepairTicketAutoClose] Lỗi tự động đóng phiếu sự cố:', {
             ticketId,
             error,
           });
           failedCount += 1;
-          unclosedIds.add(ticketId);
         }
       }
 
@@ -1104,6 +1101,7 @@ export async function autoCloseStaleRepairTickets(options?: {
   batchSize?: number;
   extraWhere?: Prisma.RepairTicketWhereInput;
   drain?: boolean;
+  skipLocked?: boolean;
 }): Promise<AutoCloseBatchResult> {
   return RepairTicketService.autoCloseStaleRepairTickets(options);
 }
