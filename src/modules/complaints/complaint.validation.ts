@@ -239,9 +239,9 @@ export function validateSubmitComplaintEvidenceBody(
 export function validateRequestComplaintEvidenceBody(
   body: unknown,
 ): RequestComplaintEvidenceInput {
-  return parseZod(requestComplaintEvidenceSchema, body);
+  return parseZod(requestComplaintEvidenceSchema, body ?? {});
 }
 
 export function validateResolveComplaintBody(body: unknown): ResolveComplaintInput {
-  return parseZod(resolveComplaintSchema, body);
+  return parseZod(resolveComplaintSchema, body ?? {});
 }

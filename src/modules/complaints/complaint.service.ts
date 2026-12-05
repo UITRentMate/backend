@@ -422,14 +422,11 @@ export class ComplaintService {
     currentUser: CurrentUser,
   ): Promise<ComplaintDetailDTO> {
     const actorId = normalizeUuid(currentUser.id);
-    const now = new Date();
-
-    // Pre-check toàn bộ điều kiện nghiệp vụ trước khi upload Cloudinary để không tạo ảnh rác khi lỗi
-    await resolveCreateComplaintTargets(undefined, input, currentUser, now);
-
     const complaintId = randomUUID();
     let uploaded: UploadedComplaintEvidence | null = null;
     if (file) {
+      // Pre-check toàn bộ điều kiện nghiệp vụ trước khi upload Cloudinary để không tạo ảnh rác khi lỗi
+      await resolveCreateComplaintTargets(undefined, input, currentUser, new Date());
       uploaded = await uploadComplaintEvidenceToCloudinary(file, {
         complaintId,
         stage: 'initial',
@@ -608,14 +605,14 @@ export class ComplaintService {
     currentUser: CurrentUser,
   ): Promise<ComplaintDetailDTO> {
     const actorId = normalizeUuid(currentUser.id);
-    const existing = await ComplaintRepository.findComplaintForMutation(undefined, complaintId);
-    if (!existing || !isComplaintParty(existing, actorId)) {
-      throw new ApiError(404, 'COMPLAINT_NOT_FOUND', COMPLAINT_NOT_FOUND_MESSAGE);
-    }
-    assertComplaintOpen(existing.status);
-
     let uploaded: UploadedComplaintEvidence | null = null;
     if (file) {
+      const existing = await ComplaintRepository.findComplaintForMutation(undefined, complaintId);
+      if (!existing || !isComplaintParty(existing, actorId)) {
+        throw new ApiError(404, 'COMPLAINT_NOT_FOUND', COMPLAINT_NOT_FOUND_MESSAGE);
+      }
+      assertComplaintOpen(existing.status);
+
       uploaded = await uploadComplaintEvidenceToCloudinary(file, {
         complaintId,
         stage: 'extra',

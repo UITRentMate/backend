@@ -453,6 +453,31 @@ describe('Complaint Validation', () => {
       400,
       'VALIDATION_ERROR',
     );
+
+    for (const emptyBody of [undefined, null]) {
+      assert.throws(
+        () => validateRequestComplaintEvidenceBody(emptyBody),
+        (err: unknown) => {
+          assert(err instanceof ApiError);
+          assert.equal(err.statusCode, 400);
+          assert.equal(err.code, 'VALIDATION_ERROR');
+          assert.ok(Array.isArray(err.errors?.recipientUserId));
+          assert.ok(Array.isArray(err.errors?.message));
+          return true;
+        },
+      );
+      assert.throws(
+        () => validateResolveComplaintBody(emptyBody),
+        (err: unknown) => {
+          assert(err instanceof ApiError);
+          assert.equal(err.statusCode, 400);
+          assert.equal(err.code, 'VALIDATION_ERROR');
+          assert.ok(Array.isArray(err.errors?.status));
+          assert.ok(Array.isArray(err.errors?.resolution));
+          return true;
+        },
+      );
+    }
   });
 });
 

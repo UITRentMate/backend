@@ -245,6 +245,8 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
     );
     assert.equal(uploadCalled, false);
 
+    stubMethod(ComplaintRepository, 'withTransaction', async (fn) => fn({} as any));
+    stubMethod(ComplaintRepository, 'lockRepairTicketRow', async () => true);
     stubMethod(ComplaintRepository, 'findOriginTicketContext', async () => ({
       ...tooEarlyTicket,
       status: REPAIR_TICKET_STATUS.IN_PROGRESS,
@@ -695,6 +697,33 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
     assert.match(deletedPublicIds[0], /^rentmate\/complaints\/.+\/initial_/);
   });
 
+  test('createComplaint skips DB pre-check when file === undefined (queries only inside tx)', async () => {
+    const dbClientsUsed: unknown[] = [];
+    stubDefaultRepoTx();
+    stubMethod(ComplaintRepository, 'findUserTargetById', async (db) => {
+      dbClientsUsed.push(db);
+      return {
+        id: LANDLORD_ID,
+        role: 'LANDLORD',
+        accountStatus: 'ACTIVE',
+      };
+    });
+
+    await ComplaintService.createComplaint(
+      {
+        targetUserId: LANDLORD_ID,
+        reason: COMPLAINT_REASON_CODE.FRAUD,
+        subject: 'Không có ảnh đính kèm',
+        description: 'Khi không có file, không chạy query pre-check thừa trước transaction.',
+      },
+      undefined,
+      TENANT_USER,
+    );
+
+    assert.equal(dbClientsUsed.length, 1);
+    assert.notEqual(dbClientsUsed[0], undefined);
+  });
+
   test('listComplaints & getComplaintDetail: ADMIN global scope, user OR scope, and 404 anti-IDOR', async () => {
     let capturedWhere: any = null;
     const sampleListRow: ComplaintListRow = {
@@ -1054,6 +1083,52 @@ describe('ComplaintService — Part 2 (Evidence Loop & Admin Workflows)', () => 
     );
     assert.equal(deletedPublicIds.length, 1);
     assert.match(deletedPublicIds[0], new RegExp(`^rentmate/complaints/${COMPLAINT_ID}/extra_`));
+  });
+
+  test('submitComplaintEvidence skips DB pre-check when file === undefined (locks and queries once in tx)', async () => {
+    const mutationDbs: unknown[] = [];
+    stubMethod(ComplaintRepository, 'withTransaction', async (fn) => fn({} as any));
+    stubMethod(ComplaintRepository, 'lockComplaintRow', async () => true);
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async (db) => {
+      mutationDbs.push(db);
+      return makeMutationRow({ status: COMPLAINT_STATUS.INVESTIGATING });
+    });
+    stubMethod(ComplaintRepository, 'updateComplaint', async () => {});
+    stubMethod(ComplaintRepository, 'recordComplaintAudit', async () => {});
+    stubMethod(ComplaintRepository, 'findActiveAdminIds', async () => [ADMIN_ID]);
+    stubMethod(ComplaintRepository, 'createComplaintNotifications', async () => {});
+    stubMethod(ComplaintRepository, 'findComplaintDetailById', async () =>
+      makeDetailRow({ status: COMPLAINT_STATUS.INVESTIGATING }),
+    );
+    stubMethod(ComplaintRepository, 'findEvidenceAuditLogs', async () => []);
+
+    await ComplaintService.submitComplaintEvidence(
+      COMPLAINT_ID,
+      { evidenceNote: 'Giải trình văn bản không đính kèm ảnh' },
+      undefined,
+      TENANT_USER,
+    );
+    assert.equal(mutationDbs.length, 1);
+    assert.notEqual(mutationDbs[0], undefined);
+
+    mutationDbs.length = 0;
+    stubMethod(ComplaintRepository, 'findComplaintForMutation', async (db) => {
+      mutationDbs.push(db);
+      return makeMutationRow({ status: COMPLAINT_STATUS.RESOLVED });
+    });
+    await assertApiErrorAsync(
+      () =>
+        ComplaintService.submitComplaintEvidence(
+          COMPLAINT_ID,
+          { evidenceNote: 'Khiếu nại đã đóng không có ảnh' },
+          undefined,
+          TENANT_USER,
+        ),
+      409,
+      'COMPLAINT_ALREADY_CLOSED',
+    );
+    assert.equal(mutationDbs.length, 1);
+    assert.notEqual(mutationDbs[0], undefined);
   });
 
   test('resolveComplaint: resolves from SUBMITTED/INVESTIGATING/NEED_MORE_INFO, handles DISPUTED liquidation context, blocks closed', async () => {

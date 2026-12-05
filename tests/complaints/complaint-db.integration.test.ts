@@ -19,7 +19,7 @@ import {
   REPAIR_TICKET_STATUS,
 } from '../../src/common/constants/phase3-status';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
-import { ComplaintRepository } from '../../src/modules/complaints/complaint.repository';
+import type { ComplaintRepository as ComplaintRepositoryClass } from '../../src/modules/complaints/complaint.repository';
 import type { hasOpenComplaintForContract as hasOpenComplaintFn } from '../../src/modules/complaints/index';
 import type { mediaService as mediaServiceInstance } from '../../src/modules/media/media.service';
 
@@ -71,6 +71,7 @@ describe('Complaints PostgreSQL Live DB Integration Tests', () => {
   let app: Express;
   let prisma: PrismaClient;
   let mediaService: typeof mediaServiceInstance;
+  let ComplaintRepository: typeof ComplaintRepositoryClass;
   let hasOpenComplaintForContract: typeof hasOpenComplaintFn;
   let originalUploadStream: (typeof mediaServiceInstance)['uploadStream'] | undefined;
   let originalDeleteResource: (typeof mediaServiceInstance)['deleteResource'] | undefined;
@@ -243,15 +244,17 @@ describe('Complaints PostgreSQL Live DB Integration Tests', () => {
     process.env.DATABASE_URL = rawTestDbUrl;
 
     try {
-      const [appMod, prismaMod, mediaMod, complaintsMod] = await Promise.all([
+      const [appMod, prismaMod, mediaMod, repoMod, complaintsMod] = await Promise.all([
         import('../../src/app'),
         import('../../src/infrastructure/database/prisma'),
         import('../../src/modules/media/media.service'),
+        import('../../src/modules/complaints/complaint.repository'),
         import('../../src/modules/complaints/index'),
       ]);
       app = appMod.app;
       prisma = prismaMod.prisma;
       mediaService = mediaMod.mediaService;
+      ComplaintRepository = repoMod.ComplaintRepository;
       hasOpenComplaintForContract = complaintsMod.hasOpenComplaintForContract;
       originalUploadStream = mediaService.uploadStream.bind(mediaService);
       originalDeleteResource = mediaService.deleteResource.bind(mediaService);
@@ -329,9 +332,19 @@ describe('Complaints PostgreSQL Live DB Integration Tests', () => {
           : [];
       const allComplaintIds = Array.from(new Set([...createdComplaintIds, ...dbComplaintIds]));
 
-      if (createdUserIds.length > 0) {
+      if (createdUserIds.length > 0 || allComplaintIds.length > 0) {
         await prisma.notification.deleteMany({
-          where: { recipientId: { in: createdUserIds } },
+          where: {
+            OR: [
+              ...(createdUserIds.length > 0 ? [{ recipientId: { in: createdUserIds } }] : []),
+              ...allComplaintIds.map((complaintId) => ({
+                payload: {
+                  path: ['relatedEntityId'],
+                  equals: complaintId,
+                },
+              })),
+            ],
+          },
         });
       }
       if (allComplaintIds.length > 0) {
