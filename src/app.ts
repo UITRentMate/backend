@@ -4,7 +4,6 @@ import { errorHandler } from './common/middleware/error-handler';
 
 import { authRoutes } from './modules/auth/auth.routes';
 import { contractRouter } from './modules/contracts/contract.routes';
-import { contractRenewalRouter } from './modules/contract-renewals/contract-renewal.routes';
 import { depositRouter } from './modules/deposits/deposit.routes';
 import { notificationRouter } from './modules/notifications/notification.routes';
 import { propertyRouter } from './modules/properties/property.routes';
@@ -70,7 +69,6 @@ app.use(viewingAppointmentRouter);
 // Phân hệ Yêu cầu thuê phòng (BE-P2-06 / Issue #19)
 app.use(rentalRequestRouter);
 app.use(contractRouter);
-app.use(contractRenewalRouter);
 app.use(depositRouter);
 app.use(residenceReportRouter);
 app.use(residentRouter);

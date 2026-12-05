@@ -1,4 +1,3 @@
-import { syncExpiredAndExpiringContracts } from '../../modules/contract-renewals/contract-renewal.service';
 import { expireOverdueHeldContracts } from '../../modules/contracts/contract.service';
 import { autoCloseStaleRepairTickets } from '../../modules/repair-tickets/repair-ticket.service';
 
@@ -90,16 +89,6 @@ export function registerRepairTicketAutoCloseJob(): void {
     intervalMs: 15 * 60 * 1000,
     handler: async () => {
       await autoCloseStaleRepairTickets({ batchSize: 100 });
-    },
-  });
-}
-
-export function registerContractLifecycleExpiryJob(): void {
-  registerPhase3Job({
-    name: 'contract-lifecycle-expiry',
-    intervalMs: 60 * 60 * 1000,
-    handler: async () => {
-      await syncExpiredAndExpiringContracts();
     },
   });
 }
