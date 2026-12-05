@@ -67,7 +67,7 @@ async function closeHold(
 }
 
 export async function cancelContractHold(actor: HoldActor, contractId: string, reason: string) {
-  return withHoldTransaction(async (tx) => {
+  const result = await withHoldTransaction(async (tx) => {
     const room = await findContractRoom(contractId, actor, tx);
     const notFound = new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hợp đồng');
     if (!room) throw notFound;
@@ -77,6 +77,11 @@ export async function cancelContractHold(actor: HoldActor, contractId: string, r
     if (!contract || (actor.role === 'LANDLORD'
       ? contract.room.property.landlordId !== actor.id
       : contract.tenantId !== actor.id)) throw notFound;
+
+    if (isHoldOverdue(contract, new Date())) {
+      await closeHold(tx, contract, expiryReason);
+      return null;
+    }
 
     if (contract.status === CONTRACT_STATUS.DEPOSIT_CONFIRMED || contract.status === CONTRACT_STATUS.ACTIVE) {
       throw new ApiError(409, 'CANNOT_CANCEL_AFTER_DEPOSIT_CONFIRMED', 'Không thể hủy giữ chỗ sau khi xác nhận cọc');
@@ -91,22 +96,32 @@ export async function cancelContractHold(actor: HoldActor, contractId: string, r
 
     return mapToContract(await closeHold(tx, contract, reason, actor));
   });
+  if (!result) {
+    throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Trạng thái hợp đồng không cho phép hủy giữ chỗ');
+  }
+  return result;
 }
 
 async function expireHolds(scope: { roomId?: string; id?: string }, now: Date) {
   const candidates = await findOverdueHoldCandidates(now, scope);
   let expired = 0;
+  const errors: unknown[] = [];
   for (const candidate of candidates) {
-    const changed = await withHoldTransaction(async (tx) => {
-      await lockHoldRoom(tx, candidate.roomId);
-      await lockHoldContract(tx, candidate.id);
-      const contract = await findHoldContract(tx, candidate.id);
-      if (!contract || contract.roomId !== candidate.roomId || !isHoldOverdue(contract, now)) return false;
-      await closeHold(tx, contract, expiryReason);
-      return true;
-    });
-    if (changed) expired += 1;
+    try {
+      const changed = await withHoldTransaction(async (tx) => {
+        await lockHoldRoom(tx, candidate.roomId);
+        await lockHoldContract(tx, candidate.id);
+        const contract = await findHoldContract(tx, candidate.id);
+        if (!contract || contract.roomId !== candidate.roomId || !isHoldOverdue(contract, now)) return false;
+        await closeHold(tx, contract, expiryReason);
+        return true;
+      });
+      if (changed) expired += 1;
+    } catch (error) {
+      errors.push(error);
+    }
   }
+  if (errors.length > 0) throw new AggregateError(errors, 'Không thể xử lý hết hợp đồng quá hạn');
   return expired;
 }
 

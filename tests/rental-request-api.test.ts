@@ -61,7 +61,7 @@ test('POST without authentication returns 401 UNAUTHORIZED', async () => {
     const response = await fetch(`${baseUrl}/api/v1/rental-requests`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, desiredMoveInDate: '2026-12-01' }),
+      body: JSON.stringify({ roomId, desiredMoveInDate: '2099-12-01' }),
     });
     const body = await response.json() as Record<string, unknown>;
     assert.equal(response.status, 401);
@@ -74,7 +74,8 @@ test('POST creates a PENDING request for an authenticated tenant', async () => {
   stub(prisma.contract, 'findMany', async () => []);
   stub(prisma, '$transaction', async (work: (tx: any) => Promise<unknown>) => work({
     $queryRaw: async () => [],
-    room: { findFirst: async ({ where }: any) => where.id === roomId ? { id: roomId } : null },
+    room: { findFirst: async ({ where }: any) => where.id === roomId ? { id: roomId, roomCode: 'A1', property: { landlordId: landlord.id, name: 'Nhà trọ' } } : null },
+    notification: { create: async () => ({}) },
     rentalRequest: {
       findFirst: async () => null,
       create: async ({ data }: any) => ({
@@ -96,12 +97,12 @@ test('POST creates a PENDING request for an authenticated tenant', async () => {
     const response = await fetch(`${baseUrl}/api/v1/rental-requests`, {
       method: 'POST',
       headers: { ...auth(tenant.id), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, desiredMoveInDate: '2026-12-01', durationMonths: 12 }),
+      body: JSON.stringify({ roomId, desiredMoveInDate: '2099-12-01', durationMonths: 12 }),
     });
     const body = await response.json() as Record<string, unknown>;
     assert.equal(response.status, 201);
     assert.equal(body.status, 'PENDING');
-    assert.equal(body.desiredMoveInDate, '2026-12-01');
+    assert.equal(body.desiredMoveInDate, '2099-12-01');
   });
 });
 
@@ -114,7 +115,7 @@ test('POST maps a concurrent duplicate insert to 409 DUPLICATE_RENTAL_REQUEST', 
     const response = await fetch(`${baseUrl}/api/v1/rental-requests`, {
       method: 'POST',
       headers: { ...auth(tenant.id), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, desiredMoveInDate: '2026-12-01' }),
+      body: JSON.stringify({ roomId, desiredMoveInDate: '2099-12-01' }),
     });
     const body = await response.json() as Record<string, unknown>;
     assert.equal(response.status, 409);

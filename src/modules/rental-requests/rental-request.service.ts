@@ -159,7 +159,7 @@ export class RentalRequestService {
         }
 
         // 3. Tạo yêu cầu thuê
-        return await RentalRequestRepository.createRentalRequest(
+        const request = await RentalRequestRepository.createRentalRequest(
           {
             roomId: input.roomId,
             tenantId,
@@ -169,6 +169,18 @@ export class RentalRequestService {
           },
           tx,
         );
+        await createNotification(tx, {
+          recipientId: eligibleRoom.property.landlordId,
+          title: 'Có yêu cầu thuê phòng mới',
+          eventType: NOTIFICATION_EVENT_TYPE.RENTAL_REQUEST_CREATED,
+          payload: {
+            content: `Có yêu cầu thuê phòng ${eligibleRoom.roomCode} tại ${eligibleRoom.property.name}.`,
+            actionUrl: `/rental-requests/${request.id}`,
+            relatedEntityType: 'RENTAL_REQUEST',
+            relatedEntityId: request.id,
+          },
+        });
+        return request;
       });
 
       return mapToRentalRequestCreated(created);
@@ -227,7 +239,12 @@ export class RentalRequestService {
       );
     }
 
-    await expireHoldForRoom(detail.roomId);
+    const expired = await expireHoldForRoom(detail.roomId);
+    if (expired) {
+      const refreshed = await RentalRequestRepository.findDetailById(requestId, currentUser);
+      if (!refreshed) throw new ApiError(404, 'RENTAL_REQUEST_NOT_FOUND', 'Yêu cầu thuê không tồn tại hoặc bạn không có quyền truy cập');
+      return mapToRentalRequestDetail(refreshed);
+    }
     return mapToRentalRequestDetail(detail);
   }
 
@@ -239,11 +256,18 @@ export class RentalRequestService {
     requestId: string,
     input: RejectRentalRequestInput,
   ): Promise<RejectRentalRequestResponse> {
-    const result = await RentalRequestRepository.rejectPendingRequest(
-      requestId,
-      landlordId,
-      input.reason,
-    );
+    const result = await withHoldTransaction(async (tx) => {
+      const updated = await RentalRequestRepository.rejectPendingRequest(requestId, landlordId, input.reason, tx);
+      if (updated.tenantId) {
+        await createNotification(tx, {
+          recipientId: updated.tenantId,
+          title: 'Yêu cầu thuê phòng đã bị từ chối',
+          eventType: NOTIFICATION_EVENT_TYPE.RENTAL_REQUEST_REJECTED,
+          payload: { content: input.reason, actionUrl: `/rental-requests/${requestId}`, relatedEntityType: 'RENTAL_REQUEST', relatedEntityId: requestId },
+        });
+      }
+      return updated;
+    });
 
     if (result.count === 0) {
       // Kiểm tra nguyên nhân cập nhật thất bại
