@@ -13,7 +13,7 @@ paths:
       security:
         - BearerAuth: []
       parameters:
-        - $ref: './contracts-and-deposits.yaml#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ContractId'
       responses:
         '200':
           description: Danh sách đề xuất gia hạn
@@ -45,7 +45,7 @@ paths:
       security:
         - BearerAuth: []
       parameters:
-        - $ref: './contracts-and-deposits.yaml#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ContractId'
       requestBody:
         required: true
         content:
@@ -100,7 +100,7 @@ paths:
       security:
         - BearerAuth: []
       parameters:
-        - $ref: './contracts-and-deposits.yaml#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ContractId'
         - $ref: '#/components/parameters/RenewalId'
       requestBody:
         required: true
@@ -162,7 +162,7 @@ paths:
       security:
         - BearerAuth: []
       parameters:
-        - $ref: './contracts-and-deposits.yaml#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ContractId'
         - $ref: '#/components/parameters/RenewalId'
       responses:
         '200':
@@ -189,6 +189,11 @@ paths:
           $ref: './rental-requests.yaml#/components/responses/InternalError'
 components:
   parameters:
+    ContractId:
+      name: contractId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     RenewalId:
       name: renewalId
       in: path
