@@ -71,11 +71,33 @@ function assertApiError(fn: () => unknown, statusCode: number, code: string) {
 }
 
 describe('Repair Ticket Validation', () => {
-  test('validateTicketId: chấp nhận UUID hợp lệ và từ chối chuỗi không phải UUID', () => {
+  test('validateTicketId: chấp nhận UUID hợp lệ (chuẩn hóa lowercase) và từ chối chuỗi không phải UUID', () => {
+    const mixedUuid = 'A1B2C3D4-E5F6-4789-8ABC-DEF012345678';
     assert.equal(validateTicketId(`  ${UUID_1}  `), UUID_1);
+    assert.equal(validateTicketId(`  ${mixedUuid}  `), mixedUuid.toLowerCase());
     for (const invalid of ['', 'abc', '1234', null, undefined]) {
       assertApiError(() => validateTicketId(invalid), 400, 'VALIDATION_ERROR');
     }
+  });
+
+  test('validateCreateRepairTicketBody & validateRepairTicketListQuery: chuẩn hóa UUID viết hoa về lowercase', () => {
+    const upperRoom = 'A1B2C3D4-1111-4222-8333-444455556666';
+    const upperProp = 'F1E2D3C4-5555-4666-8777-88889999AABB';
+    const created = validateCreateRepairTicketBody({
+      roomId: upperRoom,
+      propertyId: upperProp,
+      title: 'Máy lạnh chảy nước',
+      description: 'Chảy nước liên tục xuống sàn phòng ngủ',
+    });
+    assert.equal(created.roomId, upperRoom.toLowerCase());
+    assert.equal(created.propertyId, upperProp.toLowerCase());
+
+    const listed = validateRepairTicketListQuery({
+      propertyId: upperProp,
+      roomId: upperRoom,
+    });
+    assert.equal(listed.propertyId, upperProp.toLowerCase());
+    assert.equal(listed.roomId, upperRoom.toLowerCase());
   });
 
   test('validateCreateRepairTicketBody: chấp nhận roomId/propertyId, mặc định MEDIUM và chuẩn hóa ""', () => {

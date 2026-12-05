@@ -46,6 +46,16 @@ const TICKET_INVALID_STATUS_MESSAGE =
   'Trạng thái hiện tại của phiếu sự cố không cho phép thực hiện thao tác này';
 const TICKET_AUTO_CLOSED_MESSAGE =
   'Phiếu sự cố đã tự động đóng sau 5 ngày kể từ khi hoàn tất sửa chữa';
+const LAZY_AUTO_CLOSE_BATCH_SIZE = 50;
+const MAX_AUTO_CLOSE_DRAIN_BATCHES = 200;
+
+function normalizeUuid(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function isSameUuid(left: string, right: string): boolean {
+  return normalizeUuid(left) === normalizeUuid(right);
+}
 
 function toNullableNumber(val: DecimalLike | null | undefined): number | null {
   if (val === null || val === undefined) {
@@ -132,7 +142,7 @@ async function assertTenantCanAcceptOrReject(
     return;
   }
 
-  if (ticket.createdById !== userId) {
+  if (!isSameUuid(ticket.createdById, userId)) {
     throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
   }
 
@@ -159,8 +169,9 @@ async function commitAutoCloseInTx(
   const tenantRecipientIds = await resolveTenantNotificationRecipients(tx, ticket);
   const title = formatNotificationTitle(`Sự cố đã tự động đóng sau 5 ngày: ${ticket.title}`);
   const notificationsByRecipient = new Map<string, CreateNotificationInput>();
+  const landlordKey = normalizeUuid(ticket.property.landlordId);
 
-  notificationsByRecipient.set(ticket.property.landlordId, {
+  notificationsByRecipient.set(landlordKey, {
     recipientId: ticket.property.landlordId,
     title,
     eventType: NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_CLOSED,
@@ -179,8 +190,9 @@ async function commitAutoCloseInTx(
   });
 
   for (const tenantId of tenantRecipientIds) {
-    if (!notificationsByRecipient.has(tenantId)) {
-      notificationsByRecipient.set(tenantId, {
+    const tenantKey = normalizeUuid(tenantId);
+    if (!notificationsByRecipient.has(tenantKey)) {
+      notificationsByRecipient.set(tenantKey, {
         recipientId: tenantId,
         title,
         eventType: NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_CLOSED,
@@ -238,20 +250,27 @@ export class RepairTicketService {
     files: readonly Express.Multer.File[],
     currentUser: CurrentUser,
   ): Promise<RepairTicketDetailDTO> {
-    const preCheck = input.roomId
+    const normalizedRoomId = input.roomId ? normalizeUuid(input.roomId) : undefined;
+    const normalizedPropertyId = input.propertyId ? normalizeUuid(input.propertyId) : undefined;
+    const actorUserId = normalizeUuid(currentUser.id);
+
+    const preCheck = normalizedRoomId
       ? await RepairTicketRepository.findActiveResidencyForRoom(
           prisma,
-          input.roomId,
-          currentUser.id,
+          normalizedRoomId,
+          actorUserId,
         )
       : await RepairTicketRepository.findActiveResidencyForProperty(
           prisma,
-          input.propertyId!,
-          currentUser.id,
+          normalizedPropertyId!,
+          actorUserId,
         );
 
-    if (input.roomId) {
-      if (!preCheck || (input.propertyId && input.propertyId !== preCheck.propertyId)) {
+    if (normalizedRoomId) {
+      if (
+        !preCheck ||
+        (normalizedPropertyId && !isSameUuid(normalizedPropertyId, preCheck.propertyId))
+      ) {
         throw new ApiError(404, 'ROOM_NOT_FOUND', ROOM_NOT_FOUND_MESSAGE);
       }
     } else if (!preCheck) {
@@ -266,29 +285,28 @@ export class RepairTicketService {
     });
 
     try {
-      const now = new Date();
       const created = await prisma.$transaction(async (tx) => {
         const locked = await RepairTicketRepository.lockContractRow(tx, preCheck.contractId);
         if (!locked) {
-          throw input.roomId
+          throw normalizedRoomId
             ? new ApiError(404, 'ROOM_NOT_FOUND', ROOM_NOT_FOUND_MESSAGE)
             : new ApiError(404, 'PROPERTY_NOT_FOUND', PROPERTY_NOT_FOUND_MESSAGE);
         }
 
-        const confirmed = input.roomId
+        const confirmed = normalizedRoomId
           ? await RepairTicketRepository.findActiveResidencyForRoom(
               tx,
-              input.roomId,
-              currentUser.id,
+              normalizedRoomId,
+              actorUserId,
             )
           : await RepairTicketRepository.findActiveResidencyForProperty(
               tx,
-              input.propertyId!,
-              currentUser.id,
+              normalizedPropertyId!,
+              actorUserId,
             );
 
-        if (input.roomId) {
-          if (!confirmed || confirmed.propertyId !== preCheck.propertyId) {
+        if (normalizedRoomId) {
+          if (!confirmed || !isSameUuid(confirmed.propertyId, preCheck.propertyId)) {
             throw new ApiError(404, 'ROOM_NOT_FOUND', ROOM_NOT_FOUND_MESSAGE);
           }
         } else if (!confirmed) {
@@ -298,15 +316,15 @@ export class RepairTicketService {
         const ticket = await RepairTicketRepository.createTicketWithAttachments(tx, {
           id: ticketId,
           propertyId: confirmed.propertyId,
-          roomId: input.roomId ?? null,
-          createdById: currentUser.id,
+          roomId: normalizedRoomId ?? null,
+          createdById: actorUserId,
           title: input.title,
           description: input.description,
           priority: input.priority,
           status: REPAIR_TICKET_STATUS.OPEN,
           attachments: uploaded.map((item) => ({
             id: item.id,
-            uploadedById: currentUser.id,
+            uploadedById: actorUserId,
             fileUrl: item.fileUrl,
             stage: REPAIR_ATTACHMENT_STAGE.INITIAL,
             reason: null,
@@ -332,7 +350,7 @@ export class RepairTicketService {
         });
 
         await recordAuditLog(tx, {
-          actorId: currentUser.id,
+          actorId: actorUserId,
           entityType: 'REPAIR_TICKET',
           entityId: ticket.id,
           action: 'REPAIR_TICKET_CREATED',
@@ -349,7 +367,7 @@ export class RepairTicketService {
         return ticket;
       });
 
-      return mapRepairTicketDetail(created, [], now);
+      return mapRepairTicketDetail(created, [], new Date());
     } catch (error) {
       await cleanupUploadedRepairFiles(uploaded.map((item) => item.publicId));
       throw error;
@@ -361,13 +379,16 @@ export class RepairTicketService {
     currentUser: CurrentUser,
   ): Promise<PaginatedRepairTicketsDTO> {
     const now = new Date();
+    const actorUserId = normalizeUuid(currentUser.id);
+    const filterPropertyId = query.propertyId ? normalizeUuid(query.propertyId) : undefined;
+    const filterRoomId = query.roomId ? normalizeUuid(query.roomId) : undefined;
     let scopeWhere: Prisma.RepairTicketWhereInput;
 
     if (currentUser.role === 'LANDLORD') {
-      scopeWhere = { property: { landlordId: currentUser.id } };
+      scopeWhere = { property: { landlordId: actorUserId } };
     } else {
       const { activeRoomIds, activePropertyIds } =
-        await RepairTicketRepository.findTenantActiveScope(currentUser.id);
+        await RepairTicketRepository.findTenantActiveScope(actorUserId);
 
       if (activeRoomIds.length === 0 && activePropertyIds.length === 0) {
         return {
@@ -390,19 +411,20 @@ export class RepairTicketService {
     }
 
     const lazyCloseClauses: Prisma.RepairTicketWhereInput[] = [scopeWhere];
-    if (query.propertyId) {
-      lazyCloseClauses.push({ propertyId: query.propertyId });
+    if (filterPropertyId) {
+      lazyCloseClauses.push({ propertyId: filterPropertyId });
     }
-    if (query.roomId) {
-      lazyCloseClauses.push({ roomId: query.roomId });
+    if (filterRoomId) {
+      lazyCloseClauses.push({ roomId: filterRoomId });
     }
     const lazyCloseWhere: Prisma.RepairTicketWhereInput =
       lazyCloseClauses.length === 1 ? lazyCloseClauses[0] : { AND: lazyCloseClauses };
 
     await RepairTicketService.autoCloseStaleRepairTickets({
       now,
-      batchSize: 50,
+      batchSize: LAZY_AUTO_CLOSE_BATCH_SIZE,
       extraWhere: lazyCloseWhere,
+      drain: true,
     });
 
     const filterClauses: Prisma.RepairTicketWhereInput[] = [scopeWhere];
@@ -412,11 +434,11 @@ export class RepairTicketService {
     if (query.priority) {
       filterClauses.push({ priority: query.priority });
     }
-    if (query.propertyId) {
-      filterClauses.push({ propertyId: query.propertyId });
+    if (filterPropertyId) {
+      filterClauses.push({ propertyId: filterPropertyId });
     }
-    if (query.roomId) {
-      filterClauses.push({ roomId: query.roomId });
+    if (filterRoomId) {
+      filterClauses.push({ roomId: filterRoomId });
     }
 
     const where: Prisma.RepairTicketWhereInput =
@@ -441,27 +463,30 @@ export class RepairTicketService {
     ticketId: string,
     currentUser: CurrentUser,
   ): Promise<RepairTicketDetailDTO> {
-    const ticket = await RepairTicketRepository.findTicketForMutation(prisma, ticketId);
+    const normalizedTicketId = normalizeUuid(ticketId);
+    const actorUserId = normalizeUuid(currentUser.id);
+
+    const ticket = await RepairTicketRepository.findTicketForMutation(prisma, normalizedTicketId);
     if (!ticket) {
       throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
     }
 
     if (currentUser.role === 'LANDLORD') {
-      if (ticket.property.landlordId !== currentUser.id) {
+      if (!isSameUuid(ticket.property.landlordId, actorUserId)) {
         throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
       }
     } else {
-      await assertTenantCanReadTicket(prisma, ticket, currentUser.id);
+      await assertTenantCanReadTicket(prisma, ticket, actorUserId);
     }
 
     const now = new Date();
     if (isTicketAutoCloseExpired(ticket, now)) {
-      await RepairTicketService.autoCloseSingleTicketIfStale(ticketId, now);
+      await RepairTicketService.autoCloseSingleTicketIfStale(normalizedTicketId, now);
     }
 
     const [detail, reopenLogs] = await Promise.all([
-      RepairTicketRepository.findTicketDetailById(prisma, ticketId),
-      RepairTicketRepository.findReopenAuditLogs(prisma, ticketId),
+      RepairTicketRepository.findTicketDetailById(prisma, normalizedTicketId),
+      RepairTicketRepository.findReopenAuditLogs(prisma, normalizedTicketId),
     ]);
 
     if (!detail) {
@@ -476,16 +501,18 @@ export class RepairTicketService {
     input: AcceptRepairTicketInput,
     currentUser: CurrentUser,
   ): Promise<RepairTicketDetailDTO> {
-    const now = new Date();
+    const normalizedTicketId = normalizeUuid(ticketId);
+    const actorUserId = normalizeUuid(currentUser.id);
 
     return prisma.$transaction(async (tx) => {
-      const locked = await RepairTicketRepository.lockTicketRow(tx, ticketId);
+      const locked = await RepairTicketRepository.lockTicketRow(tx, normalizedTicketId);
       if (!locked) {
         throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
       }
 
-      const ticket = await RepairTicketRepository.findTicketForMutation(tx, ticketId);
-      if (!ticket || ticket.property.landlordId !== currentUser.id) {
+      const now = new Date();
+      const ticket = await RepairTicketRepository.findTicketForMutation(tx, normalizedTicketId);
+      if (!ticket || !isSameUuid(ticket.property.landlordId, actorUserId)) {
         throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
       }
 
@@ -521,7 +548,7 @@ export class RepairTicketService {
       );
 
       await recordAuditLog(tx, {
-        actorId: currentUser.id,
+        actorId: actorUserId,
         entityType: 'REPAIR_TICKET',
         entityId: ticket.id,
         action: 'REPAIR_TICKET_ACCEPTED',
@@ -555,8 +582,11 @@ export class RepairTicketService {
     files: readonly Express.Multer.File[],
     currentUser: CurrentUser,
   ): Promise<RepairTicketDetailDTO> {
-    const preCheck = await RepairTicketRepository.findTicketForMutation(prisma, ticketId);
-    if (!preCheck || preCheck.property.landlordId !== currentUser.id) {
+    const normalizedTicketId = normalizeUuid(ticketId);
+    const actorUserId = normalizeUuid(currentUser.id);
+
+    const preCheck = await RepairTicketRepository.findTicketForMutation(prisma, normalizedTicketId);
+    if (!preCheck || !isSameUuid(preCheck.property.landlordId, actorUserId)) {
       throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
     }
 
@@ -564,20 +594,20 @@ export class RepairTicketService {
 
     const uploaded: UploadedRepairAttachment[] = await uploadRepairFilesToCloudinary(files, {
       propertyId: preCheck.propertyId,
-      ticketId,
+      ticketId: normalizedTicketId,
       stage: REPAIR_ATTACHMENT_STAGE.COMPLETION,
     });
 
     try {
-      const now = new Date();
       return await prisma.$transaction(async (tx) => {
-        const locked = await RepairTicketRepository.lockTicketRow(tx, ticketId);
+        const locked = await RepairTicketRepository.lockTicketRow(tx, normalizedTicketId);
         if (!locked) {
           throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
         }
 
-        const ticket = await RepairTicketRepository.findTicketForMutation(tx, ticketId);
-        if (!ticket || ticket.property.landlordId !== currentUser.id) {
+        const now = new Date();
+        const ticket = await RepairTicketRepository.findTicketForMutation(tx, normalizedTicketId);
+        if (!ticket || !isSameUuid(ticket.property.landlordId, actorUserId)) {
           throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
         }
 
@@ -595,7 +625,7 @@ export class RepairTicketService {
           uploaded.map((item) => ({
             id: item.id,
             ticketId: ticket.id,
-            uploadedById: currentUser.id,
+            uploadedById: actorUserId,
             fileUrl: item.fileUrl,
             stage: REPAIR_ATTACHMENT_STAGE.COMPLETION,
             reason: null,
@@ -630,7 +660,7 @@ export class RepairTicketService {
         );
 
         await recordAuditLog(tx, {
-          actorId: currentUser.id,
+          actorId: actorUserId,
           entityType: 'REPAIR_TICKET',
           entityId: ticket.id,
           action: 'REPAIR_TICKET_COMPLETED',
@@ -669,20 +699,23 @@ export class RepairTicketService {
     ticketId: string,
     currentUser: CurrentUser,
   ): Promise<RepairTicketDetailDTO> {
-    const now = new Date();
+    const normalizedTicketId = normalizeUuid(ticketId);
+    const actorUserId = normalizeUuid(currentUser.id);
 
     const outcome = await prisma.$transaction(async (tx) => {
-      const locked = await RepairTicketRepository.lockTicketRow(tx, ticketId);
+      const locked = await RepairTicketRepository.lockTicketRow(tx, normalizedTicketId);
       if (!locked) {
         throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
       }
 
-      const ticket = await RepairTicketRepository.findTicketForMutation(tx, ticketId);
+      // Read current time after acquiring FOR UPDATE lock so wait time counts toward the 5-day deadline.
+      const now = new Date();
+      const ticket = await RepairTicketRepository.findTicketForMutation(tx, normalizedTicketId);
       if (!ticket) {
         throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
       }
 
-      await assertTenantCanAcceptOrReject(tx, ticket, currentUser.id);
+      await assertTenantCanAcceptOrReject(tx, ticket, actorUserId);
       assertStatusForTransition(ticket.status, REPAIR_TICKET_STATUS.AWAITING_CONFIRMATION);
 
       if (isTicketAutoCloseExpired(ticket, now)) {
@@ -698,7 +731,7 @@ export class RepairTicketService {
       const title = formatNotificationTitle(`Sự cố đã được nghiệm thu và đóng: ${ticket.title}`);
       const notificationsByRecipient = new Map<string, CreateNotificationInput>();
 
-      notificationsByRecipient.set(ticket.property.landlordId, {
+      notificationsByRecipient.set(normalizeUuid(ticket.property.landlordId), {
         recipientId: ticket.property.landlordId,
         title,
         eventType: NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_CLOSED,
@@ -712,7 +745,7 @@ export class RepairTicketService {
             propertyId: ticket.propertyId,
             roomId: ticket.roomId,
             autoClosed: false,
-            confirmedById: currentUser.id,
+            confirmedById: actorUserId,
           },
         },
       });
@@ -723,10 +756,11 @@ export class RepairTicketService {
           ticket.roomId,
         );
         for (const residentId of roomResidentIds) {
-          if (residentId === currentUser.id || notificationsByRecipient.has(residentId)) {
+          const residentKey = normalizeUuid(residentId);
+          if (isSameUuid(residentId, actorUserId) || notificationsByRecipient.has(residentKey)) {
             continue;
           }
-          notificationsByRecipient.set(residentId, {
+          notificationsByRecipient.set(residentKey, {
             recipientId: residentId,
             title,
             eventType: NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_CLOSED,
@@ -740,7 +774,7 @@ export class RepairTicketService {
                 propertyId: ticket.propertyId,
                 roomId: ticket.roomId,
                 autoClosed: false,
-                confirmedById: currentUser.id,
+                confirmedById: actorUserId,
               },
             },
           });
@@ -750,7 +784,7 @@ export class RepairTicketService {
       await createNotificationsBatch(tx, Array.from(notificationsByRecipient.values()));
 
       await recordAuditLog(tx, {
-        actorId: currentUser.id,
+        actorId: actorUserId,
         entityType: 'REPAIR_TICKET',
         entityId: ticket.id,
         action: 'REPAIR_TICKET_CONFIRMED',
@@ -791,43 +825,65 @@ export class RepairTicketService {
     files: readonly Express.Multer.File[],
     currentUser: CurrentUser,
   ): Promise<RepairTicketDetailDTO> {
-    const preCheck = await RepairTicketRepository.findTicketForMutation(prisma, ticketId);
+    const normalizedTicketId = normalizeUuid(ticketId);
+    const actorUserId = normalizeUuid(currentUser.id);
+
+    const preCheck = await RepairTicketRepository.findTicketForMutation(prisma, normalizedTicketId);
     if (!preCheck) {
       throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
     }
 
-    await assertTenantCanAcceptOrReject(prisma, preCheck, currentUser.id);
+    await assertTenantCanAcceptOrReject(prisma, preCheck, actorUserId);
     assertStatusForTransition(preCheck.status, REPAIR_TICKET_STATUS.AWAITING_CONFIRMATION);
 
     const preCheckNow = new Date();
     if (isTicketAutoCloseExpired(preCheck, preCheckNow)) {
-      await RepairTicketService.autoCloseSingleTicketIfStale(preCheck.id, preCheckNow);
-      throw new ApiError(409, 'REPAIR_TICKET_AUTO_CLOSED', TICKET_AUTO_CLOSED_MESSAGE);
+      const closed = await RepairTicketService.autoCloseSingleTicketIfStale(
+        preCheck.id,
+        undefined,
+        {
+          authorize: (tx, ticket) => assertTenantCanAcceptOrReject(tx, ticket, actorUserId),
+        },
+      );
+      if (closed) {
+        throw new ApiError(409, 'REPAIR_TICKET_AUTO_CLOSED', TICKET_AUTO_CLOSED_MESSAGE);
+      }
+
+      const latest = await RepairTicketRepository.findTicketForMutation(prisma, normalizedTicketId);
+      if (!latest) {
+        throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
+      }
+      await assertTenantCanAcceptOrReject(prisma, latest, actorUserId);
+      assertStatusForTransition(latest.status, REPAIR_TICKET_STATUS.AWAITING_CONFIRMATION);
+      if (isTicketAutoCloseExpired(latest, new Date())) {
+        throw new ApiError(409, 'REPAIR_TICKET_INVALID_STATUS', TICKET_INVALID_STATUS_MESSAGE);
+      }
     }
 
     const uploaded =
       files.length > 0
         ? await uploadRepairFilesToCloudinary(files, {
             propertyId: preCheck.propertyId,
-            ticketId,
+            ticketId: normalizedTicketId,
             stage: REPAIR_ATTACHMENT_STAGE.REOPEN_EVIDENCE,
           })
         : [];
 
     try {
-      const now = new Date();
       const outcome = await prisma.$transaction(async (tx) => {
-        const locked = await RepairTicketRepository.lockTicketRow(tx, ticketId);
+        const locked = await RepairTicketRepository.lockTicketRow(tx, normalizedTicketId);
         if (!locked) {
           throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
         }
 
-        const ticket = await RepairTicketRepository.findTicketForMutation(tx, ticketId);
+        // Read current time after acquiring FOR UPDATE lock so wait time counts toward the 5-day deadline.
+        const now = new Date();
+        const ticket = await RepairTicketRepository.findTicketForMutation(tx, normalizedTicketId);
         if (!ticket) {
           throw new ApiError(404, 'REPAIR_TICKET_NOT_FOUND', TICKET_NOT_FOUND_MESSAGE);
         }
 
-        await assertTenantCanAcceptOrReject(tx, ticket, currentUser.id);
+        await assertTenantCanAcceptOrReject(tx, ticket, actorUserId);
         assertStatusForTransition(ticket.status, REPAIR_TICKET_STATUS.AWAITING_CONFIRMATION);
 
         if (isTicketAutoCloseExpired(ticket, now)) {
@@ -848,7 +904,7 @@ export class RepairTicketService {
             uploaded.map((item) => ({
               id: item.id,
               ticketId: ticket.id,
-              uploadedById: currentUser.id,
+              uploadedById: actorUserId,
               fileUrl: item.fileUrl,
               stage: REPAIR_ATTACHMENT_STAGE.REOPEN_EVIDENCE,
               reason: input.reason,
@@ -876,7 +932,7 @@ export class RepairTicketService {
         });
 
         await recordAuditLog(tx, {
-          actorId: currentUser.id,
+          actorId: actorUserId,
           entityType: 'REPAIR_TICKET',
           entityId: ticket.id,
           action: 'REPAIR_TICKET_REOPENED',
@@ -923,20 +979,33 @@ export class RepairTicketService {
 
   public static async autoCloseSingleTicketIfStale(
     ticketId: string,
-    now: Date = new Date(),
+    now?: Date,
+    options?: {
+      authorize?: (tx: Prisma.TransactionClient, ticket: RepairTicketMutationRow) => Promise<void>;
+    },
   ): Promise<boolean> {
+    const normalizedTicketId = normalizeUuid(ticketId);
     return prisma.$transaction(async (tx) => {
-      const locked = await RepairTicketRepository.lockTicketRow(tx, ticketId);
+      const locked = await RepairTicketRepository.lockTicketRow(tx, normalizedTicketId);
       if (!locked) {
         return false;
       }
 
-      const ticket = await RepairTicketRepository.findTicketForMutation(tx, ticketId);
-      if (!ticket || !isTicketAutoCloseExpired(ticket, now)) {
+      const ticket = await RepairTicketRepository.findTicketForMutation(tx, normalizedTicketId);
+      if (!ticket) {
         return false;
       }
 
-      await commitAutoCloseInTx(tx, ticket, now);
+      if (options?.authorize) {
+        await options.authorize(tx, ticket);
+      }
+
+      const effectiveNow = now ?? new Date();
+      if (!isTicketAutoCloseExpired(ticket, effectiveNow)) {
+        return false;
+      }
+
+      await commitAutoCloseInTx(tx, ticket, effectiveNow);
       return true;
     });
   }
@@ -945,54 +1014,84 @@ export class RepairTicketService {
     now?: Date;
     batchSize?: number;
     extraWhere?: Prisma.RepairTicketWhereInput;
+    drain?: boolean;
   }): Promise<AutoCloseBatchResult> {
     const now = options?.now ?? new Date();
     const batchSize = options?.batchSize ?? 100;
+    const drain = options?.drain ?? false;
     const cutoff = new Date(now.getTime() - PHASE3_TIME_LIMITS_MS.REPAIR_AUTO_CLOSE_WAIT_MS);
 
-    const ticketIds = await RepairTicketRepository.findStaleAwaitingConfirmationTicketIds(
-      cutoff,
-      batchSize,
-      options?.extraWhere,
-    );
-
+    const unclosedIds = new Set<string>();
+    const seenIds = new Set<string>();
+    let scanned = 0;
     let closedCount = 0;
     let skippedCount = 0;
     let failedCount = 0;
 
-    for (const ticketId of ticketIds) {
-      try {
-        const result = await prisma.$transaction(async (tx) => {
-          const locked = await RepairTicketRepository.lockTicketRowSkipLocked(tx, ticketId);
-          if (!locked) {
-            return 'SKIPPED' as const;
+    for (let iteration = 0; iteration < MAX_AUTO_CLOSE_DRAIN_BATCHES; iteration += 1) {
+      const batchExtraWhere: Prisma.RepairTicketWhereInput | undefined =
+        unclosedIds.size === 0
+          ? options?.extraWhere
+          : options?.extraWhere
+            ? { AND: [options.extraWhere, { id: { notIn: Array.from(unclosedIds) } }] }
+            : { id: { notIn: Array.from(unclosedIds) } };
+
+      const ticketIds = await RepairTicketRepository.findStaleAwaitingConfirmationTicketIds(
+        cutoff,
+        batchSize,
+        batchExtraWhere,
+      );
+
+      const newTicketIds = ticketIds.filter((id) => !seenIds.has(id));
+      if (newTicketIds.length === 0) {
+        break;
+      }
+      for (const id of newTicketIds) {
+        seenIds.add(id);
+      }
+
+      scanned += newTicketIds.length;
+
+      for (const ticketId of newTicketIds) {
+        try {
+          const result = await prisma.$transaction(async (tx) => {
+            const locked = await RepairTicketRepository.lockTicketRowSkipLocked(tx, ticketId);
+            if (!locked) {
+              return 'SKIPPED' as const;
+            }
+
+            const ticket = await RepairTicketRepository.findTicketForMutation(tx, ticketId);
+            if (!ticket || !isTicketAutoCloseExpired(ticket, now)) {
+              return 'SKIPPED' as const;
+            }
+
+            await commitAutoCloseInTx(tx, ticket, now);
+            return 'CLOSED' as const;
+          });
+
+          if (result === 'CLOSED') {
+            closedCount += 1;
+          } else {
+            skippedCount += 1;
+            unclosedIds.add(ticketId);
           }
-
-          const ticket = await RepairTicketRepository.findTicketForMutation(tx, ticketId);
-          if (!ticket || !isTicketAutoCloseExpired(ticket, now)) {
-            return 'SKIPPED' as const;
-          }
-
-          await commitAutoCloseInTx(tx, ticket, now);
-          return 'CLOSED' as const;
-        });
-
-        if (result === 'CLOSED') {
-          closedCount += 1;
-        } else {
-          skippedCount += 1;
+        } catch (error) {
+          console.error('[RepairTicketAutoClose] Lỗi tự động đóng phiếu sự cố:', {
+            ticketId,
+            error,
+          });
+          failedCount += 1;
+          unclosedIds.add(ticketId);
         }
-      } catch (error) {
-        console.error('[RepairTicketAutoClose] Lỗi tự động đóng phiếu sự cố:', {
-          ticketId,
-          error,
-        });
-        failedCount += 1;
+      }
+
+      if (!drain || ticketIds.length < batchSize) {
+        break;
       }
     }
 
     return {
-      scanned: ticketIds.length,
+      scanned,
       closedCount,
       skippedCount,
       failedCount,
@@ -1004,6 +1103,7 @@ export async function autoCloseStaleRepairTickets(options?: {
   now?: Date;
   batchSize?: number;
   extraWhere?: Prisma.RepairTicketWhereInput;
+  drain?: boolean;
 }): Promise<AutoCloseBatchResult> {
   return RepairTicketService.autoCloseStaleRepairTickets(options);
 }

@@ -631,4 +631,355 @@ describe('RepairTicketService Unit Tests (Q1–Q9 & Cloudinary Rollback)', () =>
     });
     assert.equal(txCap.committedCount(), 2); // t-1 closed, t-2 skipped cleanly; t-3 failed
   });
+
+  test('Point 1: confirmCompletion & rejectCompletion đọc now SAU lock FOR UPDATE (trễ qua mốc 5 ngày -> auto-close 409)', async (t) => {
+    const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
+    const completedAt = new Date('2026-11-20T00:00:00.000Z');
+    const preLockNow = completedAt.getTime() + FIVE_DAYS_MS - 1_000;
+    const lockDelayMs = 5_000; // sau khóa vượt mốc 5 ngày (+4s)
+    const expectedPostLockIso = new Date(preLockNow + lockDelayMs).toISOString();
+
+    t.mock.timers.enable({ apis: ['Date'], now: preLockNow });
+
+    const confirmTx = stubTransaction();
+    let updatedStatus: string | null = null;
+    let updatedClosedAt: Date | null = null;
+
+    stubRepo('lockTicketRow', async () => {
+      t.mock.timers.tick(lockDelayMs);
+      return true;
+    });
+    stubRepo('findTicketForMutation', async () =>
+      makeMutationRow({
+        status: REPAIR_TICKET_STATUS.AWAITING_CONFIRMATION,
+        completedAt,
+      }),
+    );
+    stubRepo('findActiveResidencyForRoom', async () => ({
+      contractId: CONTRACT_ID,
+      roomId: ROOM_ID,
+      propertyId: PROP_ID,
+      landlordId: LANDLORD_ID,
+    }));
+    stubRepo('findActiveResidentUserIdsForRoom', async () => [PRIMARY_ID]);
+    stubRepo('findTicketDetailById', async () =>
+      makeDetailRow({ status: REPAIR_TICKET_STATUS.CLOSED }),
+    );
+    stubRepo('findReopenAuditLogs', async () => []);
+    stubRepo('updateTicket', async (_tx, _id, data) => {
+      updatedStatus = (data.status as string) ?? null;
+      updatedClosedAt = (data.closedAt as Date) ?? null;
+    });
+
+    await assert.rejects(
+      () => RepairTicketService.confirmCompletion(TICKET_ID, primaryUser),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.statusCode === 409 &&
+        err.code === 'REPAIR_TICKET_AUTO_CLOSED',
+    );
+    assert.equal(updatedStatus, REPAIR_TICKET_STATUS.CLOSED);
+    assert.equal(updatedClosedAt?.toISOString(), expectedPostLockIso);
+    assert.equal(confirmTx.auditLogs[0].action, 'REPAIR_TICKET_AUTO_CLOSED');
+    assert.equal(confirmTx.auditLogs[0].newData.closedAt, expectedPostLockIso);
+
+    // Reset clock về 1s trước hạn cho rejectCompletion
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ['Date'], now: preLockNow });
+
+    const media = stubMedia();
+    const rejectTx = stubTransaction();
+    updatedStatus = null;
+    updatedClosedAt = null;
+
+    await assert.rejects(
+      () =>
+        RepairTicketService.rejectCompletion(
+          TICKET_ID,
+          { reason: 'Từ chối ngay sát mốc 5 ngày trước khi chờ khóa' },
+          [fakeFile('evidence.png')],
+          primaryUser,
+        ),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.statusCode === 409 &&
+        err.code === 'REPAIR_TICKET_AUTO_CLOSED',
+    );
+    assert.equal(updatedStatus, REPAIR_TICKET_STATUS.CLOSED);
+    assert.equal(updatedClosedAt?.toISOString(), expectedPostLockIso);
+    assert.equal(rejectTx.auditLogs[0].action, 'REPAIR_TICKET_AUTO_CLOSED');
+    assert.equal(rejectTx.auditLogs[0].newData.closedAt, expectedPostLockIso);
+    assert.equal(media.uploaded.length, 1);
+    assert.deepEqual(media.deleted, media.uploaded);
+  });
+
+  test('Point 2a: rejectCompletion pre-check quá hạn re-check quyền dưới khóa FOR UPDATE (mất quyền -> 404, không auto-close)', async () => {
+    const media = stubMedia();
+    const txCap = stubTransaction();
+    const expiredAt = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
+    let residencyCalls = 0;
+    let updateCalled = false;
+
+    stubRepo('lockTicketRow', async () => true);
+    stubRepo('findTicketForMutation', async () => makeMutationRow({ completedAt: expiredAt }));
+    stubRepo('findActiveResidencyForRoom', async () => {
+      residencyCalls += 1;
+      if (residencyCalls === 1) {
+        return {
+          contractId: CONTRACT_ID,
+          roomId: ROOM_ID,
+          propertyId: PROP_ID,
+          landlordId: LANDLORD_ID,
+        };
+      }
+      return null;
+    });
+    stubRepo('updateTicket', async () => {
+      updateCalled = true;
+    });
+
+    await assert.rejects(
+      () =>
+        RepairTicketService.rejectCompletion(
+          TICKET_ID,
+          { reason: 'Mất quyền ngay trước khi khóa pre-check' },
+          [fakeFile()],
+          primaryUser,
+        ),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.statusCode === 404 &&
+        err.code === 'REPAIR_TICKET_NOT_FOUND',
+    );
+    assert.equal(updateCalled, false);
+    assert.equal(txCap.auditLogs.length, 0);
+    assert.equal(media.uploaded.length, 0);
+  });
+
+  test('Point 2b: rejectCompletion pre-check khi autoCloseSingleTicketIfStale trả false -> đọc lại ticket & trả 409 tương ứng', async () => {
+    const media = stubMedia();
+    stubTransaction();
+    const expiredAt = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
+
+    stubRepo('lockTicketRow', async () => true);
+    stubRepo('findActiveResidencyForRoom', async () => ({
+      contractId: CONTRACT_ID,
+      roomId: ROOM_ID,
+      propertyId: PROP_ID,
+      landlordId: LANDLORD_ID,
+    }));
+
+    // Race 1: request khác đã đóng ticket trước khi autoCloseSingleTicketIfStale lấy được lock -> 409 REPAIR_TICKET_ALREADY_CLOSED
+    let callsClosed = 0;
+    stubRepo('findTicketForMutation', async () => {
+      callsClosed += 1;
+      if (callsClosed === 1) {
+        return makeMutationRow({ completedAt: expiredAt });
+      }
+      return makeMutationRow({ status: REPAIR_TICKET_STATUS.CLOSED, closedAt: new Date() });
+    });
+    await assert.rejects(
+      () =>
+        RepairTicketService.rejectCompletion(
+          TICKET_ID,
+          { reason: 'Race với confirmCompletion đóng ticket' },
+          [fakeFile()],
+          primaryUser,
+        ),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.statusCode === 409 &&
+        err.code === 'REPAIR_TICKET_ALREADY_CLOSED',
+    );
+    assert.equal(media.uploaded.length, 0);
+
+    // Race 2: request khác đã mở lại ticket sang IN_PROGRESS -> 409 REPAIR_TICKET_INVALID_STATUS
+    let callsReopened = 0;
+    stubRepo('findTicketForMutation', async () => {
+      callsReopened += 1;
+      if (callsReopened === 1) {
+        return makeMutationRow({ completedAt: expiredAt });
+      }
+      return makeMutationRow({ status: REPAIR_TICKET_STATUS.IN_PROGRESS, completedAt: null });
+    });
+    await assert.rejects(
+      () =>
+        RepairTicketService.rejectCompletion(
+          TICKET_ID,
+          { reason: 'Race với rejectCompletion khác đã mở lại ticket' },
+          [fakeFile()],
+          primaryUser,
+        ),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.statusCode === 409 &&
+        err.code === 'REPAIR_TICKET_INVALID_STATUS',
+    );
+    assert.equal(media.uploaded.length, 0);
+  });
+
+  test('Point 3: listRepairTickets đóng hết >50 ticket quá hạn theo batch và không kẹt vòng lặp khi có skip/stub cố định', async () => {
+    stubTransaction();
+    const expiredAt = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
+    const staleIds = Array.from({ length: 55 }, (_, idx) => `stale-ticket-${idx + 1}`);
+    const closedIds = new Set<string>();
+    const batchLimits: number[] = [];
+
+    stubRepo('lockTicketRowSkipLocked', async () => true);
+    stubRepo('findTicketForMutation', async (_tx, ticketId) =>
+      makeMutationRow({ id: ticketId, completedAt: expiredAt }),
+    );
+    stubRepo('findActiveResidentUserIdsForRoom', async () => [PRIMARY_ID]);
+    stubRepo('updateTicket', async (_tx, ticketId) => {
+      closedIds.add(ticketId);
+    });
+    stubRepo('findStaleAwaitingConfirmationTicketIds', async (_cutoff, limit) => {
+      batchLimits.push(limit);
+      return staleIds.filter((id) => !closedIds.has(id)).slice(0, limit);
+    });
+    stubRepo('findTicketsPaginated', async () => {
+      assert.equal(closedIds.size, 55, 'Phải đóng hết 55 ticket quá hạn trước khi query danh sách');
+      return { items: [], total: 0 };
+    });
+
+    await RepairTicketService.listRepairTickets({ page: 1, limit: 20 }, landlordUser);
+    assert.equal(closedIds.size, 55);
+    assert.deepEqual(batchLimits, [50, 50]);
+
+    // Test drain với batchSize nhỏ (2) và 1 ticket bị SKIP LOCKED vẫn tiến tới hết scope
+    const smallStale = ['s-1', 's-2', 's-3', 's-4', 's-5'];
+    const smallClosed = new Set<string>();
+    const skippedSeen: string[] = [];
+
+    stubRepo('lockTicketRowSkipLocked', async (_tx, id) => id !== 's-1');
+    stubRepo('updateTicket', async (_tx, id) => {
+      smallClosed.add(id);
+    });
+    stubRepo('findStaleAwaitingConfirmationTicketIds', async (_cutoff, limit, extraWhere) => {
+      const notIn = new Set<string>();
+      const collectNotIn = (node: unknown) => {
+        if (!node || typeof node !== 'object') return;
+        const rec = node as Record<string, any>;
+        if (rec.id?.notIn && Array.isArray(rec.id.notIn)) {
+          for (const id of rec.id.notIn) notIn.add(id);
+        }
+        if (Array.isArray(rec.AND)) {
+          for (const child of rec.AND) collectNotIn(child);
+        }
+      };
+      collectNotIn(extraWhere);
+      if (notIn.size > 0) skippedSeen.push(...notIn);
+
+      return smallStale
+        .filter((id) => !smallClosed.has(id) && !notIn.has(id))
+        .slice(0, limit);
+    });
+
+    const drainRes = await autoCloseStaleRepairTickets({ batchSize: 2, drain: true });
+    assert.deepEqual(drainRes, {
+      scanned: 5,
+      closedCount: 4,
+      skippedCount: 1,
+      failedCount: 0,
+    });
+    assert.ok(skippedSeen.includes('s-1'));
+
+    // Guard chống kẹt vòng lặp nếu repo trả lặp nguyên batch cũ
+    let calls = 0;
+    stubRepo('lockTicketRowSkipLocked', async () => true);
+    stubRepo('findStaleAwaitingConfirmationTicketIds', async () => {
+      calls += 1;
+      return ['same-1', 'same-2'];
+    });
+    const guardRes = await autoCloseStaleRepairTickets({ batchSize: 2, drain: true });
+    assert.equal(calls, 2);
+    assert.equal(guardRes.scanned, 2);
+  });
+
+  test('Point 6: RepairTicketService so sánh UUID không phân biệt hoa/thường', async () => {
+    const HEX_ROOM_ID = 'aaaa1111-bbbb-4ccc-8ddd-eeeeeeee1111';
+    const HEX_PROP_ID = 'bbbb2222-cccc-4ddd-8eee-ffffffff2222';
+    const HEX_LANDLORD_ID = 'cccc3333-dddd-4eee-8fff-aaaaaaaa3333';
+    const media = stubMedia();
+    const txCap = stubTransaction();
+    stubRepo('lockContractRow', async () => true);
+    stubRepo('findActiveResidencyForRoom', async () => ({
+      contractId: CONTRACT_ID,
+      roomId: HEX_ROOM_ID,
+      propertyId: HEX_PROP_ID,
+      landlordId: HEX_LANDLORD_ID,
+    }));
+    stubRepo('createTicketWithAttachments', async (_tx, data) =>
+      makeDetailRow({
+        id: data.id,
+        propertyId: data.propertyId,
+        roomId: data.roomId,
+        property: { id: HEX_PROP_ID, name: 'Nhà trọ Hoa Mai', address: '123 Đường D1' },
+      }),
+    );
+
+    // propertyId viết hoa so khớp với preCheck.propertyId viết thường
+    const created = await RepairTicketService.createRepairTicket(
+      {
+        roomId: HEX_ROOM_ID.toUpperCase(),
+        propertyId: HEX_PROP_ID.toUpperCase(),
+        title: 'UUID viết hoa hợp lệ',
+        description: 'Kiểm tra tạo phiếu với UUID viết hoa',
+        priority: REPAIR_TICKET_PRIORITY.MEDIUM,
+      },
+      [fakeFile()],
+      { ...primaryUser, id: PRIMARY_ID.toUpperCase() },
+    );
+    assert.equal(created.property.id, HEX_PROP_ID);
+    assert.equal(media.uploaded.length, 1);
+    assert.equal(txCap.committedCount(), 1);
+
+    // Khu vực chung (roomId=null): createdById viết thường khớp currentUser.id viết hoa
+    stubRepo('lockTicketRow', async () => true);
+    stubRepo('findTicketForMutation', async () =>
+      makeMutationRow({
+        roomId: null,
+        propertyId: HEX_PROP_ID,
+        createdById: PRIMARY_ID.toLowerCase(),
+        property: { id: HEX_PROP_ID, landlordId: HEX_LANDLORD_ID.toLowerCase() },
+      }),
+    );
+    stubRepo('findActiveResidencyForProperty', async () => ({
+      contractId: CONTRACT_ID,
+      roomId: HEX_ROOM_ID,
+      propertyId: HEX_PROP_ID,
+      landlordId: HEX_LANDLORD_ID,
+    }));
+    stubRepo('updateTicket', async () => {});
+    stubRepo('findTicketDetailById', async () =>
+      makeDetailRow({ roomId: null, status: REPAIR_TICKET_STATUS.CLOSED }),
+    );
+    stubRepo('findReopenAuditLogs', async () => []);
+
+    const confirmed = await RepairTicketService.confirmCompletion(TICKET_ID.toUpperCase(), {
+      ...primaryUser,
+      id: PRIMARY_ID.toUpperCase(),
+    });
+    assert.equal(confirmed.status, REPAIR_TICKET_STATUS.CLOSED);
+
+    // Landlord xem & tiếp nhận với userId viết hoa
+    stubRepo('findTicketForMutation', async () =>
+      makeMutationRow({
+        status: REPAIR_TICKET_STATUS.OPEN,
+        propertyId: HEX_PROP_ID,
+        property: { id: HEX_PROP_ID, landlordId: HEX_LANDLORD_ID.toLowerCase() },
+      }),
+    );
+    stubRepo('findActiveResidentUserIdsForRoom', async () => [PRIMARY_ID]);
+    stubRepo('findTicketDetailById', async () =>
+      makeDetailRow({ status: REPAIR_TICKET_STATUS.IN_PROGRESS }),
+    );
+
+    const accepted = await RepairTicketService.acceptRepairTicket(
+      TICKET_ID.toUpperCase(),
+      { resolutionPlan: 'Gọi thợ sửa chữa', scheduledAt: new Date('2026-11-25T09:00:00.000Z') },
+      { ...landlordUser, id: HEX_LANDLORD_ID.toUpperCase() },
+    );
+    assert.equal(accepted.status, REPAIR_TICKET_STATUS.IN_PROGRESS);
+  });
 });

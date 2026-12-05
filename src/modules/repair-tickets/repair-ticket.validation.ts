@@ -111,6 +111,7 @@ function optionalUuidField(fieldLabel: string) {
       .string({ error: `${fieldLabel} phải là UUID hợp lệ` })
       .trim()
       .regex(UUID_REGEX, `${fieldLabel} phải là UUID hợp lệ`)
+      .transform((val) => val.toLowerCase())
       .optional(),
   );
 }
@@ -287,7 +288,7 @@ export function validateTicketId(rawId: unknown): string {
       ticketId: ['Mã phiếu sự cố phải là UUID hợp lệ'],
     });
   }
-  return rawId.trim();
+  return rawId.trim().toLowerCase();
 }
 
 export function validateCreateRepairTicketBody(rawBody: unknown): CreateRepairTicketInput {

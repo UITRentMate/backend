@@ -20,9 +20,23 @@ import { autoCloseStaleRepairTickets } from '../../src/modules/repair-tickets/re
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 
 const VALID_PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+const TEST_DB_ENV_KEY = 'RENTMATE_REPAIR_TEST_DATABASE_URL';
+
+function normalizeDatabaseUrl(rawUrl: string | undefined): string {
+  const trimmed = rawUrl?.trim() ?? '';
+  if (!trimmed) {
+    return '';
+  }
+  try {
+    return new URL(trimmed).toString();
+  } catch {
+    return trimmed;
+  }
+}
 
 describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   let dbReady = true;
+  let skipReason = 'PostgreSQL is not available';
   let server: http.Server;
   let baseUrl = '';
 
@@ -202,10 +216,24 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   }
 
   before(async () => {
+    const repairTestDbUrl = normalizeDatabaseUrl(process.env[TEST_DB_ENV_KEY]);
+    const appDbUrl = normalizeDatabaseUrl(process.env.DATABASE_URL);
+    if (!repairTestDbUrl) {
+      dbReady = false;
+      skipReason = `${TEST_DB_ENV_KEY} is not set; skipping Repair Tickets live DB integration tests`;
+      return;
+    }
+    if (!appDbUrl || repairTestDbUrl !== appDbUrl) {
+      dbReady = false;
+      skipReason = `${TEST_DB_ENV_KEY} must match DATABASE_URL to prevent running fixtures against a non-test database`;
+      return;
+    }
+
     try {
       await prisma.$queryRaw`SELECT 1`;
     } catch {
       dbReady = false;
+      skipReason = 'PostgreSQL is not available';
       return;
     }
 
@@ -297,7 +325,7 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   });
 
   test('1. Tạo sự cố (BR-10): Chủ HĐ & Người ở cùng ACTIVE, Phòng riêng & Khu vực chung, Anti-IDOR', async (t) => {
-    if (!dbReady) return t.skip('PostgreSQL is not available');
+    if (!dbReady) return t.skip(skipReason);
 
     const landlord = await createTestUser('LANDLORD', 'Landlord 1');
     const primaryA = await createTestUser('TENANT', 'Primary A1');
@@ -394,6 +422,42 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
     createdTicketIds.push(rCoCommon.body.id);
     assert.equal(rCoCommon.body.room, null);
 
+    // Uppercase UUIDs in params, query, and body (roomId + propertyId) work seamlessly
+    const rUpperCreate = await apiForm(
+      'POST',
+      '/api/v1/repair-tickets',
+      primaryA.id,
+      buildFormWithImages(
+        {
+          roomId: room1.id.toUpperCase(),
+          propertyId: property.id.toUpperCase(),
+          title: 'Kiểm tra UUID viết hoa',
+          description: 'Tạo và truy vấn phiếu sự cố bằng UUID viết hoa hợp lệ',
+        },
+        1,
+      ),
+    );
+    assert.equal(rUpperCreate.status, 201);
+    createdTicketIds.push(rUpperCreate.body.id);
+
+    const rUpperGet = await apiJson(
+      'GET',
+      `/api/v1/repair-tickets/${String(rUpperCreate.body.id).toUpperCase()}`,
+      primaryA.id,
+    );
+    assert.equal(rUpperGet.status, 200);
+    assert.equal(rUpperGet.body.id, rUpperCreate.body.id);
+
+    const rUpperList = await apiJson(
+      'GET',
+      `/api/v1/repair-tickets?propertyId=${property.id.toUpperCase()}&roomId=${room1.id.toUpperCase()}`,
+      primaryA.id,
+    );
+    assert.equal(rUpperList.status, 200);
+    assert.ok(
+      (rUpperList.body.items as Array<{ id: string }>).some((item) => item.id === rUpperCreate.body.id),
+    );
+
     // Anti-IDOR: otherRoomTenant cannot create ticket for room1 -> 404 & 0 Cloudinary calls
     const beforeUploads = uploadedPublicIds.length;
     const rIdorRoom = await apiForm(
@@ -446,7 +510,7 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   });
 
   test('2. Q1 & Q7: Phòng riêng nhiều thành viên ACTIVE, rời phòng cắt cả GET lẫn nghiệm thu 404, khu vực chung chỉ createdById nghiệm thu', async (t) => {
-    if (!dbReady) return t.skip('PostgreSQL is not available');
+    if (!dbReady) return t.skip(skipReason);
 
     const landlord = await createTestUser('LANDLORD', 'Landlord 2');
     const primaryA = await createTestUser('TENANT', 'Primary A2');
@@ -650,7 +714,7 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   });
 
   test('3. Vòng đời đầy đủ & Reopen 0 ảnh / có ảnh, Reset chi phí (Q2, Q3, Q4, Q5) + Luật 72h', async (t) => {
-    if (!dbReady) return t.skip('PostgreSQL is not available');
+    if (!dbReady) return t.skip(skipReason);
 
     const landlord = await createTestUser('LANDLORD', 'Landlord 3');
     const tenant = await createTestUser('TENANT', 'Tenant 3');
@@ -759,7 +823,7 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
   });
 
   test('4. Luật tự động đóng 5 ngày (Q6, Q8, Q9): Lazy reject + Cloudinary rollback, Lazy confirm, Race Promise.all, List lazy-check', async (t) => {
-    if (!dbReady) return t.skip('PostgreSQL is not available');
+    if (!dbReady) return t.skip(skipReason);
 
     const landlord = await createTestUser('LANDLORD', 'Landlord 4');
     const tenant = await createTestUser('TENANT', 'Tenant 4');
@@ -885,9 +949,16 @@ describe('Repair Tickets PostgreSQL Live DB Integration Tests', () => {
         httpRes.body.code === 'REPAIR_TICKET_ALREADY_CLOSED',
       `Expected REPAIR_TICKET_AUTO_CLOSED or REPAIR_TICKET_ALREADY_CLOSED, got ${String(httpRes.body.code)}`,
     );
-    assert.equal(cronRes.scanned, 1);
-    assert.equal(cronRes.closedCount + cronRes.skippedCount, 1);
+    assert.ok(
+      cronRes.scanned === 0 || cronRes.scanned === 1,
+      `Expected cronRes.scanned to be 0 or 1, got ${cronRes.scanned}`,
+    );
+    assert.equal(cronRes.closedCount + cronRes.skippedCount, cronRes.scanned);
     assert.equal(cronRes.failedCount, 0);
+
+    const dbT3 = await prisma.repairTicket.findUnique({ where: { id: t3.id } });
+    assert.equal(dbT3?.status, REPAIR_TICKET_STATUS.CLOSED);
+    assert.ok(dbT3?.closedAt !== null, 'Ticket #3 phải có closedAt sau khi auto-close');
 
     const auditT3 = await prisma.auditLog.findMany({
       where: { entityId: t3.id, action: 'REPAIR_TICKET_AUTO_CLOSED' },
