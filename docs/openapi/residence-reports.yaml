@@ -221,7 +221,7 @@ paths:
         - $ref: '#/components/parameters/PropertyIdParam'
       requestBody:
         required: false
-        description: Tùy chọn bộ lọc xuất file. Nếu gửi kèm body (có `Content-Length > 0` hoặc `Transfer-Encoding`), bắt buộc đặt `Content-Type: application/json`, nếu không sẽ trả `415 UNSUPPORTED_MEDIA_TYPE`. Chỉ mặc định `{ "format": "CSV" }` khi request thực sự không có body.
+        description: Tùy chọn định dạng và bộ lọc xuất file. Trường `format` mặc định là `CSV` cả khi request không gửi body lẫn khi gửi JSON body hợp lệ nhưng bỏ trống trường `format` (ví dụ `{}` hoặc chỉ truyền các bộ lọc). Nếu gửi kèm body (có `Content-Length > 0` hoặc `Transfer-Encoding`), bắt buộc đặt `Content-Type: application/json`, nếu không sẽ trả `415 UNSUPPORTED_MEDIA_TYPE`.
         content:
           application/json:
             schema:
@@ -248,6 +248,7 @@ paths:
                 type: string
                 example: 'attachment; filename="khai-bao-tam-tru-nha-tro-hoa-mai-20261203.csv"'
             Content-Length:
+              required: true
               description: Kích thước file nhị phân xuất ra tính theo byte
               schema:
                 type: integer

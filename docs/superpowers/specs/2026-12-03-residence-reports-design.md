@@ -72,7 +72,7 @@ Request ──► residence-report.routes.ts (requireRole('LANDLORD'))
   - `src/app.ts` chỉ thêm **2 dòng** (1 import `residenceReportRouter` theo thứ tự alphabet và 1 `app.use(residenceReportRouter);`).
   - Header `Access-Control-Expose-Headers: Content-Disposition, X-Export-Row-Count, X-Export-Missing-Count` được đặt trực tiếp tại controller của endpoint `/export`, không sửa middleware CORS toàn cục trong `src/app.ts`.
   - Ngoài phạm vi module, chỉ cập nhật `package.json` + `package-lock.json` cho duy nhất gói `exceljs` đã được Owner phê duyệt.
-- `residence-report.service.ts` **không import** `src/infrastructure/database/prisma.ts` (có static guard test).
+- Theo ràng buộc kiến trúc riêng của feature `residence-reports` (nhằm tách biệt tầng data access và thuận tiện unit test), `residence-report.service.ts` **không import** `src/infrastructure/database/prisma.ts` (có static guard test), dù `AGENTS.md §2.2` vẫn cho phép Service gọi Prisma singleton trực tiếp ở các module khác khi phù hợp.
 
 ---
 
@@ -179,7 +179,7 @@ Danh sách hằng số chuẩn `RESIDENCE_REQUIRED_FIELDS` theo đúng thứ t�
 - Response headers:
   - `Content-Type`: `text/csv; charset=utf-8` (CSV) hoặc `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (XLSX)
   - `Content-Disposition`: `attachment; filename="<filename>"`
-  - `Content-Length`: `<buffer.length>`
+  - `Content-Length`: `<buffer.length>` (luôn gắn bắt buộc trên mọi response `200`)
   - `Cache-Control`: `no-store`
   - `X-Content-Type-Options`: `nosniff`
   - `X-Export-Row-Count`: `<rows.length>` (số dòng trong file theo `(roomId, userId)`)
@@ -196,7 +196,7 @@ Danh sách hằng số chuẩn `RESIDENCE_REQUIRED_FIELDS` theo đúng thứ t�
      - Tách thành `toNotify` (`missingFields.length > 0`) và `skippedCompleteUserIds` (`missingFields.length === 0`).
    - Nếu request **bỏ trống** `residentUserIds` (`undefined`):
      - Tự động chọn toàn bộ cư dân (duy nhất theo `userId`) có `missingFields.length > 0` tại khu trọ; `skippedCompleteUserIds = []`.
-4. Nếu `toNotify.length > 0`, `ResidenceReportService` điều phối giao dịch nguyên tử qua `ResidenceReportRepository.withTransaction(async (tx) => ...)` (không import trực tiếp `prisma` trong Service, giữ đúng `AGENTS.md §2.2`):
+4. Nếu `toNotify.length > 0`, `ResidenceReportService` điều phối giao dịch nguyên tử nhiều bảng theo `AGENTS.md §2.2` thông qua `ResidenceReportRepository.withTransaction(async (tx) => ...)` (lưu ý: `AGENTS.md §2.2` vẫn cho phép Service gọi Prisma singleton trực tiếp khi phù hợp; việc không import trực tiếp `prisma` trong `ResidenceReportService` là **ràng buộc kiến trúc riêng của feature `residence-reports`** nhằm tách biệt data access và thuận tiện unit test):
    - Gọi `ResidenceReportRepository.createReminderNotificationsInTx(tx, inputs)` (bên trong gọi `createNotificationsBatch(tx, inputs)`) với **đúng 1 thông báo/người**:
      - `eventType: NOTIFICATION_EVENT_TYPE.RESIDENCE_INFO_REMINDER`
      - `title: "Nhắc bổ sung thông tin khai báo tạm trú - ${property.name}"`
