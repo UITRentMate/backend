@@ -4,8 +4,8 @@ import { ApiError } from '../src/common/errors/api-error';
 import { validateCreateRentalRequest, validateRejectRentalRequest } from '../src/modules/rental-requests/rental-request.validation';
 
 test('create validation normalizes a valid date, duration, and message', () => {
-  const result = validateCreateRentalRequest({ roomId: '550e8400-e29b-41d4-a716-446655440010', desiredMoveInDate: '2026-12-01', durationMonths: '12', message: '  Ready to move  ' });
-  assert.equal(result.desiredMoveInDate, '2026-12-01');
+  const result = validateCreateRentalRequest({ roomId: '550e8400-e29b-41d4-a716-446655440010', desiredMoveInDate: '2099-12-01', durationMonths: '12', message: '  Ready to move  ' });
+  assert.equal(result.desiredMoveInDate, '2099-12-01');
   assert.equal(result.durationMonths, 12);
   assert.equal(result.message, 'Ready to move');
 });

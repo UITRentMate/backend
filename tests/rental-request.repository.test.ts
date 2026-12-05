@@ -21,9 +21,9 @@ test('tenant and landlord list queries both use an ID tie-breaker', async () => 
 
 test('rejectPendingRequest scopes atomic update to PENDING and landlord ownership', async () => {
   let args: any;
-  stub(prisma.rentalRequest, 'updateMany', async (input: any) => { args = input; return { count: 1 }; });
+  stub(prisma.rentalRequest, 'updateManyAndReturn', async (input: any) => { args = input; return [{ tenantId: 'tenant' }]; });
   const landlordId = '550e8400-e29b-41d4-a716-446655440002';
-  await RentalRequestRepository.rejectPendingRequest('550e8400-e29b-41d4-a716-446655440020', landlordId, 'Not suitable');
+  await RentalRequestRepository.rejectPendingRequest('550e8400-e29b-41d4-a716-446655440020', landlordId, 'Not suitable', prisma);
   assert.equal(args.where.status, 'PENDING');
   assert.equal(args.where.room.property.landlordId, landlordId);
   assert.equal(args.data.status, 'REJECTED');
