@@ -188,5 +188,97 @@ test('PATCH /payment-proofs/:proofId/confirm đóng băng phạt tại submitted
     assert.equal(body.invoice.lateFee, 100000);
     assert.equal(body.invoice.paidAmount, 1000000);
     assert.equal(body.invoice.status, 'OVERDUE');
+
+    // Overpayment: confirmedAmount > remainingAmount -> 400 VALIDATION_ERROR
+    const overConfirm = await fetch(`${base}/payment-proofs/${proofId}/confirm`, {
+      method: 'PATCH',
+      headers: authHeader(landlordId),
+      body: JSON.stringify({ confirmedAmount: 3000000 }),
+    });
+    assert.equal(overConfirm.status, 400);
+    assert.equal((await overConfirm.json()).code, 'VALIDATION_ERROR');
+  });
+});
+
+test('confirmPaymentProof đóng băng lateFee = 0 khi proof nộp đúng hạn dù cron đã đẩy invoice.lateFee > 0', async () => {
+  stub(prisma.user, 'findUnique', async () => ({
+    id: landlordId,
+    role: 'LANDLORD',
+    accountStatus: 'ACTIVE',
+    fullName: 'Landlord',
+  }));
+
+  const dueAt = new Date('2026-12-05T16:59:59.000Z');
+  const submittedOnTime = new Date('2026-12-05T10:00:00.000Z');
+
+  stub(prisma, '$transaction', async (work: any) =>
+    work({
+      $queryRaw: async () => [],
+      invoicePaymentProof: {
+        findFirst: async () => ({
+          id: proofId,
+          invoiceId,
+          submittedById: tenantId,
+          amountReported: new Prisma.Decimal(2000000),
+          confirmedAmount: null,
+          proofUrl: 'https://res.cloudinary.com/demo/p.png',
+          status: 'PENDING',
+          confirmedById: null,
+          submittedAt: submittedOnTime,
+          reviewedAt: null,
+          rejectionReason: null,
+          invoice: {
+            id: invoiceId,
+            contractId: 'c1',
+            invoiceType: 'MONTHLY',
+            status: 'OVERDUE',
+            totalAmount: new Prisma.Decimal(2000000),
+            paidAmount: new Prisma.Decimal(0),
+            lateFee: new Prisma.Decimal(200000), // cron đã đẩy lên 200k
+            dueAt,
+            paidAt: null,
+            contract: { id: 'c1', tenantId },
+          },
+        }),
+        update: async ({ data }: any) => ({
+          id: proofId,
+          invoiceId,
+          submittedById: tenantId,
+          amountReported: new Prisma.Decimal(2000000),
+          confirmedAmount: data.confirmedAmount,
+          proofUrl: 'https://res.cloudinary.com/demo/p.png',
+          status: data.status,
+          confirmedById: data.confirmedById,
+          submittedAt: submittedOnTime,
+          reviewedAt: data.reviewedAt,
+          rejectionReason: null,
+        }),
+      },
+      invoice: {
+        count: async () => 0,
+        update: async ({ data }: any) => ({
+          id: invoiceId,
+          status: data.status,
+          paidAmount: data.paidAmount,
+          lateFee: data.lateFee,
+          paidAt: data.paidAt,
+        }),
+      },
+      user: { update: async () => ({}) },
+      auditLog: { create: async () => ({}) },
+      notification: { createMany: async () => ({ count: 1 }) },
+    }),
+  );
+
+  await withTestServer(async (base) => {
+    const res = await fetch(`${base}/payment-proofs/${proofId}/confirm`, {
+      method: 'PATCH',
+      headers: authHeader(landlordId),
+      body: JSON.stringify({}),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.invoice.lateFee, 0);
+    assert.equal(body.invoice.status, 'PAID');
   });
 });

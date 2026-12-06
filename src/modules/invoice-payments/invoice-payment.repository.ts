@@ -3,6 +3,8 @@ import type { Prisma } from '@prisma/client';
 import {
   INVOICE_STATUS, OPEN_DEBT_INVOICE_STATUSES, PAYMENT_PROOF_STATUS,
 } from '../../common/constants/billing.constants';
+import { LIQUIDATION_STATUS } from '../../common/constants/contract-lifecycle.constants';
+import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
 
@@ -149,20 +151,26 @@ export function findDebtDetailForActor(invoiceId: string, actor: HoldActor) {
   return prisma.invoice.findFirst({
     where: {
       id: invoiceId,
+      status: { not: INVOICE_STATUS.DRAFT },
       ...buildInvoiceActorScope(actor),
     },
   });
 }
 
-export function findOverdueCandidateInvoices(now: Date, invoiceId?: string) {
+export function findOverdueCandidateInvoices(
+  now: Date,
+  scope?: { invoiceId?: string; actor?: HoldActor },
+) {
   return prisma.invoice.findMany({
     where: {
-      ...(invoiceId ? { id: invoiceId } : {}),
+      ...(scope?.invoiceId ? { id: scope.invoiceId } : {}),
+      ...(scope?.actor ? buildInvoiceActorScope(scope.actor) : {}),
       status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
       dueAt: { lt: now },
     },
-    select: { id: true },
-    take: invoiceId ? 1 : 100,
+    select: { id: true, status: true, dueAt: true, lateFee: true },
+    orderBy: [{ status: 'asc' }, { dueAt: 'asc' }],
+    take: scope?.invoiceId ? 1 : 200,
   });
 }
 
@@ -181,13 +189,38 @@ export function findInvoiceForOverdueSyncTx(tx: Prisma.TransactionClient, id: st
   });
 }
 
-export function countRemainingOverdueInvoices(tx: Prisma.TransactionClient, tenantId: string) {
+export function countRemainingOverdueInvoices(tx: Prisma.TransactionClient, tenantId: string, now: Date) {
   return tx.invoice.count({
     where: {
       contract: { tenantId },
-      status: INVOICE_STATUS.OVERDUE,
+      OR: [
+        { status: INVOICE_STATUS.OVERDUE },
+        { status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] }, dueAt: { lt: now } },
+      ],
     },
   });
+}
+
+export async function closeLiquidationContractAndRoom(tx: Prisma.TransactionClient, contractId: string, now: Date) {
+  const contract = await tx.contract.update({
+    where: { id: contractId },
+    data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
+    select: { roomId: true },
+  });
+  const liquidation = await tx.liquidation.findUnique({
+    where: { contractId },
+    select: { id: true, targetRoomStatus: true },
+  });
+  if (liquidation) {
+    await tx.liquidation.update({
+      where: { id: liquidation.id },
+      data: { status: LIQUIDATION_STATUS.CONFIRMED, finalizedAt: now },
+    });
+    await tx.room.update({
+      where: { id: contract.roomId },
+      data: { occupancyStatus: liquidation.targetRoomStatus },
+    });
+  }
 }
 
 export function updateUserBadDebtFlag(tx: Prisma.TransactionClient, userId: string, hasBadDebt: boolean) {

@@ -6,7 +6,6 @@ import {
   BILLING_NOTIFICATION_EVENT_TYPE, BILLING_RULES, INVOICE_STATUS, INVOICE_TYPE,
   OPEN_DEBT_INVOICE_STATUSES, PAYMENT_PROOF_STATUS,
 } from '../../common/constants/billing.constants';
-import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { calculateDailyLateFee, calculateOverdueDays } from '../../common/utils/billing.util';
@@ -16,8 +15,8 @@ import { mediaService } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
 import { mapToDebtSummary, mapToPaymentProof } from './invoice-payment.mapper';
 import {
-  countRemainingOverdueInvoices, createPendingPaymentProof, findDebtDetailForActor,
-  findDebtsForActor, findInvoiceForOverdueSyncTx, findInvoiceForProofSubmit,
+  closeLiquidationContractAndRoom, countRemainingOverdueInvoices, createPendingPaymentProof,
+  findDebtDetailForActor, findDebtsForActor, findInvoiceForOverdueSyncTx, findInvoiceForProofSubmit,
   findInvoiceScopeWithCoResident, findOverdueCandidateInvoices, findProofForLandlordReview,
   findProofHistory, lockInvoiceRow, updateInvoiceAfterPayment, updateProofReviewed,
   updateUserBadDebtFlag,
@@ -52,6 +51,12 @@ export async function submitPaymentProof(
 ) {
   assertCanSubmitProof(await findInvoiceForProofSubmit(invoiceId, tenantId));
 
+  try {
+    await syncOverdueInvoicesAndPenalties(new Date(), { invoiceId });
+  } catch (error) {
+    console.warn('[InvoicePayments] Lazy-check trước khi nộp chứng từ thất bại:', error);
+  }
+
   let uploaded: UploadResult;
   try {
     uploaded = await mediaService.uploadStream(proofBuffer, {
@@ -69,6 +74,18 @@ export async function submitPaymentProof(
     const proof = await withHoldTransaction(async (tx) => {
       await lockInvoiceRow(tx, invoiceId);
       const invoice = assertCanSubmitProof(await findInvoiceForProofSubmit(invoiceId, tenantId, tx));
+      const now = new Date();
+      const effectiveLateFee = invoice.dueAt
+        ? Math.max(invoice.lateFee.toNumber(), calculateDailyLateFee(invoice.dueAt, now))
+        : invoice.lateFee.toNumber();
+      const remainingAmount = invoice.totalAmount
+        .add(new Prisma.Decimal(effectiveLateFee.toFixed(2)))
+        .sub(invoice.paidAmount);
+      if (amountReported.gt(remainingAmount)) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Số tiền báo chuyển vượt quá số dư còn lại cần thanh toán', {
+          amountReported: ['Số tiền báo chuyển không được vượt quá số dư còn lại của hóa đơn'],
+        });
+      }
       const created = await createPendingPaymentProof(tx, {
         invoiceId,
         submittedById: tenantId,
@@ -131,12 +148,17 @@ export async function confirmPaymentProof(
     const now = new Date();
     // Chốt tiền phạt quá hạn tại thời điểm proof.submittedAt để không tính thêm ngày phạt lúc chờ duyệt.
     const frozenLateFeeNum = invoice.dueAt
-      ? Math.max(invoice.lateFee.toNumber(), calculateDailyLateFee(invoice.dueAt, proof.submittedAt))
+      ? calculateDailyLateFee(invoice.dueAt, proof.submittedAt)
       : invoice.lateFee.toNumber();
     const updatedLateFee = new Prisma.Decimal(frozenLateFeeNum.toFixed(2));
     const acceptedAmount = confirmedAmount ?? proof.amountReported;
     const newPaidAmount = invoice.paidAmount.add(acceptedAmount);
     const targetTotal = invoice.totalAmount.add(updatedLateFee);
+    if (newPaidAmount.gt(targetTotal)) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Số tiền xác nhận vượt quá số dư còn lại của hóa đơn', {
+        confirmedAmount: ['Tổng số tiền đã trả không được vượt quá tổng hóa đơn và tiền phạt'],
+      });
+    }
 
     let nextInvoiceStatus: string;
     let paidAt: Date | null = invoice.paidAt;
@@ -165,12 +187,9 @@ export async function confirmPaymentProof(
 
     if (nextInvoiceStatus === INVOICE_STATUS.PAID) {
       if (invoice.invoiceType === INVOICE_TYPE.LIQUIDATION) {
-        await tx.contract.update({
-          where: { id: invoice.contractId },
-          data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
-        });
+        await closeLiquidationContractAndRoom(tx, invoice.contractId, now);
       }
-      const remainingOverdue = await countRemainingOverdueInvoices(tx, invoice.contract.tenantId);
+      const remainingOverdue = await countRemainingOverdueInvoices(tx, invoice.contract.tenantId, now);
       if (remainingOverdue === 0) {
         await updateUserBadDebtFlag(tx, invoice.contract.tenantId, false);
       }
@@ -266,7 +285,7 @@ export async function listDebts(
   filter: { status?: string; page: number; pageSize: number },
 ) {
   try {
-    await syncOverdueInvoicesAndPenalties();
+    await syncOverdueInvoicesAndPenalties(new Date(), { actor });
   } catch (error) {
     console.warn('[InvoicePayments] Lazy-check hóa đơn quá hạn thất bại:', error);
   }
@@ -294,12 +313,23 @@ export async function getDebtDetail(actor: HoldActor, invoiceId: string) {
   return mapToDebtSummary(refreshed, new Date());
 }
 
-export async function syncOverdueInvoicesAndPenalties(now = new Date(), scope?: { invoiceId?: string }) {
-  const candidates = await findOverdueCandidateInvoices(now, scope?.invoiceId);
+export async function syncOverdueInvoicesAndPenalties(
+  now = new Date(),
+  scope?: { invoiceId?: string; actor?: HoldActor },
+) {
+  const candidates = await findOverdueCandidateInvoices(now, scope);
   let updatedCount = 0;
   const errors: unknown[] = [];
 
   for (const candidate of candidates) {
+    if (!candidate.dueAt) continue;
+    const overdueDays = calculateOverdueDays(candidate.dueAt, now);
+    if (overdueDays < 1) continue;
+    const computedLateFee = calculateDailyLateFee(candidate.dueAt, now);
+    if (candidate.status === INVOICE_STATUS.OVERDUE && computedLateFee <= candidate.lateFee.toNumber()) {
+      continue;
+    }
+
     try {
       const changed = await withHoldTransaction(async (tx) => {
         await lockInvoiceRow(tx, candidate.id);

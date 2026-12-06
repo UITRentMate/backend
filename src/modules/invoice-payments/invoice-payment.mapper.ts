@@ -1,4 +1,4 @@
-import { BILLING_RULES } from '../../common/constants/billing.constants';
+import { BILLING_RULES, OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
 import { calculateDailyLateFee, calculateOverdueDays } from '../../common/utils/billing.util';
 import type { DebtInvoiceRow, PaymentProofRow } from './invoice-payment.repository';
 
@@ -19,12 +19,15 @@ export function mapToPaymentProof(proof: PaymentProofRow) {
 }
 
 export function mapToDebtSummary(invoice: DebtInvoiceRow, now = new Date()) {
-  const overdueDays = invoice.dueAt ? calculateOverdueDays(invoice.dueAt, now) : 0;
-  const computedLateFee = invoice.dueAt && invoice.status !== 'PAID' && invoice.status !== 'CANCELLED'
+  const isOpenDebt = OPEN_DEBT_INVOICE_STATUSES.some((s) => s === invoice.status);
+  const overdueDays = isOpenDebt && invoice.dueAt ? calculateOverdueDays(invoice.dueAt, now) : 0;
+  const computedLateFee = isOpenDebt && invoice.dueAt
     ? Math.max(invoice.lateFee.toNumber(), calculateDailyLateFee(invoice.dueAt, now))
     : invoice.lateFee.toNumber();
   const totalWithLateFee = invoice.totalAmount.toNumber() + computedLateFee;
-  const remainingAmount = Math.max(0, Number((totalWithLateFee - invoice.paidAmount.toNumber()).toFixed(2)));
+  const remainingAmount = isOpenDebt
+    ? Math.max(0, Number((totalWithLateFee - invoice.paidAmount.toNumber()).toFixed(2)))
+    : 0;
 
   return {
     id: invoice.id,

@@ -146,6 +146,15 @@ test('PostgreSQL: nộp chứng từ đồng thời (201/409), từ chối & n�
     });
     assert.equal(coSubmit.status, 404);
 
+    // Chặn amountReported > remainingAmount (400 VALIDATION_ERROR)
+    const overSubmit = await fetch(`${base}/invoices/${invoice.id}/payment-proofs`, {
+      method: 'POST',
+      headers: auth(tenant.id, false),
+      body: makeProofForm('9999999'),
+    });
+    assert.equal(overSubmit.status, 400);
+    assert.equal((await overSubmit.json()).code, 'VALIDATION_ERROR');
+
     // 2. Nộp 2 chứng từ đồng thời -> 1 thành công (201), 1 bị chặn bởi uq_invoice_payment_proofs_pending (409)
     const [s1, s2] = await Promise.all([
       fetch(`${base}/invoices/${invoice.id}/payment-proofs`, {
@@ -163,7 +172,7 @@ test('PostgreSQL: nộp chứng từ đồng thời (201/409), từ chối & n�
     const winnerRes = s1.status === 201 ? s1 : s2;
     const proof1Id = (await winnerRes.json()).id as string;
 
-    // 3. Landlord reject -> Tenant nộp lại chứng từ thanh toán đủ (2.250.000đ) -> Confirm -> PAID & hasBadDebt = false
+    // 3. Landlord reject -> Tenant nộp lại chứng từ thanh toán đủ (2.250.000đ) -> Concurrent confirm/reject (200/409) -> PAID & hasBadDebt = false
     const rejRes = await fetch(`${base}/payment-proofs/${proof1Id}/reject`, {
       method: 'PATCH',
       headers: auth(landlord.id),
@@ -179,13 +188,35 @@ test('PostgreSQL: nộp chứng từ đồng thời (201/409), từ chối & n�
     assert.equal(resubmit.status, 201);
     const proof2Id = (await resubmit.json()).id as string;
 
-    const confirmRes = await fetch(`${base}/payment-proofs/${proof2Id}/confirm`, {
-      method: 'PATCH',
-      headers: auth(landlord.id),
-      body: JSON.stringify({}),
-    });
-    assert.equal(confirmRes.status, 200);
-    assert.equal((await confirmRes.json()).invoice.status, 'PAID');
+    const [c1, c2] = await Promise.all([
+      fetch(`${base}/payment-proofs/${proof2Id}/confirm`, {
+        method: 'PATCH',
+        headers: auth(landlord.id),
+        body: JSON.stringify({}),
+      }),
+      fetch(`${base}/payment-proofs/${proof2Id}/reject`, {
+        method: 'PATCH',
+        headers: auth(landlord.id),
+        body: JSON.stringify({ rejectionReason: 'Đua lệnh từ chối đồng thời' }),
+      }),
+    ]);
+    assert.deepEqual([c1.status, c2.status].sort(), [200, 409]);
+
+    if (c2.status === 200) {
+      const finalSubmit = await fetch(`${base}/invoices/${invoice.id}/payment-proofs`, {
+        method: 'POST',
+        headers: auth(tenant.id, false),
+        body: makeProofForm('2250000'),
+      });
+      assert.equal(finalSubmit.status, 201);
+      const proof3Id = (await finalSubmit.json()).id as string;
+      const finalConfirm = await fetch(`${base}/payment-proofs/${proof3Id}/confirm`, {
+        method: 'PATCH',
+        headers: auth(landlord.id),
+        body: JSON.stringify({}),
+      });
+      assert.equal(finalConfirm.status, 200);
+    }
 
     const tenantAfterPaid = await prisma.user.findUniqueOrThrow({ where: { id: tenant.id } });
     assert.equal(tenantAfterPaid.hasBadDebt, false);

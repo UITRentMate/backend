@@ -38,7 +38,7 @@ paths:
         '403':
           $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
         '404':
-          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+          $ref: '#/components/responses/InvoiceOrProofNotFound'
         '409':
           description: INVALID_INVOICE_STATUS hoặc PENDING_PAYMENT_PROOF_EXISTS
           content:
@@ -85,7 +85,7 @@ paths:
         '403':
           $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
         '404':
-          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+          $ref: '#/components/responses/InvoiceOrProofNotFound'
   /api/v1/payment-proofs/{proofId}/confirm:
     patch:
       tags: [Invoice Payments]
@@ -103,7 +103,7 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                confirmedAmount: { type: number, minimum: 0.01 }
+                confirmedAmount: { type: number, minimum: 0.01, maximum: 999999999999.99 }
       responses:
         '200':
           description: Đã xác nhận thanh toán (PARTIALLY_PAID hoặc PAID)
@@ -131,7 +131,7 @@ paths:
         '403':
           $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
         '404':
-          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+          $ref: '#/components/responses/InvoiceOrProofNotFound'
         '409':
           description: INVALID_PAYMENT_PROOF_STATUS hoặc INVALID_INVOICE_STATUS
           content:
@@ -171,7 +171,7 @@ paths:
         '403':
           $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
         '404':
-          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+          $ref: '#/components/responses/InvoiceOrProofNotFound'
         '409':
           description: INVALID_PAYMENT_PROOF_STATUS
           content:
@@ -244,8 +244,15 @@ paths:
         '403':
           $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
         '404':
-          $ref: './contracts-and-deposits.yaml#/components/responses/DepositNotFound'
+          $ref: '#/components/responses/InvoiceOrProofNotFound'
 components:
+  responses:
+    InvoiceOrProofNotFound:
+      description: NOT_FOUND khi hóa đơn hoặc chứng từ thanh toán không tồn tại hay ngoài phạm vi quyền
+      content:
+        application/json:
+          schema:
+            $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
   parameters:
     InvoiceId:
       name: invoiceId
