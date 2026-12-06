@@ -3,7 +3,9 @@ import type { Prisma } from '@prisma/client';
 import {
   INVOICE_STATUS, OPEN_DEBT_INVOICE_STATUSES, PAYMENT_PROOF_STATUS,
 } from '../../common/constants/billing.constants';
-import { LIQUIDATION_STATUS } from '../../common/constants/contract-lifecycle.constants';
+import {
+  ACTIVE_TERMINATION_NOTICE_STATUSES, LIQUIDATION_STATUS, TERMINATION_NOTICE_STATUS,
+} from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
@@ -157,21 +159,30 @@ export function findDebtDetailForActor(invoiceId: string, actor: HoldActor) {
   });
 }
 
-export function findOverdueCandidateInvoices(
+export async function findOverdueCandidateInvoices(
   now: Date,
   scope?: { invoiceId?: string; actor?: HoldActor },
 ) {
-  return prisma.invoice.findMany({
-    where: {
-      ...(scope?.invoiceId ? { id: scope.invoiceId } : {}),
-      ...(scope?.actor ? buildInvoiceActorScope(scope.actor) : {}),
-      status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
-      dueAt: { lt: now },
-    },
+  const baseWhere: Prisma.InvoiceWhereInput = {
+    ...(scope?.invoiceId ? { id: scope.invoiceId } : {}),
+    ...(scope?.actor ? buildInvoiceActorScope(scope.actor) : {}),
+    dueAt: { lt: now },
+  };
+  const limit = scope?.invoiceId ? 1 : 200;
+  const firstGroup = await prisma.invoice.findMany({
+    where: { ...baseWhere, status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] } },
     select: { id: true, status: true, dueAt: true, lateFee: true },
-    orderBy: [{ status: 'asc' }, { dueAt: 'asc' }],
-    take: scope?.invoiceId ? 1 : 200,
+    orderBy: [{ dueAt: 'asc' }],
+    take: limit,
   });
+  if (firstGroup.length >= limit) return firstGroup;
+  const secondGroup = await prisma.invoice.findMany({
+    where: { ...baseWhere, status: INVOICE_STATUS.OVERDUE },
+    select: { id: true, status: true, dueAt: true, lateFee: true },
+    orderBy: [{ dueAt: 'asc' }],
+    take: limit - firstGroup.length,
+  });
+  return [...firstGroup, ...secondGroup];
 }
 
 export function findInvoiceForOverdueSyncTx(tx: Prisma.TransactionClient, id: string) {
@@ -201,24 +212,63 @@ export function countRemainingOverdueInvoices(tx: Prisma.TransactionClient, tena
   });
 }
 
-export async function closeLiquidationContractAndRoom(tx: Prisma.TransactionClient, contractId: string, now: Date) {
-  const contract = await tx.contract.update({
-    where: { id: contractId },
-    data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
-    select: { roomId: true },
-  });
+export async function closeLiquidationContractAndRoom(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  now: Date,
+  liquidationInvoiceId?: string,
+) {
   const liquidation = await tx.liquidation.findUnique({
     where: { contractId },
-    select: { id: true, targetRoomStatus: true },
+    select: { id: true, status: true, targetRoomStatus: true },
   });
-  if (liquidation) {
+
+  if (liquidation && liquidation.status === LIQUIDATION_STATUS.AWAITING_PAYMENT) {
+    const contract = await tx.contract.update({
+      where: { id: contractId },
+      data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
+      select: { roomId: true },
+    });
     await tx.liquidation.update({
       where: { id: liquidation.id },
       data: { status: LIQUIDATION_STATUS.CONFIRMED, finalizedAt: now },
     });
+    await tx.contractResident.updateMany({
+      where: { contractId, leftAt: null },
+      data: { leftAt: now },
+    });
+    await tx.terminationNotice.updateMany({
+      where: { contractId, status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
+      data: { status: TERMINATION_NOTICE_STATUS.COMPLETED },
+    });
     await tx.room.update({
       where: { id: contract.roomId },
       data: { occupancyStatus: liquidation.targetRoomStatus },
+    });
+  } else if (!liquidation) {
+    await tx.contract.update({
+      where: { id: contractId },
+      data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
+    });
+  }
+
+  // Đóng các hóa đơn cũ đã gộp vào oldDebt (kể cả khi thanh toán nợ đơn phương).
+  const openOldInvoices = await tx.invoice.findMany({
+    where: {
+      contractId,
+      ...(liquidationInvoiceId ? { id: { not: liquidationInvoiceId } } : {}),
+      status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
+    },
+    select: { id: true, totalAmount: true, lateFee: true },
+  });
+  for (const inv of openOldInvoices) {
+    await tx.invoice.update({
+      where: { id: inv.id },
+      data: {
+        status: INVOICE_STATUS.PAID,
+        paidAmount: inv.totalAmount.add(inv.lateFee),
+        paidAt: now,
+      },
     });
   }
 }

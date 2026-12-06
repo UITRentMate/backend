@@ -282,3 +282,90 @@ test('confirmPaymentProof đóng băng lateFee = 0 khi proof nộp đúng hạn 
     assert.equal(body.invoice.status, 'PAID');
   });
 });
+
+test('confirmPaymentProof với hóa đơn LIQUIDATION: AWAITING_PAYMENT đóng toàn bộ; UNILATERALLY_LIQUIDATED không ghi đè Room/Liquidation', async () => {
+  stub(prisma.user, 'findUnique', async () => ({
+    id: landlordId,
+    role: 'LANDLORD',
+    accountStatus: 'ACTIVE',
+    fullName: 'Landlord',
+  }));
+
+  let roomUpdated = false;
+  let liquidationUpdated = false;
+  stub(prisma, '$transaction', async (work: any) =>
+    work({
+      $queryRaw: async () => [],
+      invoicePaymentProof: {
+        findFirst: async () => ({
+          id: proofId,
+          invoiceId,
+          submittedById: tenantId,
+          amountReported: new Prisma.Decimal(500000),
+          confirmedAmount: null,
+          proofUrl: 'https://res.cloudinary.com/demo/p.png',
+          status: 'PENDING',
+          confirmedById: null,
+          submittedAt: new Date('2026-12-05T10:00:00.000Z'),
+          reviewedAt: null,
+          rejectionReason: null,
+          invoice: {
+            id: invoiceId,
+            contractId: 'c1',
+            invoiceType: 'LIQUIDATION',
+            status: 'ISSUED',
+            totalAmount: new Prisma.Decimal(500000),
+            paidAmount: new Prisma.Decimal(0),
+            lateFee: new Prisma.Decimal(0),
+            dueAt: null,
+            paidAt: null,
+            contract: { id: 'c1', tenantId },
+          },
+        }),
+        update: async ({ data }: any) => ({
+          id: proofId,
+          invoiceId,
+          submittedById: tenantId,
+          amountReported: new Prisma.Decimal(500000),
+          confirmedAmount: data.confirmedAmount,
+          proofUrl: 'https://res.cloudinary.com/demo/p.png',
+          status: data.status,
+          confirmedById: data.confirmedById,
+          submittedAt: new Date('2026-12-05T10:00:00.000Z'),
+          reviewedAt: data.reviewedAt,
+          rejectionReason: null,
+        }),
+      },
+      invoice: {
+        findMany: async () => [],
+        count: async () => 0,
+        update: async ({ data }: any) => ({
+          id: invoiceId,
+          status: data.status,
+          paidAmount: data.paidAmount,
+          lateFee: data.lateFee,
+          paidAt: data.paidAt,
+        }),
+      },
+      liquidation: {
+        findUnique: async () => ({ id: 'liq-1', status: 'UNILATERALLY_LIQUIDATED', targetRoomStatus: 'VACANT' }),
+        update: async () => { liquidationUpdated = true; return {}; },
+      },
+      room: { update: async () => { roomUpdated = true; return {}; } },
+      user: { update: async () => ({}) },
+      auditLog: { create: async () => ({}) },
+      notification: { createMany: async () => ({ count: 1 }) },
+    }),
+  );
+
+  await withTestServer(async (base) => {
+    const res = await fetch(`${base}/payment-proofs/${proofId}/confirm`, {
+      method: 'PATCH',
+      headers: authHeader(landlordId),
+      body: JSON.stringify({}),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(liquidationUpdated, false);
+    assert.equal(roomUpdated, false);
+  });
+});

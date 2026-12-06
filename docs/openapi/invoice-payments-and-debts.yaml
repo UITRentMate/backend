@@ -106,7 +106,7 @@ paths:
                 confirmedAmount: { type: number, minimum: 0.01, maximum: 999999999999.99 }
       responses:
         '200':
-          description: Đã xác nhận thanh toán (PARTIALLY_PAID hoặc PAID)
+          description: Đã xác nhận thanh toán (PARTIALLY_PAID, OVERDUE hoặc PAID)
           content:
             application/json:
               schema:

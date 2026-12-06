@@ -187,7 +187,7 @@ export async function confirmPaymentProof(
 
     if (nextInvoiceStatus === INVOICE_STATUS.PAID) {
       if (invoice.invoiceType === INVOICE_TYPE.LIQUIDATION) {
-        await closeLiquidationContractAndRoom(tx, invoice.contractId, now);
+        await closeLiquidationContractAndRoom(tx, invoice.contractId, now, invoice.id);
       }
       const remainingOverdue = await countRemainingOverdueInvoices(tx, invoice.contract.tenantId, now);
       if (remainingOverdue === 0) {
