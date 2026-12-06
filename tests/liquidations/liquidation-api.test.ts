@@ -63,5 +63,20 @@ test('POST /liquidations chặn khoản khấu trừ thiếu ảnh bằng chứn
     });
     assert.equal(res.status, 400);
     assert.equal((await res.json()).code, 'VALIDATION_ERROR');
+
+    // GET /admin/bad-debts: LANDLORD bị chặn 403, ADMIN được 200
+    const forbiddenAdmin = await fetch(`${base}/admin/bad-debts`, { headers: authHeader(landlordId) });
+    assert.equal(forbiddenAdmin.status, 403);
+
+    stub(prisma.user, 'findUnique', async () => ({
+      id: landlordId,
+      role: 'ADMIN',
+      accountStatus: 'ACTIVE',
+      fullName: 'Admin',
+    }));
+    stub(prisma.user, 'findMany', async () => []);
+    const okAdmin = await fetch(`${base}/admin/bad-debts`, { headers: authHeader(landlordId) });
+    assert.equal(okAdmin.status, 200);
+    assert.deepEqual((await okAdmin.json()).items, []);
   });
 });

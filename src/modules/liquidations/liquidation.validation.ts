@@ -57,6 +57,7 @@ export function validateCreateTerminationNotice(contractId: unknown, body: unkno
 }
 
 const deductionItemSchema = z.strictObject({
+  itemType: z.enum(['DAMAGE', 'PENALTY']).default('DAMAGE'),
   description: z.string().trim().min(3).max(500),
   amount: z.number().finite().positive().max(999999999999.99),
   evidenceUrl: z.string().url(),
@@ -66,6 +67,8 @@ const liquidationBodySchema = z.strictObject({
   actualMoveout: dateStringSchema,
   finalElectricity: z.number().finite().min(0).max(999999999),
   finalWater: z.number().finite().min(0).max(999999999),
+  finalElectricPhotoUrl: z.string().url().optional(),
+  finalWaterPhotoUrl: z.string().url().optional(),
   targetRoomStatus: z.enum([
     LIQUIDATION_TARGET_ROOM_STATUS.VACANT,
     LIQUIDATION_TARGET_ROOM_STATUS.MAINTENANCE,
@@ -84,8 +87,11 @@ export function validateLiquidationInput(idValue: unknown, field: 'contractId' |
     actualMoveout: parseCalendarDate(parsed.data.actualMoveout, 'actualMoveout'),
     finalElectricity: new Prisma.Decimal(parsed.data.finalElectricity.toFixed(3)),
     finalWater: new Prisma.Decimal(parsed.data.finalWater.toFixed(3)),
+    finalElectricPhotoUrl: parsed.data.finalElectricPhotoUrl ?? null,
+    finalWaterPhotoUrl: parsed.data.finalWaterPhotoUrl ?? null,
     targetRoomStatus: parsed.data.targetRoomStatus,
     deductions: parsed.data.deductions.map((d) => ({
+      itemType: d.itemType,
       description: d.description,
       amount: new Prisma.Decimal(d.amount.toFixed(2)),
       evidenceUrl: d.evidenceUrl,

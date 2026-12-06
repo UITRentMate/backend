@@ -4,7 +4,7 @@ import { requireRole } from '../../common/middleware/require-role';
 import {
   confirmLiquidationController, confirmRefundController, createLiquidationController,
   createTerminationNoticeController, disputeLiquidationController, getLiquidationController,
-  listTerminationNoticesController, unilateralLiquidationController,
+  listAdminBadDebtsController, listTerminationNoticesController, unilateralLiquidationController,
   updateDisputedLiquidationController, uploadRefundProofController,
 } from './liquidation.controller';
 import { uploadLiquidationImage } from './liquidation.validation';
@@ -71,4 +71,10 @@ liquidationRouter.post(
   requireRole('LANDLORD'),
   uploadLiquidationImage('inspectionPhoto'),
   unilateralLiquidationController,
+);
+
+liquidationRouter.get(
+  '/api/v1/admin/bad-debts',
+  requireRole('ADMIN'),
+  listAdminBadDebtsController,
 );

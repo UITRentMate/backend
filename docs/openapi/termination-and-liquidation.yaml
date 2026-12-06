@@ -192,6 +192,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+  /api/v1/admin/bad-debts:
+    get:
+      tags: [Termination & Liquidation]
+      summary: Danh sách người thuê có nợ xấu (ADMIN)
+      operationId: listAdminBadDebts
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Danh sách tài khoản có hasBadDebt = true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { type: object }
 components:
   parameters:
     ContractId:
@@ -231,6 +249,8 @@ components:
         actualMoveout: { type: string, format: date }
         finalElectricity: { type: number, minimum: 0 }
         finalWater: { type: number, minimum: 0 }
+        finalElectricPhotoUrl: { type: string, format: uri }
+        finalWaterPhotoUrl: { type: string, format: uri }
         targetRoomStatus: { type: string, enum: [VACANT, MAINTENANCE], default: VACANT }
         deductions:
           type: array
@@ -239,6 +259,7 @@ components:
             required: [description, amount, evidenceUrl]
             additionalProperties: false
             properties:
+              itemType: { type: string, enum: [DAMAGE, PENALTY], default: DAMAGE }
               description: { type: string, minLength: 3, maxLength: 500 }
               amount: { type: number, exclusiveMinimum: 0 }
               evidenceUrl: { type: string, format: uri }

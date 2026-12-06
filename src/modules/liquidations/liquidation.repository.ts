@@ -1,8 +1,11 @@
 import type { Prisma } from '@prisma/client';
 
-import { OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
+import { INVOICE_STATUS, INVOICE_TYPE, OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
 import { OPEN_COMPLAINT_STATUSES } from '../../common/constants/admin-complaint.constants';
-import { TERMINATION_NOTICE_STATUS } from '../../common/constants/contract-lifecycle.constants';
+import {
+  ACTIVE_TERMINATION_NOTICE_STATUSES, LIQUIDATION_STATUS, TERMINATION_NOTICE_STATUS,
+} from '../../common/constants/contract-lifecycle.constants';
+import { CONTRACT_STATUS, REPAIR_TICKET_STATUS } from '../../common/constants/phase3-status';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
 
@@ -14,7 +17,12 @@ export function findTerminationNoticeById(id: string) {
 }
 
 export function findLiquidationById(id: string) {
-  return prisma.liquidation.findUnique({ where: { id } });
+  return prisma.liquidation.findUnique({
+    where: { id },
+    include: {
+      invoice: { include: { items: true } },
+    },
+  });
 }
 
 export function findContractScopeWithCoResident(contractId: string, actor: HoldActor) {
@@ -48,9 +56,24 @@ export function findContractForTerminationTx(tx: Prisma.TransactionClient, contr
       room: { select: { id: true, property: { select: { landlordId: true } } } },
       handoverRecord: true,
       contractServiceFees: { select: { feeName: true, monthlyAmount: true } },
+      contractResidents: { select: { userId: true } },
+      terminationNotices: {
+        where: { status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
+        select: { id: true },
+        take: 1,
+      },
       invoices: {
-        where: { status: { in: [...OPEN_DEBT_INVOICE_STATUSES] } },
-        select: { id: true, status: true, totalAmount: true, paidAmount: true, lateFee: true, dueAt: true },
+        where: { status: { not: INVOICE_STATUS.CANCELLED } },
+        select: {
+          id: true,
+          invoiceType: true,
+          billingMonth: true,
+          status: true,
+          totalAmount: true,
+          paidAmount: true,
+          lateFee: true,
+          dueAt: true,
+        },
       },
       liquidation: true,
     },
@@ -73,13 +96,20 @@ export function createTerminationNotice(
   });
 }
 
-export function findUnbilledTenantRepairTickets(tx: Prisma.TransactionClient, roomId: string) {
+export function findUnbilledTenantRepairTickets(
+  tx: Prisma.TransactionClient,
+  roomId: string,
+  existingInvoiceId?: string,
+) {
   return tx.repairTicket.findMany({
     where: {
       roomId,
       costBearer: 'TENANT',
-      billedInvoiceId: null,
+      status: REPAIR_TICKET_STATUS.CLOSED,
       repairCost: { gt: 0 },
+      ...(existingInvoiceId
+        ? { OR: [{ billedInvoiceId: null }, { billedInvoiceId: existingInvoiceId }] }
+        : { billedInvoiceId: null }),
     },
     select: { id: true, title: true, repairCost: true },
   });
@@ -93,23 +123,59 @@ export function markRepairTicketsBilled(tx: Prisma.TransactionClient, ticketIds:
   });
 }
 
-export function hasOpenComplaintForContract(
+export async function hasOpenComplaintForContract(
   contractId: string,
   client: Prisma.TransactionClient | typeof prisma = prisma,
-) {
-  return client.complaint
-    .findFirst({
-      where: {
-        contractId,
-        status: { in: [...OPEN_COMPLAINT_STATUSES] },
-      },
-      select: { id: true },
-    })
-    .then((row) => row !== null);
+): Promise<boolean> {
+  const contract = await client.contract.findUnique({
+    where: { id: contractId },
+    select: {
+      roomId: true,
+      tenantId: true,
+      startDate: true,
+      activatedAt: true,
+      contractResidents: { select: { userId: true } },
+    },
+  });
+  if (!contract) return false;
+  const tenantPartyIds = [contract.tenantId, ...contract.contractResidents.map((r) => r.userId)];
+  const since = contract.activatedAt ?? contract.startDate;
+
+  const found = await client.complaint.findFirst({
+    where: {
+      status: { in: [...OPEN_COMPLAINT_STATUSES] },
+      OR: [
+        { contractId },
+        {
+          contractId: null,
+          targetRoomId: contract.roomId,
+          reporterId: { in: tenantPartyIds },
+          createdAt: { gte: since },
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  return found !== null;
 }
 
 export function findLiquidationByContractId(contractId: string) {
-  return prisma.liquidation.findUnique({ where: { contractId } });
+  return prisma.liquidation.findUnique({
+    where: { contractId },
+    include: { invoice: { include: { items: true } } },
+  });
+}
+
+export function findLiquidationScopeForActor(liquidationId: string, actor: HoldActor) {
+  return prisma.liquidation.findFirst({
+    where: {
+      id: liquidationId,
+      contract: actor.role === 'LANDLORD'
+        ? { room: { property: { landlordId: actor.id } } }
+        : { tenantId: actor.id },
+    },
+    select: { id: true, contractId: true, contract: { select: { roomId: true } } },
+  });
 }
 
 export function findLiquidationForActorTx(
@@ -136,25 +202,110 @@ export function findLiquidationForActorTx(
   });
 }
 
-export function closeContractAndReleaseRoom(
+export async function closeContractAndReleaseRoom(
   tx: Prisma.TransactionClient,
   contractId: string,
   roomId: string,
   targetRoomStatus: string,
   now: Date,
+  excludeInvoiceId?: string,
 ) {
-  return Promise.all([
-    tx.contract.update({
-      where: { id: contractId },
-      data: { status: 'TERMINATED', pendingMoveout: false },
+  const contract = await tx.contract.update({
+    where: { id: contractId },
+    data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
+    select: { tenantId: true },
+  });
+  await tx.contractResident.updateMany({
+    where: { contractId, leftAt: null },
+    data: { leftAt: now },
+  });
+  await tx.room.update({
+    where: { id: roomId },
+    data: { occupancyStatus: targetRoomStatus },
+  });
+  await tx.terminationNotice.updateMany({
+    where: { contractId, status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
+    data: { status: TERMINATION_NOTICE_STATUS.COMPLETED },
+  });
+
+  // Đóng các hóa đơn cũ đã gộp vào oldDebt của bảng thanh lý để tránh thu trùng & kẹt hasBadDebt.
+  const openOldInvoices = await tx.invoice.findMany({
+    where: {
+      contractId,
+      ...(excludeInvoiceId ? { id: { not: excludeInvoiceId } } : {}),
+      status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
+    },
+    select: { id: true, totalAmount: true, lateFee: true },
+  });
+  for (const inv of openOldInvoices) {
+    await tx.invoice.update({
+      where: { id: inv.id },
+      data: {
+        status: INVOICE_STATUS.PAID,
+        paidAmount: inv.totalAmount.add(inv.lateFee),
+        paidAt: now,
+      },
+    });
+  }
+  const remainingOverdue = await tx.invoice.count({
+    where: { contract: { tenantId: contract.tenantId }, status: INVOICE_STATUS.OVERDUE },
+  });
+  if (remainingOverdue === 0) {
+    await tx.user.update({ where: { id: contract.tenantId }, data: { hasBadDebt: false } });
+  }
+}
+
+export async function findLatestMeterReadings(tx: Prisma.TransactionClient, contractId: string) {
+  const [elec, water] = await Promise.all([
+    tx.meterReading.findFirst({
+      where: { invoice: { contractId }, meterType: 'ELECTRICITY' },
+      orderBy: [{ recordedAt: 'desc' }],
+      select: { currentValue: true },
     }),
-    tx.contractResident.updateMany({
-      where: { contractId, leftAt: null },
-      data: { leftAt: now },
-    }),
-    tx.room.update({
-      where: { id: roomId },
-      data: { occupancyStatus: targetRoomStatus },
+    tx.meterReading.findFirst({
+      where: { invoice: { contractId }, meterType: 'WATER' },
+      orderBy: [{ recordedAt: 'desc' }],
+      select: { currentValue: true },
     }),
   ]);
+  return {
+    electricity: elec ? elec.currentValue.toNumber() : null,
+    water: water ? water.currentValue.toNumber() : null,
+  };
+}
+
+export function findAdminBadDebts() {
+  return prisma.user.findMany({
+    where: { hasBadDebt: true },
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      phone: true,
+      hasBadDebt: true,
+      contracts: {
+        where: { invoices: { some: { status: INVOICE_STATUS.OVERDUE } } },
+        select: {
+          id: true,
+          roomId: true,
+          invoices: {
+            where: { status: INVOICE_STATUS.OVERDUE },
+            select: { id: true, totalAmount: true, paidAmount: true, lateFee: true, dueAt: true },
+          },
+        },
+      },
+    },
+  });
+}
+
+export function findOverdueRefundConfirmations(cutoff: Date, contractId?: string) {
+  return prisma.liquidation.findMany({
+    where: {
+      ...(contractId ? { contractId } : {}),
+      status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
+      updatedAt: { lte: cutoff },
+    },
+    select: { id: true, contractId: true, contract: { select: { roomId: true } } },
+    take: contractId ? 1 : 100,
+  });
 }

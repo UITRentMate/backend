@@ -1,3 +1,4 @@
+import type { Liquidation } from '@prisma/client';
 import type { LiquidationRow, TerminationNoticeRow } from './liquidation.repository';
 
 export function mapToTerminationNotice(notice: TerminationNoticeRow) {
@@ -14,7 +15,7 @@ export function mapToTerminationNotice(notice: TerminationNoticeRow) {
   };
 }
 
-export function mapToLiquidation(liq: LiquidationRow) {
+export function mapToLiquidation(liq: Liquidation | LiquidationRow) {
   return {
     id: liq.id,
     contractId: liq.contractId,
@@ -34,5 +35,25 @@ export function mapToLiquidation(liq: LiquidationRow) {
     finalizedAt: liq.finalizedAt?.toISOString() ?? null,
     createdAt: liq.createdAt.toISOString(),
     updatedAt: liq.updatedAt.toISOString(),
+    ...('invoice' in liq && liq.invoice
+      ? {
+          invoice: {
+            id: liq.invoice.id,
+            status: liq.invoice.status,
+            baseAmount: liq.invoice.baseAmount.toNumber(),
+            oldDebt: liq.invoice.oldDebt.toNumber(),
+            totalAmount: liq.invoice.totalAmount.toNumber(),
+            paidAmount: liq.invoice.paidAmount.toNumber(),
+            items: liq.invoice.items.map((item) => ({
+              id: item.id,
+              itemType: item.itemType,
+              description: item.description,
+              quantity: item.quantity.toNumber(),
+              unitPrice: item.unitPrice.toNumber(),
+              amount: item.amount.toNumber(),
+            })),
+          },
+        }
+      : {}),
   };
 }

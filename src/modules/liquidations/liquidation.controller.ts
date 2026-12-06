@@ -3,8 +3,8 @@ import type { Request, Response } from 'express';
 import {
   confirmLiquidation, confirmLiquidationRefund, createContractLiquidation,
   createContractTerminationNotice, disputeLiquidation, getContractLiquidation,
-  listTerminationNotices, unilateralContractLiquidation, updateDisputedLiquidation,
-  uploadLiquidationRefundProof,
+  listAdminBadDebts, listTerminationNotices, unilateralContractLiquidation,
+  updateDisputedLiquidation, uploadLiquidationRefundProof,
 } from './liquidation.service';
 import {
   validateCreateTerminationNotice, validateDisputeLiquidation, validateLiquidationId,
@@ -62,4 +62,8 @@ export async function unilateralLiquidationController(req: Request, res: Respons
     ...input,
     inspectionPhoto: req.file!.buffer,
   }));
+}
+
+export async function listAdminBadDebtsController(_req: Request, res: Response): Promise<void> {
+  res.status(200).json(await listAdminBadDebts());
 }

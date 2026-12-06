@@ -189,6 +189,13 @@ test('PostgreSQL E2E: termination-notice (<30d), liquidation (hoàn cọc < 0), 
     assert.equal(uniOk.status, 200);
     assert.equal((await uniOk.json()).status, 'UNILATERALLY_LIQUIDATED');
 
+    // GET /liquidation trả kèm invoice + items
+    const getLiq = await fetch(`${base}/contracts/${contract.id}/liquidation`, { headers: auth(landlord.id) });
+    assert.equal(getLiq.status, 200);
+    const getLiqBody = await getLiq.json();
+    assert.ok(getLiqBody.invoice);
+    assert.ok(Array.isArray(getLiqBody.invoice.items));
+
     const dbRoom = await prisma.room.findUniqueOrThrow({ where: { id: room.id } });
     assert.equal(dbRoom.occupancyStatus, 'VACANT');
     const dbContract = await prisma.contract.findUniqueOrThrow({ where: { id: contract.id } });
@@ -196,6 +203,7 @@ test('PostgreSQL E2E: termination-notice (<30d), liquidation (hoàn cọc < 0), 
   } finally {
     await prisma.notification.deleteMany({ where: { recipientId: { in: [landlord.id, tenant.id] } } });
     await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id] } } });
+    await prisma.meterReading.deleteMany({ where: { invoice: { contractId: contract.id } } });
     await prisma.liquidation.deleteMany({ where: { contractId: contract.id } });
     await prisma.invoiceItem.deleteMany({ where: { invoice: { contractId: contract.id } } });
     await prisma.invoice.deleteMany({ where: { contractId: contract.id } });
