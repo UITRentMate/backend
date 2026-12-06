@@ -1,11 +1,14 @@
 import type { Prisma } from '@prisma/client';
 
 import { INVOICE_STATUS, INVOICE_TYPE, OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
-import { OPEN_COMPLAINT_STATUSES } from '../../common/constants/admin-complaint.constants';
+import {
+  AUDIT_ACTION, AUDIT_ENTITY_TYPE, OPEN_COMPLAINT_STATUSES,
+} from '../../common/constants/admin-complaint.constants';
 import {
   ACTIVE_TERMINATION_NOTICE_STATUSES, LIQUIDATION_STATUS, TERMINATION_NOTICE_STATUS,
 } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS, REPAIR_TICKET_STATUS } from '../../common/constants/phase3-status';
+import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
 
@@ -138,7 +141,7 @@ export function findLiquidationScopeForActor(liquidationId: string, actor: HoldA
         ? { room: { property: { landlordId: actor.id } } }
         : { tenantId: actor.id },
     },
-    select: { id: true, contractId: true, contract: { select: { roomId: true } } },
+    select: { id: true, contractId: true, contract: { select: { roomId: true, tenantId: true } } },
   });
 }
 
@@ -174,6 +177,7 @@ export async function closeContractAndReleaseRoom(
   now: Date,
   excludeInvoiceId?: string,
   closeOldInvoices = true,
+  actorId?: string,
 ) {
   const contract = await tx.contract.update({
     where: { id: contractId },
@@ -210,6 +214,16 @@ export async function closeContractAndReleaseRoom(
           status: INVOICE_STATUS.PAID,
           paidAmount: inv.totalAmount.add(inv.lateFee),
           paidAt: now,
+        },
+      });
+      await recordAuditLog(tx, {
+        actorId: actorId ?? null,
+        entityType: AUDIT_ENTITY_TYPE.INVOICE,
+        entityId: inv.id,
+        action: 'INVOICE_PAID',
+        newData: {
+          status: INVOICE_STATUS.PAID,
+          closedByLiquidationContractId: contractId,
         },
       });
     }
@@ -249,42 +263,64 @@ export async function findLatestMeterReadings(
   };
 }
 
-export function findAdminBadDebts() {
-  return prisma.user.findMany({
-    where: { hasBadDebt: true },
-    select: {
-      id: true,
-      fullName: true,
-      email: true,
-      phone: true,
-      hasBadDebt: true,
-      contracts: {
-        where: {
-          invoices: {
-            some: {
-              OR: [
-                { status: INVOICE_STATUS.OVERDUE },
-                { invoiceType: INVOICE_TYPE.LIQUIDATION, status: INVOICE_STATUS.ISSUED },
-              ],
+export async function findAdminBadDebts(page: number, pageSize: number) {
+  const skip = (page - 1) * pageSize;
+  const where = { hasBadDebt: true };
+  const [totalItems, items] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.findMany({
+      where,
+      skip,
+      take: pageSize,
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        hasBadDebt: true,
+        contracts: {
+          where: {
+            invoices: {
+              some: {
+                OR: [
+                  { status: INVOICE_STATUS.OVERDUE },
+                  {
+                    invoiceType: INVOICE_TYPE.LIQUIDATION,
+                    status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                  },
+                ],
+              },
             },
           },
-        },
-        select: {
-          id: true,
-          roomId: true,
-          invoices: {
-            where: {
-              OR: [
-                { status: INVOICE_STATUS.OVERDUE },
-                { invoiceType: INVOICE_TYPE.LIQUIDATION, status: INVOICE_STATUS.ISSUED },
-              ],
+          select: {
+            id: true,
+            roomId: true,
+            invoices: {
+              where: {
+                OR: [
+                  { status: INVOICE_STATUS.OVERDUE },
+                  {
+                    invoiceType: INVOICE_TYPE.LIQUIDATION,
+                    status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                  },
+                ],
+              },
+              select: {
+                id: true,
+                invoiceType: true,
+                totalAmount: true,
+                paidAmount: true,
+                lateFee: true,
+                dueAt: true,
+              },
             },
-            select: { id: true, totalAmount: true, paidAmount: true, lateFee: true, dueAt: true },
           },
         },
       },
-    },
-  });
+    }),
+  ]);
+  return { totalItems, items };
 }
 
 export function findOverdueRefundConfirmations(cutoff: Date, contractId?: string) {
@@ -294,7 +330,7 @@ export function findOverdueRefundConfirmations(cutoff: Date, contractId?: string
       status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
       updatedAt: { lte: cutoff },
     },
-    select: { id: true, contractId: true, contract: { select: { roomId: true } } },
+    select: { id: true, contractId: true, contract: { select: { roomId: true, tenantId: true } } },
     take: contractId ? 1 : 100,
   });
 }

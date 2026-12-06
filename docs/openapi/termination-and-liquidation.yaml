@@ -198,18 +198,19 @@ paths:
       summary: Danh sách người thuê có nợ xấu (ADMIN)
       operationId: listAdminBadDebts
       security: [{ BearerAuth: [] }]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
       responses:
         '200':
           description: Danh sách tài khoản có hasBadDebt = true
           content:
             application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items: { type: object }
+              schema: { $ref: '#/components/schemas/AdminBadDebtsResponse' }
 components:
   parameters:
     ContractId:
@@ -243,7 +244,7 @@ components:
         createdAt: { type: string, format: date-time }
     LiquidationInput:
       type: object
-      required: [actualMoveout, finalElectricity, finalWater]
+      required: [actualMoveout, finalElectricity, finalWater, finalElectricPhotoUrl, finalWaterPhotoUrl]
       additionalProperties: false
       properties:
         actualMoveout: { type: string, format: date }
@@ -285,3 +286,38 @@ components:
         finalizedAt: { type: [string, "null"], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        invoice:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string }
+            totalAmount: { type: number }
+            paidAmount: { type: number }
+            dueAt: { type: [string, "null"], format: date-time }
+    AdminBadDebtItem:
+      type: object
+      required: [id, fullName, email, phone, hasBadDebt, totalOverdueDebt, overdueInvoicesCount]
+      properties:
+        id: { type: string, format: uuid }
+        fullName: { type: string }
+        email: { type: string, format: email }
+        phone: { type: [string, "null"] }
+        hasBadDebt: { type: boolean }
+        totalOverdueDebt: { type: number }
+        overdueInvoicesCount: { type: integer }
+    AdminBadDebtsResponse:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminBadDebtItem' }
+        pagination:
+          type: object
+          required: [page, pageSize, totalItems, totalPages]
+          properties:
+            page: { type: integer }
+            pageSize: { type: integer }
+            totalItems: { type: integer }
+            totalPages: { type: integer }

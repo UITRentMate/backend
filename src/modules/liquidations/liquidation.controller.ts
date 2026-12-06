@@ -9,6 +9,7 @@ import {
 import {
   validateCreateTerminationNotice, validateDisputeLiquidation, validateLiquidationId,
   validateLiquidationInput, validateUnilateralLiquidation,
+  validateAdminBadDebtsQuery,
 } from './liquidation.validation';
 
 export async function listTerminationNoticesController(req: Request, res: Response): Promise<void> {
@@ -64,6 +65,7 @@ export async function unilateralLiquidationController(req: Request, res: Respons
   }));
 }
 
-export async function listAdminBadDebtsController(_req: Request, res: Response): Promise<void> {
-  res.status(200).json(await listAdminBadDebts());
+export async function listAdminBadDebtsController(req: Request, res: Response): Promise<void> {
+  const { page, pageSize } = validateAdminBadDebtsQuery(req.query);
+  res.status(200).json(await listAdminBadDebts(page, pageSize));
 }

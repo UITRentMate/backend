@@ -167,3 +167,16 @@ export function validateUnilateralLiquidation(contractId: unknown, body: unknown
   }
   return { contractId: validId, ...parsed.data };
 }
+
+const adminBadDebtsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export function validateAdminBadDebtsQuery(query: unknown) {
+  const parsed = adminBadDebtsQuerySchema.safeParse(query ?? {});
+  if (!parsed.success) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Tham số phân trang không hợp lệ', toFieldErrors(parsed.error));
+  }
+  return parsed.data;
+}

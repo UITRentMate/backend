@@ -545,15 +545,13 @@ export async function confirmLiquidation(tenantId: string, liquidationId: string
       data: { status: nextStatus, finalizedAt },
     });
 
-    if (balance === 0) {
-      await recordAuditLog(tx, {
-        actorId: tenantId,
-        entityType: AUDIT_ENTITY_TYPE.LIQUIDATION,
-        entityId: liq.id,
-        action: 'LIQUIDATION_CONFIRMED',
-        newData: { status: nextStatus, finalBalance: 0 },
-      });
-    }
+    await recordAuditLog(tx, {
+      actorId: tenantId,
+      entityType: AUDIT_ENTITY_TYPE.LIQUIDATION,
+      entityId: liq.id,
+      action: 'LIQUIDATION_CONFIRMED',
+      newData: { status: nextStatus, finalBalance: balance },
+    });
 
     await createNotificationsBatch(tx, [{
       recipientId: liq.contract.room.property.landlordId,
@@ -637,6 +635,16 @@ export async function uploadLiquidationRefundProof(landlordId: string, liquidati
         data: {
           refundProofUrl: uploaded.secureUrl,
           status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
+        },
+      });
+      await recordAuditLog(tx, {
+        actorId: landlordId,
+        entityType: AUDIT_ENTITY_TYPE.LIQUIDATION,
+        entityId: liq.id,
+        action: 'LIQUIDATION_REFUND_PROOF_UPLOADED',
+        newData: {
+          status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
+          refundProofUrl: uploaded.secureUrl,
         },
       });
       await createNotificationsBatch(tx, [{
@@ -748,12 +756,21 @@ export async function unilateralContractLiquidation(
           throw new ApiError(409, 'UNILATERAL_LIQUIDATION_NOT_ELIGIBLE', 'Chưa đủ điều kiện 5 ngày để đơn phương thanh lý');
         }
         const balance = liquidation.finalBalance.toNumber();
-        await tx.invoice.update({
+        const existingInv = await tx.invoice.findUnique({
           where: { id: liquidation.invoiceId },
-          data: balance > 0
-            ? { status: INVOICE_STATUS.ISSUED, issuedAt: now, dueAt: now }
-            : { status: INVOICE_STATUS.PAID, paidAt: now },
+          select: { status: true },
         });
+        if (balance <= 0) {
+          await tx.invoice.update({
+            where: { id: liquidation.invoiceId },
+            data: { status: INVOICE_STATUS.PAID, paidAt: now },
+          });
+        } else if (existingInv?.status === INVOICE_STATUS.DRAFT) {
+          await tx.invoice.update({
+            where: { id: liquidation.invoiceId },
+            data: { status: INVOICE_STATUS.ISSUED, issuedAt: now, dueAt: now },
+          });
+        }
         liquidation = await tx.liquidation.update({
           where: { id: liquidation.id },
           data: {
@@ -765,6 +782,9 @@ export async function unilateralContractLiquidation(
           },
         });
       } else {
+        if (contract.status !== CONTRACT_STATUS.ACTIVE && contract.status !== CONTRACT_STATUS.EXPIRED) {
+          throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Chỉ có thể đơn phương thanh lý hợp đồng đang hoạt động hoặc đã hết hạn');
+        }
         const openInvoices = contract.invoices.filter((inv) =>
           OPEN_DEBT_INVOICE_STATUSES.some((s) => s === inv.status),
         );
@@ -776,32 +796,67 @@ export async function unilateralContractLiquidation(
           throw new ApiError(409, 'UNILATERAL_LIQUIDATION_NOT_ELIGIBLE', 'Chưa đủ điều kiện quá hạn 5 ngày để đơn phương thanh lý');
         }
 
+        const moveoutDate = getTodayUtc7Date(now);
+        const year = moveoutDate.getUTCFullYear();
+        const month = moveoutDate.getUTCMonth();
+        const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+        const stayedDays = moveoutDate.getUTCDate();
+        const proratedRent = Number(((contract.rentSnapshot.toNumber() / daysInMonth) * stayedDays).toFixed(2));
+
+        const repairTickets = await findUnbilledTenantRepairTickets(tx, contract.roomId);
+        const repairTotal = repairTickets.reduce((sum, t) => sum + (t.repairCost?.toNumber() ?? 0), 0);
+
         const oldDebt = openInvoices.reduce((sum, inv) => {
-          const due = inv.totalAmount.toNumber() + inv.lateFee.toNumber() - inv.paidAmount.toNumber();
+          const overdueDays = inv.dueAt && inv.dueAt < now ? calculateOverdueDays(inv.dueAt, now) : 0;
+          const syncedLateFee = overdueDays > 0
+            ? Math.max(inv.lateFee.toNumber(), overdueDays * BILLING_RULES.DAILY_LATE_FEE_VND)
+            : inv.lateFee.toNumber();
+          const due = inv.totalAmount.toNumber() + syncedLateFee - inv.paidAmount.toNumber();
           return sum + Math.max(0, due);
         }, 0);
         const depositCredit = contract.depositCarried.gt(0)
           ? contract.depositCarried.toNumber()
           : contract.depositSnapshot.toNumber();
-        const finalBalance = Number((oldDebt - depositCredit).toFixed(2));
+        const finalBalance = Number((proratedRent + repairTotal + oldDebt - depositCredit).toFixed(2));
         const invoice = await tx.invoice.create({
           data: {
             contractId: contract.id,
             invoiceType: INVOICE_TYPE.LIQUIDATION,
             status: finalBalance <= 0 ? INVOICE_STATUS.PAID : INVOICE_STATUS.ISSUED,
-            baseAmount: new Prisma.Decimal(0),
+            baseAmount: new Prisma.Decimal(proratedRent.toFixed(2)),
             oldDebt: new Prisma.Decimal(oldDebt.toFixed(2)),
             totalAmount: new Prisma.Decimal(Math.max(0, finalBalance).toFixed(2)),
             issuedAt: now,
             dueAt: finalBalance > 0 ? now : null,
             paidAt: finalBalance <= 0 ? now : null,
+            items: {
+              create: [
+                ...(proratedRent > 0 ? [{
+                  itemType: 'RENT',
+                  description: `Tiền thuê phòng tính theo ngày (${stayedDays}/${daysInMonth} ngày)`,
+                  quantity: new Prisma.Decimal(stayedDays),
+                  unitPrice: new Prisma.Decimal((contract.rentSnapshot.toNumber() / daysInMonth).toFixed(2)),
+                  amount: new Prisma.Decimal(proratedRent.toFixed(2)),
+                }] : []),
+                ...repairTickets.map((t) => ({
+                  itemType: 'REPAIR',
+                  description: `Chi phí sửa chữa: ${t.title}`,
+                  quantity: new Prisma.Decimal(1),
+                  unitPrice: new Prisma.Decimal((t.repairCost?.toNumber() ?? 0).toFixed(2)),
+                  amount: new Prisma.Decimal((t.repairCost?.toNumber() ?? 0).toFixed(2)),
+                })),
+              ],
+            },
           },
         });
+        if (repairTickets.length > 0) {
+          await markRepairTicketsBilled(tx, repairTickets.map((t) => t.id), invoice.id);
+        }
         liquidation = await tx.liquidation.create({
           data: {
             contractId: contract.id,
             invoiceId: invoice.id,
-            actualMoveout: getTodayUtc7Date(now),
+            actualMoveout: moveoutDate,
             depositCredit: new Prisma.Decimal(depositCredit.toFixed(2)),
             finalBalance: new Prisma.Decimal(finalBalance.toFixed(2)),
             status: LIQUIDATION_STATUS.UNILATERALLY_LIQUIDATED,
@@ -821,6 +876,7 @@ export async function unilateralContractLiquidation(
         now,
         liquidation.invoiceId,
         liquidation.finalBalance.toNumber() <= 0,
+        landlordId,
       );
 
       if (liquidation.finalBalance.toNumber() > 0) {
@@ -867,36 +923,60 @@ export async function syncAutoConfirmRefunds(now = new Date(), contractId?: stri
   const candidates = await findOverdueRefundConfirmations(cutoff, contractId);
   let confirmedCount = 0;
   for (const c of candidates) {
-    await withHoldTransaction(async (tx) => {
-      await lockHoldRoom(tx, c.contract.roomId);
-      await lockHoldContract(tx, c.contractId);
-      const liq = await tx.liquidation.findUnique({ where: { id: c.id } });
-      if (!liq || liq.status !== LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION || liq.updatedAt > cutoff) {
-        return;
-      }
-      await tx.liquidation.update({
-        where: { id: liq.id },
-        data: { status: LIQUIDATION_STATUS.CONFIRMED, refundConfirmedAt: now, finalizedAt: now },
+    try {
+      await withHoldTransaction(async (tx) => {
+        await lockHoldRoom(tx, c.contract.roomId);
+        await lockHoldContract(tx, c.contractId);
+        const liq = await tx.liquidation.findUnique({ where: { id: c.id } });
+        if (!liq || liq.status !== LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION || liq.updatedAt > cutoff) {
+          return;
+        }
+        await tx.liquidation.update({
+          where: { id: liq.id },
+          data: { status: LIQUIDATION_STATUS.CONFIRMED, refundConfirmedAt: now, finalizedAt: now },
+        });
+        await tx.invoice.update({
+          where: { id: liq.invoiceId },
+          data: { status: INVOICE_STATUS.PAID, paidAt: now },
+        });
+        await closeContractAndReleaseRoom(tx, liq.contractId, c.contract.roomId, liq.targetRoomStatus, now, liq.invoiceId);
+        await recordAuditLog(tx, {
+          actorId: null,
+          entityType: AUDIT_ENTITY_TYPE.LIQUIDATION,
+          entityId: liq.id,
+          action: 'LIQUIDATION_REFUND_AUTO_CONFIRMED',
+          newData: { status: LIQUIDATION_STATUS.CONFIRMED, contractId: liq.contractId },
+        });
+        await createNotificationsBatch(tx, [{
+          recipientId: c.contract.tenantId,
+          title: 'Bảng thanh lý đã tự động xác nhận hoàn cọc',
+          eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.LIQUIDATION_CONFIRMED,
+          payload: {
+            content: 'Hệ thống đã tự động xác nhận hoàn tất hoàn tiền cọc sau 5 ngày.',
+            actionUrl: `/contracts/${liq.contractId}`,
+            relatedEntityType: 'LIQUIDATION',
+            relatedEntityId: liq.id,
+          },
+        }]);
+        confirmedCount += 1;
       });
-      await tx.invoice.update({
-        where: { id: liq.invoiceId },
-        data: { status: INVOICE_STATUS.PAID, paidAt: now },
-      });
-      await closeContractAndReleaseRoom(tx, liq.contractId, c.contract.roomId, liq.targetRoomStatus, now, liq.invoiceId);
-      confirmedCount += 1;
-    });
+    } catch {
+      // Tiếp tục xử lý các bảng thanh lý còn lại nếu một mục gặp lỗi.
+    }
   }
   return { confirmedCount };
 }
 
-export async function listAdminBadDebts() {
-  const users = await findAdminBadDebts();
+export async function listAdminBadDebts(page = 1, pageSize = 20) {
+  const { totalItems, items: users } = await findAdminBadDebts(page, pageSize);
   return {
     items: users.map((u) => {
       let totalOverdueDebt = 0;
       let overdueInvoicesCount = 0;
       for (const c of u.contracts) {
-        for (const inv of c.invoices) {
+        const liqInvoices = c.invoices.filter((inv) => inv.invoiceType === INVOICE_TYPE.LIQUIDATION);
+        const effectiveInvoices = liqInvoices.length > 0 ? liqInvoices : c.invoices;
+        for (const inv of effectiveInvoices) {
           overdueInvoicesCount += 1;
           const due = inv.totalAmount.toNumber() + inv.lateFee.toNumber() - inv.paidAmount.toNumber();
           totalOverdueDebt += Math.max(0, due);
@@ -912,5 +992,11 @@ export async function listAdminBadDebts() {
         overdueInvoicesCount,
       };
     }),
+    pagination: {
+      page,
+      pageSize,
+      totalItems,
+      totalPages: Math.ceil(totalItems / pageSize),
+    },
   };
 }
