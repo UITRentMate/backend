@@ -41,7 +41,7 @@ paths:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '409':
-          description: INVALID_CONTRACT_STATUS
+          description: INVALID_CONTRACT_STATUS hoặc ACTIVE_TERMINATION_NOTICE_EXISTS
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
@@ -63,6 +63,8 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/TerminationNotice' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
         '401':
           $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
         '403':
@@ -107,7 +109,7 @@ paths:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '422':
-          description: WATER_METER_REGRESSION
+          description: INVALID_METER_READING
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
@@ -124,6 +126,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
         '401':
           $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
         '403':
@@ -163,12 +167,12 @@ paths:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '409':
-          description: INVALID_LIQUIDATION_STATUS
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '422':
-          description: WATER_METER_REGRESSION
+          description: INVALID_METER_READING
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
@@ -185,6 +189,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
         '401':
           $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
         '403':
@@ -195,7 +201,7 @@ paths:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '409':
-          description: INVALID_LIQUIDATION_STATUS
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
@@ -235,7 +241,7 @@ paths:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '409':
-          description: INVALID_LIQUIDATION_STATUS
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
@@ -273,7 +279,7 @@ paths:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '409':
-          description: INVALID_LIQUIDATION_STATUS
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
@@ -300,6 +306,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
         '401':
           $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
         '403':
@@ -310,7 +318,7 @@ paths:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '409':
-          description: INVALID_LIQUIDATION_STATUS
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
@@ -350,7 +358,7 @@ paths:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
         '409':
-          description: INVALID_CONTRACT_STATUS, OPEN_COMPLAINT_EXISTS hoặc UNILATERAL_LIQUIDATION_NOT_ELIGIBLE
+          description: INVALID_CONTRACT_STATUS, OPEN_COMPLAINT_BLOCKS_LIQUIDATION hoặc UNILATERAL_LIQUIDATION_NOT_ELIGIBLE
           content:
             application/json:
               schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }

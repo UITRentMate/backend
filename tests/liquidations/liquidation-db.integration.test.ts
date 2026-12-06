@@ -284,79 +284,93 @@ test('PostgreSQL E2E: unilateral !liquidation (RepairTicket, oldDebt, hasBadDebt
     },
   });
 
-  const billingMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  await prisma.invoice.create({
-    data: {
-      contractId: contract.id,
-      invoiceType: 'MONTHLY',
-      billingMonth,
-      baseAmount: 3000000,
-      totalAmount: 3000000,
-      paidAmount: 0,
-      status: 'OVERDUE',
-      dueAt: sixDaysAgo,
-    },
-  });
-  await prisma.repairTicket.create({
-    data: {
-      roomId: room.id,
-      contractId: contract.id,
-      reporterId: tenant.id,
-      title: 'Hỏng khóa cửa',
-      description: 'Cần thay khóa',
-      faultSource: 'TENANT_FAULT',
-      status: 'COMPLETED',
-      actualCost: 500000,
-    },
-  });
+  try {
+    const billingMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    await prisma.invoice.create({
+      data: {
+        contractId: contract.id,
+        invoiceType: 'MONTHLY',
+        billingMonth,
+        baseAmount: 3000000,
+        totalAmount: 3000000,
+        paidAmount: 0,
+        status: 'OVERDUE',
+        dueAt: sixDaysAgo,
+      },
+    });
+    await prisma.repairTicket.create({
+      data: {
+        propertyId: property.id,
+        roomId: room.id,
+        reportedById: tenant.id,
+        title: 'Hỏng khóa cửa',
+        description: 'Cần thay khóa',
+        costBearer: 'TENANT',
+        status: 'CLOSED',
+        repairCost: 500000,
+      },
+    });
 
-  const server = createServer(app);
-  server.listen(0);
-  await once(server, 'listening');
-  t.after(() => server.close());
-  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const landlordToken = signAccessToken({ sub: landlord.id, role: 'LANDLORD' });
+    const server = createServer(app);
+    server.listen(0);
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const landlordToken = signAccessToken(landlord.id);
 
-  const form = new FormData();
-  form.set('unilateralReason', 'Người thuê không phản hồi thanh lý quá 5 ngày');
-  form.set('inspectionPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'uni.png');
-  const res = await fetch(`${baseUrl}/api/v1/contracts/${contract.id}/unilateral-liquidation`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${landlordToken}` },
-    body: form,
-  });
-  assert.equal(res.status, 200);
-  const body = await res.json() as any;
-  assert.equal(body.status, 'UNILATERALLY_LIQUIDATED');
-  assert.equal(body.proratedRent, 0);
-  assert.equal(body.repairTotal, 500000);
-  assert.equal(body.oldDebt, 3000000);
+    const form = new FormData();
+    form.set('unilateralReason', 'Người thuê không phản hồi thanh lý quá 5 ngày');
+    form.set('inspectionPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'uni.png');
+    const res = await fetch(`${baseUrl}/api/v1/contracts/${contract.id}/unilateral-liquidation`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${landlordToken}` },
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json() as any;
+    assert.equal(body.status, 'UNILATERALLY_LIQUIDATED');
+    assert.equal(body.proratedRent, 0);
+    assert.equal(body.repairTotal, 500000);
+    assert.equal(body.oldDebt, 3000000);
 
-  const updatedTenant = await prisma.user.findUnique({ where: { id: tenant.id } });
-  assert.equal(updatedTenant?.hasBadDebt, true);
+    const updatedTenant = await prisma.user.findUnique({ where: { id: tenant.id } });
+    assert.equal(updatedTenant?.hasBadDebt, true);
 
-  const blockedContract = await prisma.contract.create({
-    data: {
-      roomId: room.id,
-      tenantId: tenant.id,
-      startDate: new Date(),
-      endDate: sixDaysAgo,
-      status: 'RENEWED',
-      rentSnapshot: 3000000,
-      depositSnapshot: 1000000,
-      electricityRate: 3500,
-      waterRate: 20000,
-    },
-  });
-  const form2 = new FormData();
-  form2.set('unilateralReason', 'Không thể thanh lý hợp đồng đã gia hạn');
-  form2.set('inspectionPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'uni2.png');
-  const res2 = await fetch(`${baseUrl}/api/v1/contracts/${blockedContract.id}/unilateral-liquidation`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${landlordToken}` },
-    body: form2,
-  });
-  assert.equal(res2.status, 409);
+    for (const blockedStatus of ['RENEWED', 'TERMINATED'] as const) {
+      const blockedContract = await prisma.contract.create({
+        data: {
+          roomId: room.id,
+          tenantId: tenant.id,
+          startDate: new Date(),
+          endDate: sixDaysAgo,
+          status: blockedStatus,
+          rentSnapshot: 3000000,
+          depositSnapshot: 1000000,
+          electricityRate: 3500,
+          waterRate: 20000,
+        },
+      });
+      const form2 = new FormData();
+      form2.set('unilateralReason', `Không thể thanh lý hợp đồng ${blockedStatus}`);
+      form2.set('inspectionPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'uni2.png');
+      const res2 = await fetch(`${baseUrl}/api/v1/contracts/${blockedContract.id}/unilateral-liquidation`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${landlordToken}` },
+        body: form2,
+      });
+      assert.equal(res2.status, 409);
+    }
+  } finally {
+    await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id] } } });
+    await prisma.notification.deleteMany({ where: { recipientId: { in: [landlord.id, tenant.id] } } });
+    await prisma.liquidation.deleteMany({ where: { contract: { roomId: room.id } } });
+    await prisma.invoice.deleteMany({ where: { contract: { roomId: room.id } } });
+    await prisma.repairTicket.deleteMany({ where: { roomId: room.id } });
+    await prisma.contract.deleteMany({ where: { roomId: room.id } });
+    await prisma.room.deleteMany({ where: { id: room.id } });
+    await prisma.property.deleteMany({ where: { id: property.id } });
+    await prisma.user.deleteMany({ where: { id: { in: [landlord.id, tenant.id] } } });
+  }
 });
 
 test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 cancelMergedOldInvoices + payment-proofs', {
@@ -428,80 +442,94 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
       },
     },
   });
-  await prisma.invoice.create({
-    data: {
-      contractId: contract.id,
-      invoiceType: 'MONTHLY',
-      billingMonth: new Date('2026-11-01T00:00:00.000Z'),
-      baseAmount: 2000000,
-      totalAmount: 2000000,
-      paidAmount: 0,
-      status: 'OVERDUE',
-      dueAt: new Date('2026-11-10T00:00:00.000Z'),
-    },
-  });
+  try {
+    await prisma.invoice.create({
+      data: {
+        contractId: contract.id,
+        invoiceType: 'MONTHLY',
+        billingMonth: new Date('2026-11-01T00:00:00.000Z'),
+        baseAmount: 2000000,
+        totalAmount: 2000000,
+        paidAmount: 0,
+        status: 'OVERDUE',
+        dueAt: new Date('2026-11-10T00:00:00.000Z'),
+      },
+    });
 
-  const server = createServer(app);
-  server.listen(0);
-  await once(server, 'listening');
-  t.after(() => server.close());
-  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const landlordToken = signAccessToken({ sub: landlord.id, role: 'LANDLORD' });
-  const tenantToken = signAccessToken({ sub: tenant.id, role: 'TENANT' });
+    const server = createServer(app);
+    server.listen(0);
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const landlordToken = signAccessToken(landlord.id);
+    const tenantToken = signAccessToken(tenant.id);
 
-  const createRes = await fetch(`${baseUrl}/api/v1/contracts/${contract.id}/liquidations`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${landlordToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      electricityEnd: 110,
-      waterEnd: 25,
-      targetRoomStatus: 'VACANT',
-      elecPhotoUrl: 'https://res.cloudinary.com/demo/e1.png',
-      waterPhotoUrl: 'https://res.cloudinary.com/demo/w1.png',
-    }),
-  });
-  assert.equal(createRes.status, 201);
-  const liq = await createRes.json() as any;
+    const createRes = await fetch(`${baseUrl}/api/v1/contracts/${contract.id}/liquidations`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${landlordToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actualMoveout: new Date().toISOString().slice(0, 10),
+        finalElectricity: 110,
+        finalWater: 25,
+        targetRoomStatus: 'VACANT',
+        finalElectricPhotoUrl: 'https://res.cloudinary.com/demo/e1.png',
+        finalWaterPhotoUrl: 'https://res.cloudinary.com/demo/w1.png',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const liq = await createRes.json() as any;
 
-  const confirmRes = await fetch(`${baseUrl}/api/v1/liquidations/${liq.id}/confirm`, {
-    method: 'PATCH',
-    headers: { Authorization: `Bearer ${tenantToken}` },
-  });
-  assert.equal(confirmRes.status, 200);
-  const confirmed = await confirmRes.json() as any;
-  assert.equal(confirmed.status, 'AWAITING_PAYMENT');
-  assert.ok(confirmed.invoice?.id);
+    const confirmRes = await fetch(`${baseUrl}/api/v1/liquidations/${liq.id}/confirm`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+    });
+    assert.equal(confirmRes.status, 200);
+    const confirmed = await confirmRes.json() as any;
+    assert.equal(confirmed.status, 'AWAITING_PAYMENT');
+    assert.ok(confirmed.invoice?.id);
 
-  // Kiểm tra GET /api/v1/debts không double-count hóa đơn cũ đã CANCELLED
-  const debtsRes = await fetch(`${baseUrl}/api/v1/debts`, {
-    headers: { Authorization: `Bearer ${tenantToken}` },
-  });
-  assert.equal(debtsRes.status, 200);
-  const debtsBody = await debtsRes.json() as any;
-  const activeDebtIds = (debtsBody.items ?? []).map((i: any) => i.id);
-  assert.ok(activeDebtIds.includes(confirmed.invoice.id));
-  assert.equal(activeDebtIds.length, 1);
+    // Kiểm tra GET /api/v1/debts không double-count hóa đơn cũ đã CANCELLED
+    const debtsRes = await fetch(`${baseUrl}/api/v1/debts`, {
+      headers: { Authorization: `Bearer ${tenantToken}` },
+    });
+    assert.equal(debtsRes.status, 200);
+    const debtsBody = await debtsRes.json() as any;
+    const activeDebtIds = (debtsBody.items ?? []).map((i: any) => i.id);
+    assert.ok(activeDebtIds.includes(confirmed.invoice.id));
+    assert.equal(activeDebtIds.length, 1);
 
-  // Nộp & duyệt payment-proofs cho hóa đơn LIQUIDATION
-  const proofForm = new FormData();
-  proofForm.set('amountReported', String(confirmed.finalBalance));
-  proofForm.set('proof', new Blob([PNG_BYTES], { type: 'image/png' }), 'proof.png');
-  const submitProofRes = await fetch(`${baseUrl}/api/v1/invoices/${confirmed.invoice.id}/payment-proofs`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${tenantToken}` },
-    body: proofForm,
-  });
-  assert.equal(submitProofRes.status, 201);
-  const proof = await submitProofRes.json() as any;
+    // Nộp & duyệt payment-proofs cho hóa đơn LIQUIDATION
+    const proofForm = new FormData();
+    proofForm.set('amountReported', String(confirmed.finalBalance));
+    proofForm.set('proof', new Blob([PNG_BYTES], { type: 'image/png' }), 'proof.png');
+    const submitProofRes = await fetch(`${baseUrl}/api/v1/invoices/${confirmed.invoice.id}/payment-proofs`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: proofForm,
+    });
+    assert.equal(submitProofRes.status, 201);
+    const proof = await submitProofRes.json() as any;
 
-  const approveRes = await fetch(`${baseUrl}/api/v1/payment-proofs/${proof.id}/approve`, {
-    method: 'PATCH',
-    headers: { Authorization: `Bearer ${landlordToken}` },
-  });
-  assert.equal(approveRes.status, 200);
+    const approveRes = await fetch(`${baseUrl}/api/v1/payment-proofs/${proof.id}/confirm`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${landlordToken}` },
+    });
+    assert.equal(approveRes.status, 200);
 
-  const finalLiq = await prisma.liquidation.findUnique({ where: { id: liq.id } });
-  assert.equal(finalLiq?.status, 'CONFIRMED');
+    const finalLiq = await prisma.liquidation.findUnique({ where: { id: liq.id } });
+    assert.equal(finalLiq?.status, 'CONFIRMED');
+  } finally {
+    await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id] } } });
+    await prisma.notification.deleteMany({ where: { recipientId: { in: [landlord.id, tenant.id] } } });
+    await prisma.invoicePaymentProof.deleteMany({ where: { invoice: { contractId: contract.id } } });
+    await prisma.liquidation.deleteMany({ where: { contractId: contract.id } });
+    await prisma.invoice.deleteMany({ where: { contractId: contract.id } });
+    await prisma.handoverRecord.deleteMany({ where: { contractId: contract.id } });
+    await prisma.contract.deleteMany({ where: { id: contract.id } });
+    await prisma.room.deleteMany({ where: { id: room.id } });
+    await prisma.property.deleteMany({ where: { id: property.id } });
+    await prisma.user.deleteMany({ where: { id: { in: [landlord.id, tenant.id] } } });
+  }
 });
 
 test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + GET /admin/bad-debts', {
@@ -566,33 +594,43 @@ test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + G
       activatedAt: new Date(),
     },
   });
-  await prisma.invoice.create({
-    data: {
-      contractId: contract.id,
-      invoiceType: 'MONTHLY',
-      billingMonth: new Date('2026-11-01T00:00:00.000Z'),
-      baseAmount: 1500000,
-      totalAmount: 1500000,
-      paidAmount: 500000,
-      status: 'PARTIALLY_PAID',
-      dueAt: new Date('2026-11-10T00:00:00.000Z'),
-    },
-  });
+  try {
+    await prisma.invoice.create({
+      data: {
+        contractId: contract.id,
+        invoiceType: 'MONTHLY',
+        billingMonth: new Date('2026-11-01T00:00:00.000Z'),
+        baseAmount: 1500000,
+        totalAmount: 1500000,
+        paidAmount: 500000,
+        status: 'PARTIALLY_PAID',
+        dueAt: new Date('2026-11-10T00:00:00.000Z'),
+      },
+    });
 
-  const server = createServer(app);
-  server.listen(0);
-  await once(server, 'listening');
-  t.after(() => server.close());
-  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const adminToken = signAccessToken({ sub: admin.id, role: 'ADMIN' });
+    const server = createServer(app);
+    server.listen(0);
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const adminToken = signAccessToken(admin.id);
 
-  const badDebtRes = await fetch(`${baseUrl}/api/v1/admin/bad-debts?page=1&pageSize=10`, {
-    headers: { Authorization: `Bearer ${adminToken}` },
-  });
-  assert.equal(badDebtRes.status, 200);
-  const badDebtBody = await badDebtRes.json() as any;
-  assert.ok(Array.isArray(badDebtBody.items));
-  assert.ok(typeof badDebtBody.total === 'number');
-  const foundTenant = badDebtBody.items.find((u: any) => u.id === tenant.id);
-  assert.ok(foundTenant);
+    const badDebtRes = await fetch(`${baseUrl}/api/v1/admin/bad-debts?page=1&pageSize=10`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(badDebtRes.status, 200);
+    const badDebtBody = await badDebtRes.json() as any;
+    assert.ok(Array.isArray(badDebtBody.items));
+    assert.ok(typeof badDebtBody.totalItems === 'number');
+    assert.ok(typeof badDebtBody.totalPages === 'number');
+    const foundTenant = badDebtBody.items.find((u: any) => u.id === tenant.id);
+    assert.ok(foundTenant);
+    assert.equal(foundTenant.totalOverdueDebt, 1000000);
+  } finally {
+    await prisma.invoice.deleteMany({ where: { contractId: contract.id } });
+    await prisma.contract.deleteMany({ where: { id: contract.id } });
+    await prisma.room.deleteMany({ where: { id: room.id } });
+    await prisma.property.deleteMany({ where: { id: property.id } });
+    await prisma.user.deleteMany({ where: { id: { in: [landlord.id, tenant.id, admin.id] } } });
+  }
 });
