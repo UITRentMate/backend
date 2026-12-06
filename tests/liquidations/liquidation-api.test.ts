@@ -58,6 +58,8 @@ test('POST /liquidations chặn khoản khấu trừ thiếu ảnh bằng chứn
         actualMoveout: '2026-12-15',
         finalElectricity: 200,
         finalWater: 50,
+        finalElectricPhotoUrl: 'https://res.cloudinary.com/demo/fe.png',
+        finalWaterPhotoUrl: 'https://res.cloudinary.com/demo/fw.png',
         deductions: [{ description: 'Vỡ kính', amount: 300000 }],
       }),
     });

@@ -51,6 +51,8 @@ export function mapToLiquidation(liq: Liquidation | LiquidationRow) {
               quantity: item.quantity.toNumber(),
               unitPrice: item.unitPrice.toNumber(),
               amount: item.amount.toNumber(),
+              reason: item.reason,
+              evidenceUrl: item.evidenceUrl,
             })),
           },
         }

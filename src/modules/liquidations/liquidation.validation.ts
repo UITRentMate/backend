@@ -67,8 +67,8 @@ const liquidationBodySchema = z.strictObject({
   actualMoveout: dateStringSchema,
   finalElectricity: z.number().finite().min(0).max(999999999),
   finalWater: z.number().finite().min(0).max(999999999),
-  finalElectricPhotoUrl: z.string().url().optional(),
-  finalWaterPhotoUrl: z.string().url().optional(),
+  finalElectricPhotoUrl: z.string().url(),
+  finalWaterPhotoUrl: z.string().url(),
   targetRoomStatus: z.enum([
     LIQUIDATION_TARGET_ROOM_STATUS.VACANT,
     LIQUIDATION_TARGET_ROOM_STATUS.MAINTENANCE,
@@ -87,8 +87,8 @@ export function validateLiquidationInput(idValue: unknown, field: 'contractId' |
     actualMoveout: parseCalendarDate(parsed.data.actualMoveout, 'actualMoveout'),
     finalElectricity: new Prisma.Decimal(parsed.data.finalElectricity.toFixed(3)),
     finalWater: new Prisma.Decimal(parsed.data.finalWater.toFixed(3)),
-    finalElectricPhotoUrl: parsed.data.finalElectricPhotoUrl ?? null,
-    finalWaterPhotoUrl: parsed.data.finalWaterPhotoUrl ?? null,
+    finalElectricPhotoUrl: parsed.data.finalElectricPhotoUrl,
+    finalWaterPhotoUrl: parsed.data.finalWaterPhotoUrl,
     targetRoomStatus: parsed.data.targetRoomStatus,
     deductions: parsed.data.deductions.map((d) => ({
       itemType: d.itemType,

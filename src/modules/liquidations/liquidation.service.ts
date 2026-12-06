@@ -13,6 +13,7 @@ import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { calculateOverdueDays, calculateProratedRent, getDaysInMonth } from '../../common/utils/billing.util';
 import { createNotificationsBatch } from '../../common/utils/notification.util';
+import { hasOpenComplaintForContract } from '../complaints';
 import { getTodayUtc7Date } from '../contract-renewals/contract-renewal.service';
 import {
   findContractRoom, lockHoldContract, lockHoldRoom, withHoldTransaction, type HoldActor,
@@ -25,7 +26,7 @@ import {
   findContractForTerminationTx, findContractScopeWithCoResident, findLatestMeterReadings,
   findLiquidationByContractId, findLiquidationForActorTx, findLiquidationScopeForActor,
   findOverdueRefundConfirmations, findTerminationNotices, findUnbilledTenantRepairTickets,
-  hasOpenComplaintForContract, markRepairTicketsBilled,
+  markRepairTicketsBilled,
 } from './liquidation.repository';
 
 function contractNotFound() {
@@ -150,9 +151,7 @@ function buildLiquidationInvoiceCalculation(
   prevReadings: { electricity: number | null; water: number | null },
 ) {
   const activeStart = contract.activatedAt ?? contract.startDate;
-  const activeStartDateOnly = new Date(Date.UTC(
-    activeStart.getUTCFullYear(), activeStart.getUTCMonth(), activeStart.getUTCDate(),
-  ));
+  const activeStartDateOnly = getTodayUtc7Date(activeStart);
   if (input.actualMoveout < activeStartDateOnly) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày trả phòng thực tế không được trước ngày kích hoạt hợp đồng', {
       actualMoveout: ['Ngày trả phòng phải từ ngày kích hoạt hợp đồng trở đi'],
@@ -207,7 +206,15 @@ function buildLiquidationInvoiceCalculation(
     : contract.depositSnapshot.toNumber();
   const finalBalance = Number((totalCharges - depositCredit).toFixed(2));
 
-  const items: Array<{ itemType: string; description: string; quantity: number; unitPrice: number; amount: number }> = [];
+  const items: Array<{
+    itemType: string;
+    description: string;
+    quantity: number;
+    unitPrice: number;
+    amount: number;
+    reason?: string;
+    evidenceUrl?: string;
+  }> = [];
   if (proratedRent > 0) {
     items.push({
       itemType: INVOICE_ITEM_TYPE.PRORATED_RENT,
@@ -232,10 +239,12 @@ function buildLiquidationInvoiceCalculation(
     const amt = d.amount.toNumber();
     items.push({
       itemType: d.itemType ?? INVOICE_ITEM_TYPE.DAMAGE,
-      description: `${d.description} (${d.evidenceUrl})`,
+      description: d.description,
       quantity: 1,
       unitPrice: amt,
       amount: amt,
+      reason: d.description,
+      evidenceUrl: d.evidenceUrl,
     });
   }
 
@@ -249,8 +258,8 @@ export async function createContractLiquidation(
     actualMoveout: Date;
     finalElectricity: Prisma.Decimal;
     finalWater: Prisma.Decimal;
-    finalElectricPhotoUrl: string | null;
-    finalWaterPhotoUrl: string | null;
+    finalElectricPhotoUrl: string;
+    finalWaterPhotoUrl: string;
     targetRoomStatus: string;
     deductions: Array<{ itemType: string; description: string; amount: Prisma.Decimal; evidenceUrl: string }>;
   },
@@ -296,6 +305,8 @@ export async function createContractLiquidation(
             quantity: new Prisma.Decimal(it.quantity.toFixed(3)),
             unitPrice: new Prisma.Decimal(it.unitPrice.toFixed(2)),
             amount: new Prisma.Decimal(it.amount.toFixed(2)),
+            reason: it.reason ?? null,
+            evidenceUrl: it.evidenceUrl ?? null,
           })),
         },
       },
@@ -311,7 +322,7 @@ export async function createContractLiquidation(
           previousValue: new Prisma.Decimal(calc.prevElec.toFixed(3)),
           currentValue: input.finalElectricity,
           unitPrice: contract.electricityRate,
-          photoUrl: input.finalElectricPhotoUrl ?? (contract.handoverRecord?.electricPhotoUrl ?? ''),
+          photoUrl: input.finalElectricPhotoUrl,
           recordedAt: now,
         },
         {
@@ -321,7 +332,7 @@ export async function createContractLiquidation(
           previousValue: new Prisma.Decimal(calc.prevWater.toFixed(3)),
           currentValue: input.finalWater,
           unitPrice: contract.waterRate,
-          photoUrl: input.finalWaterPhotoUrl ?? (contract.handoverRecord?.waterPhotoUrl ?? ''),
+          photoUrl: input.finalWaterPhotoUrl,
           recordedAt: now,
         },
       ],
@@ -374,8 +385,8 @@ export async function getContractLiquidation(actor: HoldActor, contractId: strin
   if (!scoped) throw contractNotFound();
   try {
     await syncAutoConfirmRefunds(new Date(), contractId);
-  } catch {
-    // Cô lập lỗi lazy-check khi đọc chi tiết thanh lý.
+  } catch (error) {
+    console.warn('[Liquidations] Lazy-check tự động xác nhận hoàn tiền thất bại:', error);
   }
   const liq = await findLiquidationByContractId(contractId);
   if (!liq) throw liquidationNotFound();
@@ -389,8 +400,8 @@ export async function updateDisputedLiquidation(
     actualMoveout: Date;
     finalElectricity: Prisma.Decimal;
     finalWater: Prisma.Decimal;
-    finalElectricPhotoUrl: string | null;
-    finalWaterPhotoUrl: string | null;
+    finalElectricPhotoUrl: string;
+    finalWaterPhotoUrl: string;
     targetRoomStatus: string;
     deductions: Array<{ itemType: string; description: string; amount: Prisma.Decimal; evidenceUrl: string }>;
   },
@@ -408,7 +419,7 @@ export async function updateDisputedLiquidation(
 
     const [repairs, prevReadings] = await Promise.all([
       findUnbilledTenantRepairTickets(tx, contract.roomId, liq.invoiceId),
-      findLatestMeterReadings(tx, contract.id),
+      findLatestMeterReadings(tx, contract.id, liq.invoiceId),
     ]);
     const calc = buildLiquidationInvoiceCalculation(contract, input, repairs, prevReadings);
     const now = new Date();
@@ -416,6 +427,31 @@ export async function updateDisputedLiquidation(
     const invoiceTotal = Math.max(0, calc.finalBalance);
 
     await tx.invoiceItem.deleteMany({ where: { invoiceId: liq.invoiceId } });
+    await tx.meterReading.deleteMany({ where: { invoiceId: liq.invoiceId } });
+    await tx.meterReading.createMany({
+      data: [
+        {
+          invoiceId: liq.invoiceId,
+          recordedById: landlordId,
+          meterType: 'ELECTRICITY',
+          previousValue: new Prisma.Decimal(calc.prevElec.toFixed(3)),
+          currentValue: input.finalElectricity,
+          unitPrice: contract.electricityRate,
+          photoUrl: input.finalElectricPhotoUrl,
+          recordedAt: now,
+        },
+        {
+          invoiceId: liq.invoiceId,
+          recordedById: landlordId,
+          meterType: 'WATER',
+          previousValue: new Prisma.Decimal(calc.prevWater.toFixed(3)),
+          currentValue: input.finalWater,
+          unitPrice: contract.waterRate,
+          photoUrl: input.finalWaterPhotoUrl,
+          recordedAt: now,
+        },
+      ],
+    });
     await tx.invoice.update({
       where: { id: liq.invoiceId },
       data: {
@@ -431,6 +467,8 @@ export async function updateDisputedLiquidation(
             quantity: new Prisma.Decimal(it.quantity.toFixed(3)),
             unitPrice: new Prisma.Decimal(it.unitPrice.toFixed(2)),
             amount: new Prisma.Decimal(it.amount.toFixed(2)),
+            reason: it.reason ?? null,
+            evidenceUrl: it.evidenceUrl ?? null,
           })),
         },
       },
@@ -709,6 +747,13 @@ export async function unilateralContractLiquidation(
         if (!canUnilateralFromExisting) {
           throw new ApiError(409, 'UNILATERAL_LIQUIDATION_NOT_ELIGIBLE', 'Chưa đủ điều kiện 5 ngày để đơn phương thanh lý');
         }
+        const balance = liquidation.finalBalance.toNumber();
+        await tx.invoice.update({
+          where: { id: liquidation.invoiceId },
+          data: balance > 0
+            ? { status: INVOICE_STATUS.ISSUED, issuedAt: now, dueAt: now }
+            : { status: INVOICE_STATUS.PAID, paidAt: now },
+        });
         liquidation = await tx.liquidation.update({
           where: { id: liquidation.id },
           data: {
@@ -720,21 +765,21 @@ export async function unilateralContractLiquidation(
           },
         });
       } else {
-        const hasOverdueFiveDays = contract.invoices.some(
+        const openInvoices = contract.invoices.filter((inv) =>
+          OPEN_DEBT_INVOICE_STATUSES.some((s) => s === inv.status),
+        );
+        const hasOverdueFiveDays = openInvoices.some(
           (inv) => inv.dueAt && calculateOverdueDays(inv.dueAt, now) >= BILLING_RULES.BAD_DEBT_OVERDUE_DAYS,
         );
-        const hasExpiredFiveDays = contract.status === CONTRACT_STATUS.EXPIRED
-          && calculateOverdueDays(contract.endDate, now) >= CONTRACT_LIFECYCLE_RULES.LIQUIDATION_RESPONSE_DAYS;
+        const hasExpiredFiveDays = calculateOverdueDays(contract.endDate, now) >= CONTRACT_LIFECYCLE_RULES.LIQUIDATION_RESPONSE_DAYS;
         if (!hasOverdueFiveDays && !hasExpiredFiveDays) {
           throw new ApiError(409, 'UNILATERAL_LIQUIDATION_NOT_ELIGIBLE', 'Chưa đủ điều kiện quá hạn 5 ngày để đơn phương thanh lý');
         }
 
-        const oldDebt = contract.invoices
-          .filter((inv) => OPEN_DEBT_INVOICE_STATUSES.some((s) => s === inv.status))
-          .reduce((sum, inv) => {
-            const due = inv.totalAmount.toNumber() + inv.lateFee.toNumber() - inv.paidAmount.toNumber();
-            return sum + Math.max(0, due);
-          }, 0);
+        const oldDebt = openInvoices.reduce((sum, inv) => {
+          const due = inv.totalAmount.toNumber() + inv.lateFee.toNumber() - inv.paidAmount.toNumber();
+          return sum + Math.max(0, due);
+        }, 0);
         const depositCredit = contract.depositCarried.gt(0)
           ? contract.depositCarried.toNumber()
           : contract.depositSnapshot.toNumber();
@@ -748,6 +793,8 @@ export async function unilateralContractLiquidation(
             oldDebt: new Prisma.Decimal(oldDebt.toFixed(2)),
             totalAmount: new Prisma.Decimal(Math.max(0, finalBalance).toFixed(2)),
             issuedAt: now,
+            dueAt: finalBalance > 0 ? now : null,
+            paidAt: finalBalance <= 0 ? now : null,
           },
         });
         liquidation = await tx.liquidation.create({
@@ -766,7 +813,15 @@ export async function unilateralContractLiquidation(
         });
       }
 
-      await closeContractAndReleaseRoom(tx, contract.id, contract.roomId, input.targetRoomStatus, now, liquidation.invoiceId);
+      await closeContractAndReleaseRoom(
+        tx,
+        contract.id,
+        contract.roomId,
+        input.targetRoomStatus,
+        now,
+        liquidation.invoiceId,
+        liquidation.finalBalance.toNumber() <= 0,
+      );
 
       if (liquidation.finalBalance.toNumber() > 0) {
         await tx.user.update({
@@ -836,5 +891,26 @@ export async function syncAutoConfirmRefunds(now = new Date(), contractId?: stri
 
 export async function listAdminBadDebts() {
   const users = await findAdminBadDebts();
-  return { items: users };
+  return {
+    items: users.map((u) => {
+      let totalOverdueDebt = 0;
+      let overdueInvoicesCount = 0;
+      for (const c of u.contracts) {
+        for (const inv of c.invoices) {
+          overdueInvoicesCount += 1;
+          const due = inv.totalAmount.toNumber() + inv.lateFee.toNumber() - inv.paidAmount.toNumber();
+          totalOverdueDebt += Math.max(0, due);
+        }
+      }
+      return {
+        id: u.id,
+        fullName: u.fullName,
+        email: u.email,
+        phone: u.phone,
+        hasBadDebt: u.hasBadDebt,
+        totalOverdueDebt: Number(totalOverdueDebt.toFixed(2)),
+        overdueInvoicesCount,
+      };
+    }),
+  };
 }

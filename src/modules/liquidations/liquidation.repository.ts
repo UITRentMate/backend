@@ -123,42 +123,6 @@ export function markRepairTicketsBilled(tx: Prisma.TransactionClient, ticketIds:
   });
 }
 
-export async function hasOpenComplaintForContract(
-  contractId: string,
-  client: Prisma.TransactionClient | typeof prisma = prisma,
-): Promise<boolean> {
-  const contract = await client.contract.findUnique({
-    where: { id: contractId },
-    select: {
-      roomId: true,
-      tenantId: true,
-      startDate: true,
-      activatedAt: true,
-      contractResidents: { select: { userId: true } },
-    },
-  });
-  if (!contract) return false;
-  const tenantPartyIds = [contract.tenantId, ...contract.contractResidents.map((r) => r.userId)];
-  const since = contract.activatedAt ?? contract.startDate;
-
-  const found = await client.complaint.findFirst({
-    where: {
-      status: { in: [...OPEN_COMPLAINT_STATUSES] },
-      OR: [
-        { contractId },
-        {
-          contractId: null,
-          targetRoomId: contract.roomId,
-          reporterId: { in: tenantPartyIds },
-          createdAt: { gte: since },
-        },
-      ],
-    },
-    select: { id: true },
-  });
-  return found !== null;
-}
-
 export function findLiquidationByContractId(contractId: string) {
   return prisma.liquidation.findUnique({
     where: { contractId },
@@ -209,6 +173,7 @@ export async function closeContractAndReleaseRoom(
   targetRoomStatus: string,
   now: Date,
   excludeInvoiceId?: string,
+  closeOldInvoices = true,
 ) {
   const contract = await tx.contract.update({
     where: { id: contractId },
@@ -228,43 +193,53 @@ export async function closeContractAndReleaseRoom(
     data: { status: TERMINATION_NOTICE_STATUS.COMPLETED },
   });
 
-  // Đóng các hóa đơn cũ đã gộp vào oldDebt của bảng thanh lý để tránh thu trùng & kẹt hasBadDebt.
-  const openOldInvoices = await tx.invoice.findMany({
-    where: {
-      contractId,
-      ...(excludeInvoiceId ? { id: { not: excludeInvoiceId } } : {}),
-      status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
-    },
-    select: { id: true, totalAmount: true, lateFee: true },
-  });
-  for (const inv of openOldInvoices) {
-    await tx.invoice.update({
-      where: { id: inv.id },
-      data: {
-        status: INVOICE_STATUS.PAID,
-        paidAmount: inv.totalAmount.add(inv.lateFee),
-        paidAt: now,
+  if (closeOldInvoices) {
+    // Đóng các hóa đơn cũ đã gộp vào oldDebt của bảng thanh lý để tránh thu trùng & kẹt hasBadDebt.
+    const openOldInvoices = await tx.invoice.findMany({
+      where: {
+        contractId,
+        ...(excludeInvoiceId ? { id: { not: excludeInvoiceId } } : {}),
+        status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
       },
+      select: { id: true, totalAmount: true, lateFee: true },
     });
-  }
-  const remainingOverdue = await tx.invoice.count({
-    where: { contract: { tenantId: contract.tenantId }, status: INVOICE_STATUS.OVERDUE },
-  });
-  if (remainingOverdue === 0) {
-    await tx.user.update({ where: { id: contract.tenantId }, data: { hasBadDebt: false } });
+    for (const inv of openOldInvoices) {
+      await tx.invoice.update({
+        where: { id: inv.id },
+        data: {
+          status: INVOICE_STATUS.PAID,
+          paidAmount: inv.totalAmount.add(inv.lateFee),
+          paidAt: now,
+        },
+      });
+    }
+    const remainingOverdue = await tx.invoice.count({
+      where: { contract: { tenantId: contract.tenantId }, status: INVOICE_STATUS.OVERDUE },
+    });
+    if (remainingOverdue === 0) {
+      await tx.user.update({ where: { id: contract.tenantId }, data: { hasBadDebt: false } });
+    }
   }
 }
 
-export async function findLatestMeterReadings(tx: Prisma.TransactionClient, contractId: string) {
+export async function findLatestMeterReadings(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  excludeInvoiceId?: string,
+) {
+  const baseWhere = {
+    invoice: { contractId },
+    ...(excludeInvoiceId ? { invoiceId: { not: excludeInvoiceId } } : {}),
+  };
   const [elec, water] = await Promise.all([
     tx.meterReading.findFirst({
-      where: { invoice: { contractId }, meterType: 'ELECTRICITY' },
-      orderBy: [{ recordedAt: 'desc' }],
+      where: { ...baseWhere, meterType: 'ELECTRICITY' },
+      orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
       select: { currentValue: true },
     }),
     tx.meterReading.findFirst({
-      where: { invoice: { contractId }, meterType: 'WATER' },
-      orderBy: [{ recordedAt: 'desc' }],
+      where: { ...baseWhere, meterType: 'WATER' },
+      orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
       select: { currentValue: true },
     }),
   ]);
@@ -284,12 +259,26 @@ export function findAdminBadDebts() {
       phone: true,
       hasBadDebt: true,
       contracts: {
-        where: { invoices: { some: { status: INVOICE_STATUS.OVERDUE } } },
+        where: {
+          invoices: {
+            some: {
+              OR: [
+                { status: INVOICE_STATUS.OVERDUE },
+                { invoiceType: INVOICE_TYPE.LIQUIDATION, status: INVOICE_STATUS.ISSUED },
+              ],
+            },
+          },
+        },
         select: {
           id: true,
           roomId: true,
           invoices: {
-            where: { status: INVOICE_STATUS.OVERDUE },
+            where: {
+              OR: [
+                { status: INVOICE_STATUS.OVERDUE },
+                { invoiceType: INVOICE_TYPE.LIQUIDATION, status: INVOICE_STATUS.ISSUED },
+              ],
+            },
             select: { id: true, totalAmount: true, paidAmount: true, lateFee: true, dueAt: true },
           },
         },
