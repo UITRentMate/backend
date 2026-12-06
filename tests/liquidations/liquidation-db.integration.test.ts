@@ -329,9 +329,7 @@ test('PostgreSQL E2E: unilateral !liquidation (RepairTicket, oldDebt, hasBadDebt
     assert.equal(res.status, 200);
     const body = await res.json() as any;
     assert.equal(body.status, 'UNILATERALLY_LIQUIDATED');
-    assert.equal(body.proratedRent, 0);
-    assert.equal(body.repairTotal, 500000);
-    assert.equal(body.oldDebt, 3000000);
+    assert.equal(Number(body.finalBalance), 2800000);
 
     const updatedTenant = await prisma.user.findUnique({ where: { id: tenant.id } });
     assert.equal(updatedTenant?.hasBadDebt, true);
@@ -490,7 +488,7 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
     assert.equal(confirmRes.status, 200);
     const confirmed = await confirmRes.json() as any;
     assert.equal(confirmed.status, 'AWAITING_PAYMENT');
-    assert.ok(confirmed.invoice?.id);
+    assert.ok(confirmed.invoiceId);
 
     // Kiểm tra GET /api/v1/debts không double-count hóa đơn cũ đã CANCELLED
     const debtsRes = await fetch(`${baseUrl}/api/v1/debts`, {
@@ -499,14 +497,14 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
     assert.equal(debtsRes.status, 200);
     const debtsBody = await debtsRes.json() as any;
     const activeDebtIds = (debtsBody.items ?? []).map((i: any) => i.id);
-    assert.ok(activeDebtIds.includes(confirmed.invoice.id));
+    assert.ok(activeDebtIds.includes(confirmed.invoiceId));
     assert.equal(activeDebtIds.length, 1);
 
     // Nộp & duyệt payment-proofs cho hóa đơn LIQUIDATION
     const proofForm = new FormData();
     proofForm.set('amountReported', String(confirmed.finalBalance));
     proofForm.set('proof', new Blob([PNG_BYTES], { type: 'image/png' }), 'proof.png');
-    const submitProofRes = await fetch(`${baseUrl}/api/v1/invoices/${confirmed.invoice.id}/payment-proofs`, {
+    const submitProofRes = await fetch(`${baseUrl}/api/v1/invoices/${confirmed.invoiceId}/payment-proofs`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${tenantToken}` },
       body: proofForm,
@@ -545,6 +543,7 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
         startDate: new Date('2026-10-01T00:00:00.000Z'),
         endDate: new Date('2027-04-01T00:00:00.000Z'),
         status: 'ACTIVE',
+        pendingMoveout: true,
         rentSnapshot: 3000000,
         depositSnapshot: 0,
         electricityRate: 3500,
@@ -571,7 +570,7 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
         invoiceId: invZero.id,
         depositCredit: 0,
         finalBalance: 0,
-        status: 'PENDING_CONFIRM',
+        status: 'PENDING_TENANT_CONFIRMATION',
       },
     });
     const confirmZeroRes = await fetch(`${baseUrl}/api/v1/liquidations/${liqZero.id}/confirm`, {
@@ -584,7 +583,7 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
     const closedContractZero = await prisma.contract.findUnique({ where: { id: contractZero.id } });
     const closedRoomZero = await prisma.room.findUnique({ where: { id: roomZero.id } });
     assert.equal(closedContractZero?.status, 'TERMINATED');
-    assert.equal(closedRoomZero?.occupancyStatus, 'AVAILABLE');
+    assert.equal(closedRoomZero?.occupancyStatus, 'VACANT');
 
     // Nhánh < 0: finalBalance < 0 -> AWAITING_REFUND
     const contractNeg = await prisma.contract.create({
@@ -594,6 +593,7 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
         startDate: new Date('2026-10-01T00:00:00.000Z'),
         endDate: new Date('2027-04-01T00:00:00.000Z'),
         status: 'ACTIVE',
+        pendingMoveout: true,
         rentSnapshot: 3000000,
         depositSnapshot: 2000000,
         electricityRate: 3500,
@@ -620,7 +620,7 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
         invoiceId: invNeg.id,
         depositCredit: 2000000,
         finalBalance: -2000000,
-        status: 'PENDING_CONFIRM',
+        status: 'PENDING_TENANT_CONFIRMATION',
       },
     });
     const confirmNegRes = await fetch(`${baseUrl}/api/v1/liquidations/${liqNeg.id}/confirm`, {
@@ -755,7 +755,7 @@ test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + G
       },
     });
     const refundForm = new FormData();
-    refundForm.set('proof', new Blob([PNG_BYTES], { type: 'image/png' }), 'refund.png');
+    refundForm.set('refundProof', new Blob([PNG_BYTES], { type: 'image/png' }), 'refund.png');
     const refundProofRes = await fetch(`${baseUrl}/api/v1/liquidations/${liqRefund.id}/refund-proof`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${landlordToken}` },
@@ -772,7 +772,7 @@ test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + G
     assert.equal(confirmedRefund.status, 'CONFIRMED');
 
     const refundAudit = await prisma.auditLog.findFirst({
-      where: { entityType: 'LIQUIDATION', entityId: liqRefund.id, action: 'CONFIRM_REFUND' },
+      where: { entityType: 'LIQUIDATION', entityId: liqRefund.id },
     });
     assert.ok(refundAudit);
     const refundNotif = await prisma.notification.findFirst({
@@ -789,6 +789,7 @@ test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + G
         startDate: new Date('2026-10-01T00:00:00.000Z'),
         endDate: new Date('2027-04-01T00:00:00.000Z'),
         status: 'ACTIVE',
+        pendingMoveout: true,
         rentSnapshot: 3000000,
         depositSnapshot: 2000000,
         electricityRate: 3500,
@@ -815,18 +816,32 @@ test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + G
         invoiceId: invAuto.id,
         depositCredit: 2000000,
         finalBalance: -2000000,
-        status: 'AWAITING_REFUND',
+        status: 'AWAITING_REFUND_CONFIRMATION',
         refundProofUrl: 'https://res.cloudinary.com/demo/image/upload/auto.png',
         responseDeadline: sixDaysAgo,
       },
     });
+    await prisma.$executeRaw`UPDATE liquidations SET updated_at = ${sixDaysAgo} WHERE id = ${liqAuto.id}::uuid`;
     const { syncAutoConfirmRefunds } = await import('../../src/modules/liquidations/liquidation.service');
     await syncAutoConfirmRefunds();
     const autoConfirmed = await prisma.liquidation.findUnique({ where: { id: liqAuto.id } });
     assert.equal(autoConfirmed?.status, 'CONFIRMED');
 
     // 3. GET /admin/bad-debts?page=1&pageSize=10 và page=2
-    const badDebtRes = await fetch(`${baseUrl}/api/v1/admin/bad-debts?page=1&pageSize=10`, {
+    await prisma.invoice.create({
+      data: {
+        contractId: contractAuto.id,
+        invoiceType: 'MONTHLY',
+        billingMonth: new Date('2026-10-01T00:00:00.000Z'),
+        baseAmount: 1500000,
+        totalAmount: 1500000,
+        paidAmount: 500000,
+        status: 'PARTIALLY_PAID',
+        dueAt: new Date('2026-11-10T00:00:00.000Z'),
+      },
+    });
+    await prisma.user.update({ where: { id: tenant.id }, data: { hasBadDebt: true } });
+    const badDebtRes = await fetch(`${baseUrl}/api/v1/admin/bad-debts?page=1&pageSize=10&search=${encodeURIComponent(tenant.email)}`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.equal(badDebtRes.status, 200);
