@@ -1,0 +1,518 @@
+openapi: 3.1.0
+info:
+  title: RentMate API — Trả phòng & Thanh lý hợp đồng (BE-P4-07 / Issue #57)
+  version: 1.0.0
+servers:
+  - url: http://localhost:5000
+paths:
+  /api/v1/contracts/{contractId}/termination-notices:
+    post:
+      tags: [Termination & Liquidation]
+      summary: Gửi thông báo trả phòng
+      operationId: createTerminationNotice
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ContractId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plannedMoveout]
+              additionalProperties: false
+              properties:
+                plannedMoveout: { type: string, format: date }
+                reason: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '201':
+          description: Đã tạo thông báo trả phòng
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TerminationNotice' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_CONTRACT_STATUS hoặc ACTIVE_TERMINATION_NOTICE_EXISTS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+    get:
+      tags: [Termination & Liquidation]
+      summary: Danh sách thông báo trả phòng
+      operationId: listTerminationNotices
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ContractId' }]
+      responses:
+        '200':
+          description: Danh sách thông báo trả phòng
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/TerminationNotice' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/contracts/{contractId}/liquidations:
+    post:
+      tags: [Termination & Liquidation]
+      summary: Chốt trả phòng & lập bảng thanh lý
+      operationId: createLiquidation
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ContractId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LiquidationInput' }
+      responses:
+        '201':
+          description: Đã lập bảng thanh lý PENDING_TENANT_CONFIRMATION
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_CONTRACT_STATUS hoặc LIQUIDATION_ALREADY_EXISTS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '422':
+          description: INVALID_METER_READING
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/contracts/{contractId}/liquidation:
+    get:
+      tags: [Termination & Liquidation]
+      summary: Chi tiết bảng thanh lý hợp đồng
+      operationId: getContractLiquidation
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ContractId' }]
+      responses:
+        '200':
+          description: Chi tiết bảng thanh lý
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND hoặc LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/liquidations/{liquidationId}:
+    put:
+      tags: [Termination & Liquidation]
+      summary: Chỉnh sửa bảng thanh lý đang DISPUTED
+      operationId: updateDisputedLiquidation
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/LiquidationId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LiquidationInput' }
+      responses:
+        '200':
+          description: Đã cập nhật và đưa về PENDING_TENANT_CONFIRMATION
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '422':
+          description: INVALID_METER_READING
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/liquidations/{liquidationId}/confirm:
+    patch:
+      tags: [Termination & Liquidation]
+      summary: Người thuê đồng ý bảng thanh lý
+      operationId: confirmLiquidation
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/LiquidationId' }]
+      responses:
+        '200':
+          description: CONFIRMED / AWAITING_PAYMENT / AWAITING_REFUND
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/liquidations/{liquidationId}/dispute:
+    patch:
+      tags: [Termination & Liquidation]
+      summary: Người thuê tranh chấp bảng thanh lý
+      operationId: disputeLiquidation
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/LiquidationId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [disputeReason]
+              additionalProperties: false
+              properties:
+                disputeReason: { type: string, minLength: 10, maxLength: 1000 }
+                disputeEvidenceUrl: { type: string, format: uri }
+      responses:
+        '200':
+          description: Đã chuyển sang DISPUTED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/liquidations/{liquidationId}/refund-proof:
+    post:
+      tags: [Termination & Liquidation]
+      summary: Chủ trọ tải ảnh hoàn tiền cọc thừa
+      operationId: uploadLiquidationRefundProof
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/LiquidationId' }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [refundProof]
+              properties:
+                refundProof: { type: string, format: binary }
+      responses:
+        '200':
+          description: Đã chuyển sang AWAITING_REFUND_CONFIRMATION
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '413':
+          description: FILE_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '502':
+          description: CLOUDINARY_UPLOAD_FAILED
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/liquidations/{liquidationId}/confirm-refund:
+    patch:
+      tags: [Termination & Liquidation]
+      summary: Người thuê xác nhận đã nhận tiền hoàn cọc
+      operationId: confirmLiquidationRefund
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/LiquidationId' }]
+      responses:
+        '200':
+          description: CONFIRMED và đóng hợp đồng
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS hoặc OPEN_COMPLAINT_BLOCKS_LIQUIDATION
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/contracts/{contractId}/unilateral-liquidation:
+    post:
+      tags: [Termination & Liquidation]
+      summary: Đơn phương thanh lý hợp đồng sau 5 ngày
+      operationId: unilateralContractLiquidation
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ContractId' }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [unilateralReason, inspectionPhoto]
+              properties:
+                unilateralReason: { type: string, minLength: 10, maxLength: 1000 }
+                targetRoomStatus: { type: string, enum: [VACANT, MAINTENANCE], default: VACANT }
+                inspectionPhoto: { type: string, format: binary }
+      responses:
+        '200':
+          description: Đã đơn phương thanh lý UNILATERALLY_LIQUIDATED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_CONTRACT_STATUS, OPEN_COMPLAINT_BLOCKS_LIQUIDATION hoặc UNILATERAL_LIQUIDATION_NOT_ELIGIBLE
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '413':
+          description: FILE_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '502':
+          description: CLOUDINARY_UPLOAD_FAILED
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+  /api/v1/admin/bad-debts:
+    get:
+      tags: [Termination & Liquidation]
+      summary: Danh sách người thuê có nợ xấu (ADMIN)
+      operationId: listAdminBadDebts
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Danh sách tài khoản có hasBadDebt = true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminBadDebtsResponse' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+components:
+  parameters:
+    ContractId:
+      name: contractId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    LiquidationId:
+      name: liquidationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    TerminationNotice:
+      type: object
+      required: [id, contractId, requestedById, noticeDate, plannedMoveout, reason, isShortNotice, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        contractId: { type: string, format: uuid }
+        requestedById: { type: string, format: uuid }
+        noticeDate: { type: string, format: date }
+        plannedMoveout: { type: string, format: date }
+        reason: { type: [string, "null"] }
+        isShortNotice: { type: boolean }
+        status: { type: string, enum: [PENDING, ACKNOWLEDGED, COMPLETED, CANCELLED] }
+        createdAt: { type: string, format: date-time }
+    LiquidationInput:
+      type: object
+      required: [actualMoveout, finalElectricity, finalWater, finalElectricPhotoUrl, finalWaterPhotoUrl]
+      additionalProperties: false
+      properties:
+        actualMoveout: { type: string, format: date }
+        finalElectricity: { type: number, minimum: 0 }
+        finalWater: { type: number, minimum: 0 }
+        finalElectricPhotoUrl: { type: string, format: uri }
+        finalWaterPhotoUrl: { type: string, format: uri }
+        targetRoomStatus: { type: string, enum: [VACANT, MAINTENANCE], default: VACANT }
+        deductions:
+          type: array
+          items:
+            type: object
+            required: [description, amount, evidenceUrl]
+            additionalProperties: false
+            properties:
+              itemType: { type: string, enum: [DAMAGE, PENALTY], default: DAMAGE }
+              description: { type: string, minLength: 3, maxLength: 500 }
+              amount: { type: number, exclusiveMinimum: 0 }
+              evidenceUrl: { type: string, format: uri }
+    Liquidation:
+      type: object
+      required: [id, contractId, invoiceId, actualMoveout, depositCredit, finalBalance, status, targetRoomStatus, responseDeadline, inspectionUrl, unilateralReason, refundProofUrl, refundConfirmedAt, disputeReason, disputeEvidenceUrl, finalizedAt, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        contractId: { type: string, format: uuid }
+        invoiceId: { type: string, format: uuid }
+        actualMoveout: { type: [string, "null"], format: date }
+        depositCredit: { type: number }
+        finalBalance: { type: number }
+        status: { type: string, enum: [PENDING_TENANT_CONFIRMATION, DISPUTED, AWAITING_PAYMENT, AWAITING_REFUND, AWAITING_REFUND_CONFIRMATION, CONFIRMED, UNILATERALLY_LIQUIDATED] }
+        targetRoomStatus: { type: string, enum: [VACANT, MAINTENANCE] }
+        responseDeadline: { type: [string, "null"], format: date-time }
+        inspectionUrl: { type: [string, "null"], format: uri }
+        unilateralReason: { type: [string, "null"] }
+        refundProofUrl: { type: [string, "null"], format: uri }
+        refundConfirmedAt: { type: [string, "null"], format: date-time }
+        disputeReason: { type: [string, "null"] }
+        disputeEvidenceUrl: { type: [string, "null"], format: uri }
+        finalizedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        invoice:
+          type: [object, "null"]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string }
+            baseAmount: { type: number }
+            oldDebt: { type: number }
+            totalAmount: { type: number }
+            paidAmount: { type: number }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  itemType: { type: string }
+                  description: { type: string }
+                  quantity: { type: number }
+                  unitPrice: { type: number }
+                  amount: { type: number }
+                  reason: { type: [string, "null"] }
+                  evidenceUrl: { type: [string, "null"] }
+    AdminBadDebtItem:
+      type: object
+      required: [id, fullName, email, phone, hasBadDebt, totalOverdueDebt, overdueInvoicesCount]
+      properties:
+        id: { type: string, format: uuid }
+        fullName: { type: string }
+        email: { type: string, format: email }
+        phone: { type: [string, "null"] }
+        hasBadDebt: { type: boolean }
+        totalOverdueDebt: { type: number }
+        overdueInvoicesCount: { type: integer }
+    AdminBadDebtsResponse:
+      type: object
+      required: [items, page, pageSize, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminBadDebtItem' }
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalItems: { type: integer }
+        totalPages: { type: integer }

@@ -1,0 +1,377 @@
+import type { Prisma } from '@prisma/client';
+
+import { INVOICE_STATUS, INVOICE_TYPE, OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
+import {
+  AUDIT_ACTION, AUDIT_ENTITY_TYPE, OPEN_COMPLAINT_STATUSES,
+} from '../../common/constants/admin-complaint.constants';
+import {
+  ACTIVE_TERMINATION_NOTICE_STATUSES, LIQUIDATION_STATUS, TERMINATION_NOTICE_STATUS,
+} from '../../common/constants/contract-lifecycle.constants';
+import { CONTRACT_STATUS, REPAIR_TICKET_STATUS } from '../../common/constants/phase3-status';
+import { recordAuditLog } from '../../common/utils/audit-log.util';
+import { prisma } from '../../infrastructure/database/prisma';
+import type { HoldActor } from '../contracts/contract.repository';
+
+export type TerminationNoticeRow = NonNullable<Awaited<ReturnType<typeof findTerminationNoticeById>>>;
+export type LiquidationRow = NonNullable<Awaited<ReturnType<typeof findLiquidationById>>>;
+
+export function findTerminationNoticeById(id: string) {
+  return prisma.terminationNotice.findUnique({ where: { id } });
+}
+
+export function findLiquidationById(id: string) {
+  return prisma.liquidation.findUnique({
+    where: { id },
+    include: {
+      invoice: { include: { items: true } },
+    },
+  });
+}
+
+export function findContractScopeWithCoResident(contractId: string, actor: HoldActor) {
+  return prisma.contract.findFirst({
+    where: {
+      id: contractId,
+      ...(actor.role === 'LANDLORD'
+        ? { room: { property: { landlordId: actor.id } } }
+        : {
+            OR: [
+              { tenantId: actor.id },
+              { contractResidents: { some: { userId: actor.id, leftAt: null } } },
+            ],
+          }),
+    },
+    select: { id: true, roomId: true },
+  });
+}
+
+export function findTerminationNotices(contractId: string) {
+  return prisma.terminationNotice.findMany({
+    where: { contractId },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
+}
+
+export function findContractForTerminationTx(tx: Prisma.TransactionClient, contractId: string) {
+  return tx.contract.findUnique({
+    where: { id: contractId },
+    include: {
+      room: { select: { id: true, property: { select: { landlordId: true } } } },
+      handoverRecord: true,
+      contractServiceFees: { select: { feeName: true, monthlyAmount: true } },
+      contractResidents: { select: { userId: true } },
+      terminationNotices: {
+        where: { status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
+        select: { id: true },
+        take: 1,
+      },
+      invoices: {
+        where: { status: { not: INVOICE_STATUS.CANCELLED } },
+        select: {
+          id: true,
+          invoiceType: true,
+          billingMonth: true,
+          status: true,
+          totalAmount: true,
+          paidAmount: true,
+          lateFee: true,
+          dueAt: true,
+        },
+      },
+      liquidation: true,
+    },
+  });
+}
+
+export function createTerminationNotice(
+  tx: Prisma.TransactionClient,
+  data: {
+    contractId: string;
+    requestedById: string;
+    noticeDate: Date;
+    plannedMoveout: Date;
+    reason: string | null;
+    isShortNotice: boolean;
+  },
+) {
+  return tx.terminationNotice.create({
+    data: { ...data, status: TERMINATION_NOTICE_STATUS.PENDING },
+  });
+}
+
+export function findUnbilledTenantRepairTickets(
+  tx: Prisma.TransactionClient,
+  roomId: string,
+  existingInvoiceId?: string,
+) {
+  return tx.repairTicket.findMany({
+    where: {
+      roomId,
+      costBearer: 'TENANT',
+      status: REPAIR_TICKET_STATUS.CLOSED,
+      repairCost: { gt: 0 },
+      ...(existingInvoiceId
+        ? { OR: [{ billedInvoiceId: null }, { billedInvoiceId: existingInvoiceId }] }
+        : { billedInvoiceId: null }),
+    },
+    select: { id: true, title: true, repairCost: true },
+  });
+}
+
+export function markRepairTicketsBilled(tx: Prisma.TransactionClient, ticketIds: string[], invoiceId: string) {
+  if (ticketIds.length === 0) return Promise.resolve({ count: 0 });
+  return tx.repairTicket.updateMany({
+    where: { id: { in: ticketIds } },
+    data: { billedInvoiceId: invoiceId },
+  });
+}
+
+export function findLiquidationByContractId(contractId: string) {
+  return prisma.liquidation.findUnique({
+    where: { contractId },
+    include: { invoice: { include: { items: true } } },
+  });
+}
+
+export function findLiquidationScopeForActor(liquidationId: string, actor: HoldActor) {
+  return prisma.liquidation.findFirst({
+    where: {
+      id: liquidationId,
+      contract: actor.role === 'LANDLORD'
+        ? { room: { property: { landlordId: actor.id } } }
+        : { tenantId: actor.id },
+    },
+    select: { id: true, contractId: true, contract: { select: { roomId: true, tenantId: true } } },
+  });
+}
+
+export function findLiquidationForActorTx(
+  tx: Prisma.TransactionClient,
+  liquidationId: string,
+  actor: HoldActor,
+) {
+  return tx.liquidation.findFirst({
+    where: {
+      id: liquidationId,
+      contract: actor.role === 'LANDLORD'
+        ? { room: { property: { landlordId: actor.id } } }
+        : { tenantId: actor.id },
+    },
+    include: {
+      contract: {
+        include: {
+          room: { select: { id: true, property: { select: { landlordId: true } } } },
+          contractServiceFees: { select: { feeName: true, monthlyAmount: true } },
+        },
+      },
+      invoice: true,
+    },
+  });
+}
+
+export async function closeContractAndReleaseRoom(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  roomId: string,
+  targetRoomStatus: string,
+  now: Date,
+  excludeInvoiceId?: string,
+  closeOldInvoices = true,
+  actorId?: string,
+) {
+  const contract = await tx.contract.update({
+    where: { id: contractId },
+    data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
+    select: { tenantId: true },
+  });
+  await tx.contractResident.updateMany({
+    where: { contractId, leftAt: null },
+    data: { leftAt: now },
+  });
+  await tx.room.update({
+    where: { id: roomId },
+    data: { occupancyStatus: targetRoomStatus },
+  });
+  await tx.terminationNotice.updateMany({
+    where: { contractId, status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
+    data: { status: TERMINATION_NOTICE_STATUS.COMPLETED },
+  });
+
+  if (closeOldInvoices) {
+    // Đóng các hóa đơn cũ đã gộp vào oldDebt của bảng thanh lý để tránh thu trùng & kẹt hasBadDebt.
+    const openOldInvoices = await tx.invoice.findMany({
+      where: {
+        contractId,
+        ...(excludeInvoiceId ? { id: { not: excludeInvoiceId } } : {}),
+        status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
+      },
+      select: { id: true, totalAmount: true, lateFee: true },
+    });
+    for (const inv of openOldInvoices) {
+      await tx.invoice.update({
+        where: { id: inv.id },
+        data: {
+          status: INVOICE_STATUS.PAID,
+          paidAmount: inv.totalAmount.add(inv.lateFee),
+          paidAt: now,
+        },
+      });
+      await recordAuditLog(tx, {
+        actorId: actorId ?? null,
+        entityType: AUDIT_ENTITY_TYPE.INVOICE,
+        entityId: inv.id,
+        action: 'INVOICE_PAID',
+        newData: {
+          status: INVOICE_STATUS.PAID,
+          closedByLiquidationContractId: contractId,
+        },
+      });
+    }
+    const remainingOverdue = await tx.invoice.count({
+      where: { contract: { tenantId: contract.tenantId }, status: INVOICE_STATUS.OVERDUE },
+    });
+    if (remainingOverdue === 0) {
+      await tx.user.update({ where: { id: contract.tenantId }, data: { hasBadDebt: false } });
+    }
+  }
+}
+
+export async function cancelMergedOldInvoices(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  excludeInvoiceId: string,
+  actorId: string,
+) {
+  const openOldInvoices = await tx.invoice.findMany({
+    where: {
+      contractId,
+      id: { not: excludeInvoiceId },
+      status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
+    },
+    select: { id: true, status: true },
+  });
+  for (const inv of openOldInvoices) {
+    await tx.invoice.update({
+      where: { id: inv.id },
+      data: { status: INVOICE_STATUS.CANCELLED },
+    });
+    await recordAuditLog(tx, {
+      actorId,
+      entityType: AUDIT_ENTITY_TYPE.INVOICE,
+      entityId: inv.id,
+      action: AUDIT_ACTION.INVOICE_CANCELLED,
+      oldData: { status: inv.status },
+      newData: {
+        status: INVOICE_STATUS.CANCELLED,
+        mergedIntoLiquidationInvoiceId: excludeInvoiceId,
+      },
+    });
+  }
+}
+
+export async function findLatestMeterReadings(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  excludeInvoiceId?: string,
+) {
+  const baseWhere = {
+    invoice: { contractId },
+    ...(excludeInvoiceId ? { invoiceId: { not: excludeInvoiceId } } : {}),
+  };
+  const [elec, water] = await Promise.all([
+    tx.meterReading.findFirst({
+      where: { ...baseWhere, meterType: 'ELECTRICITY' },
+      orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
+      select: { currentValue: true },
+    }),
+    tx.meterReading.findFirst({
+      where: { ...baseWhere, meterType: 'WATER' },
+      orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
+      select: { currentValue: true },
+    }),
+  ]);
+  return {
+    electricity: elec ? elec.currentValue.toNumber() : null,
+    water: water ? water.currentValue.toNumber() : null,
+  };
+}
+
+export async function findAdminBadDebts(page: number, pageSize: number) {
+  const skip = (page - 1) * pageSize;
+  const where = { hasBadDebt: true };
+  const [totalItems, items] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.findMany({
+      where,
+      skip,
+      take: pageSize,
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        hasBadDebt: true,
+        contracts: {
+          where: {
+            invoices: {
+              some: {
+                OR: [
+                  { status: INVOICE_STATUS.OVERDUE },
+                  {
+                    invoiceType: INVOICE_TYPE.LIQUIDATION,
+                    status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                  },
+                  {
+                    status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                    dueAt: { lt: new Date() },
+                  },
+                ],
+              },
+            },
+          },
+          select: {
+            id: true,
+            roomId: true,
+            invoices: {
+              where: {
+                OR: [
+                  { status: INVOICE_STATUS.OVERDUE },
+                  {
+                    invoiceType: INVOICE_TYPE.LIQUIDATION,
+                    status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                  },
+                  {
+                    status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                    dueAt: { lt: new Date() },
+                  },
+                ],
+              },
+              select: {
+                id: true,
+                invoiceType: true,
+                totalAmount: true,
+                paidAmount: true,
+                lateFee: true,
+                dueAt: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+  ]);
+  return { totalItems, items };
+}
+
+export function findOverdueRefundConfirmations(cutoff: Date, contractId?: string) {
+  return prisma.liquidation.findMany({
+    where: {
+      ...(contractId ? { contractId } : {}),
+      status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
+      updatedAt: { lte: cutoff },
+    },
+    select: { id: true, contractId: true, contract: { select: { roomId: true, tenantId: true } } },
+    take: contractId ? 1 : 100,
+  });
+}
