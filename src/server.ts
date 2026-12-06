@@ -3,6 +3,7 @@ import { PORT } from './config/env';
 import {
   registerContractHoldExpiryJob,
   registerContractLifecycleExpiryJob,
+  registerOverdueInvoiceSyncJob,
   registerRepairTicketAutoCloseJob,
   startPhase3Timers,
   stopPhase3Timers,
@@ -11,6 +12,7 @@ import {
 registerRepairTicketAutoCloseJob();
 registerContractHoldExpiryJob();
 registerContractLifecycleExpiryJob();
+registerOverdueInvoiceSyncJob();
 const server = app.listen(PORT, () => {
   startPhase3Timers();
   console.log(`RentMate Backend server running on http://localhost:${PORT}`);
