@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { ApiError } from '../../common/errors/api-error';
 import {
+  calendarDateToDayIndex,
+  isValidCalendarDate,
+} from './admin-dashboard.helpers';
+import {
   DASHBOARD_TREND_PERIODS,
   MAX_DATE_RANGE_DAYS,
   MAX_LOCATION_KEYWORD_LENGTH,
@@ -9,21 +13,6 @@ import {
 } from './admin-dashboard.types';
 
 const CALENDAR_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-function isValidCalendarDate(dateStr: string): boolean {
-  if (!CALENDAR_DATE_REGEX.test(dateStr)) {
-    return false;
-  }
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const utc = new Date(Date.UTC(y, m - 1, d));
-  return utc.getUTCFullYear() === y && utc.getUTCMonth() === m - 1 && utc.getUTCDate() === d;
-}
-
-function calendarDateToDayIndex(dateStr: string): number {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  return Math.floor(Date.UTC(y, m - 1, d) / MS_PER_DAY);
-}
 
 function toFieldErrors(error: z.ZodError): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
