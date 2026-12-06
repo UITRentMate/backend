@@ -77,6 +77,9 @@ function validateDateRangePair(
   }
 
   if (data.from !== undefined && data.to !== undefined) {
+    if (!isValidCalendarDate(data.from) || !isValidCalendarDate(data.to)) {
+      return;
+    }
     const fromIndex = calendarDateToDayIndex(data.from);
     const toIndex = calendarDateToDayIndex(data.to);
     if (fromIndex > toIndex) {

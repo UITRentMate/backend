@@ -648,6 +648,22 @@ describe(
         true,
       );
 
+      const underscoreOnlyTrendsRes = await fetch(
+        `${baseUrl}/api/v1/admin/dashboard/trends?locationKeyword=${encodeURIComponent('_')}`,
+        { headers: authHeader(adminCaller.id) },
+      );
+      assert.equal(underscoreOnlyTrendsRes.status, 200);
+      const underscoreOnlyTrends =
+        (await underscoreOnlyTrendsRes.json()) as AdminDashboardTrendsResponseDTO;
+      assert.equal(
+        underscoreOnlyTrends.occupancyByArea.some((item) => item.propertyId === activeProp.id),
+        false,
+      );
+      assert.equal(
+        underscoreOnlyTrends.occupancyByArea.some((item) => item.propertyId === specialProp.id),
+        true,
+      );
+
       const exactSpecialRes = await fetch(
         `${baseUrl}/api/v1/admin/dashboard?locationKeyword=${encodeURIComponent(specialPercentTag)}`,
         { headers: authHeader(adminCaller.id) },

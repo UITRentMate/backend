@@ -99,6 +99,18 @@ describe('Admin Dashboard Validation', () => {
           'to',
         );
       }
+
+      assert.throws(
+        () => validateAdminDashboardOverviewQuery({ from: '2026-02-30', to: '2026-02-28' }),
+        (error: unknown) => {
+          assert.ok(error instanceof ApiError);
+          assert.equal(error.statusCode, 400);
+          assert.equal(error.code, 'VALIDATION_ERROR');
+          assert.deepEqual(error.errors?.from, ['Ngày bắt đầu (from) không phải ngày lịch hợp lệ']);
+          assert.equal(error.errors?.to, undefined);
+          return true;
+        },
+      );
     });
 
     test('rejects empty strings and whitespace-only locationKeyword', () => {
