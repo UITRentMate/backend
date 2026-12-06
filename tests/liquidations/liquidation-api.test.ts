@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, test } from 'node:test';
+
+import { app } from '../../src/app';
+import { prisma } from '../../src/infrastructure/database/prisma';
+import { signAccessToken } from '../../src/modules/auth/auth.security';
+
+const undo: Array<() => void> = [];
+afterEach(() => {
+  while (undo.length) undo.pop()!();
+});
+
+function stub(target: any, key: string, impl: (...args: any[]) => any) {
+  const original = target[key];
+  target[key] = impl;
+  undo.push(() => {
+    target[key] = original;
+  });
+}
+
+async function withTestServer(work: (base: string) => Promise<void>) {
+  process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
+  const server = createServer(app).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    await work(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+function authHeader(userId: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${signAccessToken(userId)}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+const landlordId = '550e8400-e29b-41d4-a716-446655440401';
+const contractId = '550e8400-e29b-41d4-a716-446655440402';
+
+test('POST /liquidations chặn khoản khấu trừ thiếu ảnh bằng chứng hoặc lý do (400 BR-14)', async () => {
+  stub(prisma.user, 'findUnique', async () => ({
+    id: landlordId,
+    role: 'LANDLORD',
+    accountStatus: 'ACTIVE',
+    fullName: 'Landlord',
+  }));
+
+  await withTestServer(async (base) => {
+    const res = await fetch(`${base}/contracts/${contractId}/liquidations`, {
+      method: 'POST',
+      headers: authHeader(landlordId),
+      body: JSON.stringify({
+        actualMoveout: '2026-12-15',
+        finalElectricity: 200,
+        finalWater: 50,
+        deductions: [{ description: 'Vỡ kính', amount: 300000 }],
+      }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).code, 'VALIDATION_ERROR');
+  });
+});
