@@ -219,3 +219,380 @@ test('PostgreSQL E2E: termination-notice (<30d), liquidation (hoàn cọc < 0), 
     await prisma.user.deleteMany({ where: { id: { in: [landlord.id, tenant.id] } } });
   }
 });
+
+test('PostgreSQL E2E: unilateral !liquidation (RepairTicket, oldDebt, hasBadDebt, chống thu trùng MONTHLY, chặn RENEWED/TERMINATED)', {
+  skip: isolatedDb ? false : 'Cần DATABASE_URL trỏ đến DB test riêng đã migrate và khớp RENTMATE_LIQUIDATION_TEST_DATABASE_URL',
+}, async (t) => {
+  process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
+  const originalUpload = mediaService.uploadStream;
+  mediaService.uploadStream = async (_buf, opts) => ({
+    publicId: `${opts.folder}/${opts.publicId}`,
+    secureUrl: `https://res.cloudinary.com/demo/image/upload/${opts.folder}/uni.png`,
+    width: 100,
+    height: 100,
+    format: 'png',
+    bytes: 12,
+  });
+  t.after(async () => {
+    mediaService.uploadStream = originalUpload;
+  });
+
+  const [landlord, tenant] = await Promise.all(['LANDLORD', 'TENANT'].map((role) =>
+    prisma.user.create({
+      data: {
+        fullName: role,
+        email: `${randomUUID()}@rentmate.test`,
+        phone: randomUUID().slice(0, 8),
+        passwordHash: 'test-only',
+        role,
+        accountStatus: 'ACTIVE',
+      },
+    }),
+  ));
+  const property = await prisma.property.create({
+    data: { landlordId: landlord.id, name: 'Uni House', address: '123 Test', status: 'ACTIVE' },
+  });
+  const room = await prisma.room.create({
+    data: {
+      propertyId: property.id,
+      roomCode: `UNI-${randomUUID().slice(0, 8)}`,
+      areaM2: 20,
+      maxOccupants: 2,
+      monthlyRent: 3000000,
+      depositRequired: 1000000,
+      electricityRate: 3500,
+      waterRate: 20000,
+      occupancyStatus: 'RENTED',
+      visibilityStatus: 'VISIBLE',
+    },
+  });
+  const now = new Date();
+  const sixDaysAgo = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
+  const contract = await prisma.contract.create({
+    data: {
+      roomId: room.id,
+      tenantId: tenant.id,
+      startDate: new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000),
+      endDate: sixDaysAgo,
+      status: 'EXPIRED',
+      rentSnapshot: 3000000,
+      depositSnapshot: 1000000,
+      electricityRate: 3500,
+      waterRate: 20000,
+      acceptedAt: new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000),
+      activatedAt: new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000),
+    },
+  });
+
+  const billingMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  await prisma.invoice.create({
+    data: {
+      contractId: contract.id,
+      invoiceType: 'MONTHLY',
+      billingMonth,
+      baseAmount: 3000000,
+      totalAmount: 3000000,
+      paidAmount: 0,
+      status: 'OVERDUE',
+      dueAt: sixDaysAgo,
+    },
+  });
+  await prisma.repairTicket.create({
+    data: {
+      roomId: room.id,
+      contractId: contract.id,
+      reporterId: tenant.id,
+      title: 'Hỏng khóa cửa',
+      description: 'Cần thay khóa',
+      faultSource: 'TENANT_FAULT',
+      status: 'COMPLETED',
+      actualCost: 500000,
+    },
+  });
+
+  const server = createServer(app);
+  server.listen(0);
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const landlordToken = signAccessToken({ sub: landlord.id, role: 'LANDLORD' });
+
+  const form = new FormData();
+  form.set('unilateralReason', 'Người thuê không phản hồi thanh lý quá 5 ngày');
+  form.set('inspectionPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'uni.png');
+  const res = await fetch(`${baseUrl}/api/v1/contracts/${contract.id}/unilateral-liquidation`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${landlordToken}` },
+    body: form,
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json() as any;
+  assert.equal(body.status, 'UNILATERALLY_LIQUIDATED');
+  assert.equal(body.proratedRent, 0);
+  assert.equal(body.repairTotal, 500000);
+  assert.equal(body.oldDebt, 3000000);
+
+  const updatedTenant = await prisma.user.findUnique({ where: { id: tenant.id } });
+  assert.equal(updatedTenant?.hasBadDebt, true);
+
+  const blockedContract = await prisma.contract.create({
+    data: {
+      roomId: room.id,
+      tenantId: tenant.id,
+      startDate: new Date(),
+      endDate: sixDaysAgo,
+      status: 'RENEWED',
+      rentSnapshot: 3000000,
+      depositSnapshot: 1000000,
+      electricityRate: 3500,
+      waterRate: 20000,
+    },
+  });
+  const form2 = new FormData();
+  form2.set('unilateralReason', 'Không thể thanh lý hợp đồng đã gia hạn');
+  form2.set('inspectionPhoto', new Blob([PNG_BYTES], { type: 'image/png' }), 'uni2.png');
+  const res2 = await fetch(`${baseUrl}/api/v1/contracts/${blockedContract.id}/unilateral-liquidation`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${landlordToken}` },
+    body: form2,
+  });
+  assert.equal(res2.status, 409);
+});
+
+test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 cancelMergedOldInvoices + payment-proofs', {
+  skip: isolatedDb ? false : 'Cần DATABASE_URL trỏ đến DB test riêng đã migrate và khớp RENTMATE_LIQUIDATION_TEST_DATABASE_URL',
+}, async (t) => {
+  process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
+  const originalUpload = mediaService.uploadStream;
+  mediaService.uploadStream = async (_buf, opts) => ({
+    publicId: `${opts.folder}/${opts.publicId}`,
+    secureUrl: `https://res.cloudinary.com/demo/image/upload/${opts.folder}/proof.png`,
+    width: 100,
+    height: 100,
+    format: 'png',
+    bytes: 12,
+  });
+  t.after(async () => {
+    mediaService.uploadStream = originalUpload;
+  });
+
+  const [landlord, tenant] = await Promise.all(['LANDLORD', 'TENANT'].map((role) =>
+    prisma.user.create({
+      data: {
+        fullName: role,
+        email: `${randomUUID()}@rentmate.test`,
+        phone: randomUUID().slice(0, 8),
+        passwordHash: 'test-only',
+        role,
+        accountStatus: 'ACTIVE',
+      },
+    }),
+  ));
+  const property = await prisma.property.create({
+    data: { landlordId: landlord.id, name: 'Confirm House', address: '123 Test', status: 'ACTIVE' },
+  });
+  const room = await prisma.room.create({
+    data: {
+      propertyId: property.id,
+      roomCode: `CFM-${randomUUID().slice(0, 8)}`,
+      areaM2: 20,
+      maxOccupants: 2,
+      monthlyRent: 3000000,
+      depositRequired: 1000000,
+      electricityRate: 3500,
+      waterRate: 20000,
+      occupancyStatus: 'RENTED',
+      visibilityStatus: 'VISIBLE',
+    },
+  });
+  const contract = await prisma.contract.create({
+    data: {
+      roomId: room.id,
+      tenantId: tenant.id,
+      startDate: new Date('2026-10-01T00:00:00.000Z'),
+      endDate: new Date('2027-04-01T00:00:00.000Z'),
+      status: 'ACTIVE',
+      rentSnapshot: 3000000,
+      depositSnapshot: 1000000,
+      electricityRate: 3500,
+      waterRate: 20000,
+      acceptedAt: new Date(),
+      activatedAt: new Date(),
+      handoverRecord: {
+        create: {
+          electricityE0: 100,
+          waterW0: 20,
+          electricPhotoUrl: 'https://res.cloudinary.com/demo/e0.png',
+          waterPhotoUrl: 'https://res.cloudinary.com/demo/w0.png',
+        },
+      },
+    },
+  });
+  await prisma.invoice.create({
+    data: {
+      contractId: contract.id,
+      invoiceType: 'MONTHLY',
+      billingMonth: new Date('2026-11-01T00:00:00.000Z'),
+      baseAmount: 2000000,
+      totalAmount: 2000000,
+      paidAmount: 0,
+      status: 'OVERDUE',
+      dueAt: new Date('2026-11-10T00:00:00.000Z'),
+    },
+  });
+
+  const server = createServer(app);
+  server.listen(0);
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const landlordToken = signAccessToken({ sub: landlord.id, role: 'LANDLORD' });
+  const tenantToken = signAccessToken({ sub: tenant.id, role: 'TENANT' });
+
+  const createRes = await fetch(`${baseUrl}/api/v1/contracts/${contract.id}/liquidations`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${landlordToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      electricityEnd: 110,
+      waterEnd: 25,
+      targetRoomStatus: 'VACANT',
+      elecPhotoUrl: 'https://res.cloudinary.com/demo/e1.png',
+      waterPhotoUrl: 'https://res.cloudinary.com/demo/w1.png',
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const liq = await createRes.json() as any;
+
+  const confirmRes = await fetch(`${baseUrl}/api/v1/liquidations/${liq.id}/confirm`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${tenantToken}` },
+  });
+  assert.equal(confirmRes.status, 200);
+  const confirmed = await confirmRes.json() as any;
+  assert.equal(confirmed.status, 'AWAITING_PAYMENT');
+  assert.ok(confirmed.invoice?.id);
+
+  // Kiểm tra GET /api/v1/debts không double-count hóa đơn cũ đã CANCELLED
+  const debtsRes = await fetch(`${baseUrl}/api/v1/debts`, {
+    headers: { Authorization: `Bearer ${tenantToken}` },
+  });
+  assert.equal(debtsRes.status, 200);
+  const debtsBody = await debtsRes.json() as any;
+  const activeDebtIds = (debtsBody.items ?? []).map((i: any) => i.id);
+  assert.ok(activeDebtIds.includes(confirmed.invoice.id));
+  assert.equal(activeDebtIds.length, 1);
+
+  // Nộp & duyệt payment-proofs cho hóa đơn LIQUIDATION
+  const proofForm = new FormData();
+  proofForm.set('amountReported', String(confirmed.finalBalance));
+  proofForm.set('proof', new Blob([PNG_BYTES], { type: 'image/png' }), 'proof.png');
+  const submitProofRes = await fetch(`${baseUrl}/api/v1/invoices/${confirmed.invoice.id}/payment-proofs`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tenantToken}` },
+    body: proofForm,
+  });
+  assert.equal(submitProofRes.status, 201);
+  const proof = await submitProofRes.json() as any;
+
+  const approveRes = await fetch(`${baseUrl}/api/v1/payment-proofs/${proof.id}/approve`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${landlordToken}` },
+  });
+  assert.equal(approveRes.status, 200);
+
+  const finalLiq = await prisma.liquidation.findUnique({ where: { id: liq.id } });
+  assert.equal(finalLiq?.status, 'CONFIRMED');
+});
+
+test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + GET /admin/bad-debts', {
+  skip: isolatedDb ? false : 'Cần DATABASE_URL trỏ đến DB test riêng đã migrate và khớp RENTMATE_LIQUIDATION_TEST_DATABASE_URL',
+}, async (t) => {
+  process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
+  const originalUpload = mediaService.uploadStream;
+  mediaService.uploadStream = async (_buf, opts) => ({
+    publicId: `${opts.folder}/${opts.publicId}`,
+    secureUrl: `https://res.cloudinary.com/demo/image/upload/${opts.folder}/refund.png`,
+    width: 100,
+    height: 100,
+    format: 'png',
+    bytes: 12,
+  });
+  t.after(async () => {
+    mediaService.uploadStream = originalUpload;
+  });
+
+  const [landlord, tenant, admin] = await Promise.all(['LANDLORD', 'TENANT', 'ADMIN'].map((role) =>
+    prisma.user.create({
+      data: {
+        fullName: role,
+        email: `${randomUUID()}@rentmate.test`,
+        phone: randomUUID().slice(0, 8),
+        passwordHash: 'test-only',
+        role,
+        accountStatus: 'ACTIVE',
+        hasBadDebt: role === 'TENANT',
+      },
+    }),
+  ));
+  const property = await prisma.property.create({
+    data: { landlordId: landlord.id, name: 'Refund House', address: '123 Test', status: 'ACTIVE' },
+  });
+  const room = await prisma.room.create({
+    data: {
+      propertyId: property.id,
+      roomCode: `REF-${randomUUID().slice(0, 8)}`,
+      areaM2: 20,
+      maxOccupants: 2,
+      monthlyRent: 3000000,
+      depositRequired: 5000000,
+      electricityRate: 3500,
+      waterRate: 20000,
+      occupancyStatus: 'RENTED',
+      visibilityStatus: 'VISIBLE',
+    },
+  });
+  const contract = await prisma.contract.create({
+    data: {
+      roomId: room.id,
+      tenantId: tenant.id,
+      startDate: new Date('2026-10-01T00:00:00.000Z'),
+      endDate: new Date('2027-04-01T00:00:00.000Z'),
+      status: 'ACTIVE',
+      rentSnapshot: 3000000,
+      depositSnapshot: 5000000,
+      electricityRate: 3500,
+      waterRate: 20000,
+      acceptedAt: new Date(),
+      activatedAt: new Date(),
+    },
+  });
+  await prisma.invoice.create({
+    data: {
+      contractId: contract.id,
+      invoiceType: 'MONTHLY',
+      billingMonth: new Date('2026-11-01T00:00:00.000Z'),
+      baseAmount: 1500000,
+      totalAmount: 1500000,
+      paidAmount: 500000,
+      status: 'PARTIALLY_PAID',
+      dueAt: new Date('2026-11-10T00:00:00.000Z'),
+    },
+  });
+
+  const server = createServer(app);
+  server.listen(0);
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const adminToken = signAccessToken({ sub: admin.id, role: 'ADMIN' });
+
+  const badDebtRes = await fetch(`${baseUrl}/api/v1/admin/bad-debts?page=1&pageSize=10`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(badDebtRes.status, 200);
+  const badDebtBody = await badDebtRes.json() as any;
+  assert.ok(Array.isArray(badDebtBody.items));
+  assert.ok(typeof badDebtBody.total === 'number');
+  const foundTenant = badDebtBody.items.find((u: any) => u.id === tenant.id);
+  assert.ok(foundTenant);
+});

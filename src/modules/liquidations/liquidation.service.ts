@@ -801,7 +801,7 @@ export async function unilateralContractLiquidation(
         const y = moveoutDate.getUTCFullYear();
         const m = moveoutDate.getUTCMonth() + 1;
         const activeStartRaw = contract.activatedAt ?? contract.startDate;
-        const activeStartDateOnly = new Date(Date.UTC(activeStartRaw.getUTCFullYear(), activeStartRaw.getUTCMonth(), activeStartRaw.getUTCDate()));
+        const activeStartDateOnly = getTodayUtc7Date(activeStartRaw);
         const hasMonthlyInvoiceForMoveoutMonth = contract.invoices.some((inv) =>
           inv.invoiceType === INVOICE_TYPE.MONTHLY
           && inv.billingMonth !== null

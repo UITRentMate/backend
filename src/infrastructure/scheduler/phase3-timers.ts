@@ -1,6 +1,7 @@
 import { syncExpiredAndExpiringContracts } from '../../modules/contract-renewals/contract-renewal.service';
 import { expireOverdueHeldContracts } from '../../modules/contracts/contract.service';
 import { syncOverdueInvoicesAndPenalties } from '../../modules/invoice-payments/invoice-payment.service';
+import { syncAutoConfirmRefunds } from '../../modules/liquidations/liquidation.service';
 import { autoCloseStaleRepairTickets } from '../../modules/repair-tickets/repair-ticket.service';
 
 export interface ScheduledJobDefinition {
@@ -111,6 +112,16 @@ export function registerOverdueInvoiceSyncJob(): void {
     intervalMs: 60 * 60 * 1000,
     handler: async () => {
       await syncOverdueInvoicesAndPenalties();
+    },
+  });
+}
+
+export function registerLiquidationRefundAutoConfirmJob(): void {
+  registerPhase3Job({
+    name: 'liquidation-refund-auto-confirm',
+    intervalMs: 60 * 60 * 1000,
+    handler: async () => {
+      await syncAutoConfirmRefunds();
     },
   });
 }

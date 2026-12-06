@@ -29,6 +29,22 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TerminationNotice' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_CONTRACT_STATUS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
     get:
       tags: [Termination & Liquidation]
       summary: Danh sách thông báo trả phòng
@@ -47,6 +63,15 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/TerminationNotice' }
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/contracts/{contractId}/liquidations:
     post:
       tags: [Termination & Liquidation]
@@ -65,6 +90,27 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_CONTRACT_STATUS hoặc LIQUIDATION_ALREADY_EXISTS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '422':
+          description: WATER_METER_REGRESSION
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/contracts/{contractId}/liquidation:
     get:
       tags: [Termination & Liquidation]
@@ -78,6 +124,15 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND hoặc LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/liquidations/{liquidationId}:
     put:
       tags: [Termination & Liquidation]
@@ -96,6 +151,27 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '422':
+          description: WATER_METER_REGRESSION
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/liquidations/{liquidationId}/confirm:
     patch:
       tags: [Termination & Liquidation]
@@ -109,6 +185,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/liquidations/{liquidationId}/dispute:
     patch:
       tags: [Termination & Liquidation]
@@ -133,6 +223,22 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/liquidations/{liquidationId}/refund-proof:
     post:
       tags: [Termination & Liquidation]
@@ -155,6 +261,32 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '413':
+          description: FILE_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '502':
+          description: CLOUDINARY_UPLOAD_FAILED
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/liquidations/{liquidationId}/confirm-refund:
     patch:
       tags: [Termination & Liquidation]
@@ -168,6 +300,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: LIQUIDATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_LIQUIDATION_STATUS
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/contracts/{contractId}/unilateral-liquidation:
     post:
       tags: [Termination & Liquidation]
@@ -192,6 +338,32 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Liquidation' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: CONTRACT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '409':
+          description: INVALID_CONTRACT_STATUS, OPEN_COMPLAINT_EXISTS hoặc UNILATERAL_LIQUIDATION_NOT_ELIGIBLE
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '413':
+          description: FILE_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
+        '502':
+          description: CLOUDINARY_UPLOAD_FAILED
+          content:
+            application/json:
+              schema: { $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse' }
   /api/v1/admin/bad-debts:
     get:
       tags: [Termination & Liquidation]
@@ -211,6 +383,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminBadDebtsResponse' }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
 components:
   parameters:
     ContractId:
