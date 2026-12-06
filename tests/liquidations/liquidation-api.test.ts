@@ -76,9 +76,15 @@ test('POST /liquidations chặn khoản khấu trừ thiếu ảnh bằng chứn
       accountStatus: 'ACTIVE',
       fullName: 'Admin',
     }));
+    stub(prisma.user, 'count', async () => 0);
     stub(prisma.user, 'findMany', async () => []);
-    const okAdmin = await fetch(`${base}/admin/bad-debts`, { headers: authHeader(landlordId) });
+    const okAdmin = await fetch(`${base}/admin/bad-debts?page=1&pageSize=10`, { headers: authHeader(landlordId) });
     assert.equal(okAdmin.status, 200);
-    assert.deepEqual((await okAdmin.json()).items, []);
+    const adminBody = await okAdmin.json();
+    assert.deepEqual(adminBody.items, []);
+    assert.equal(adminBody.page, 1);
+    assert.equal(adminBody.pageSize, 10);
+    assert.equal(adminBody.totalItems, 0);
+    assert.equal(adminBody.totalPages, 0);
   });
 });

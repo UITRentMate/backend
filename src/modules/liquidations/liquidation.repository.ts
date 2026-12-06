@@ -236,6 +236,39 @@ export async function closeContractAndReleaseRoom(
   }
 }
 
+export async function cancelMergedOldInvoices(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  excludeInvoiceId: string,
+  actorId: string,
+) {
+  const openOldInvoices = await tx.invoice.findMany({
+    where: {
+      contractId,
+      id: { not: excludeInvoiceId },
+      status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
+    },
+    select: { id: true, status: true },
+  });
+  for (const inv of openOldInvoices) {
+    await tx.invoice.update({
+      where: { id: inv.id },
+      data: { status: INVOICE_STATUS.CANCELLED },
+    });
+    await recordAuditLog(tx, {
+      actorId,
+      entityType: AUDIT_ENTITY_TYPE.INVOICE,
+      entityId: inv.id,
+      action: AUDIT_ACTION.INVOICE_CANCELLED,
+      oldData: { status: inv.status },
+      newData: {
+        status: INVOICE_STATUS.CANCELLED,
+        mergedIntoLiquidationInvoiceId: excludeInvoiceId,
+      },
+    });
+  }
+}
+
 export async function findLatestMeterReadings(
   tx: Prisma.TransactionClient,
   contractId: string,

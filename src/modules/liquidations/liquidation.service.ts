@@ -22,7 +22,7 @@ import { mediaService } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
 import { mapToLiquidation, mapToTerminationNotice } from './liquidation.mapper';
 import {
-  closeContractAndReleaseRoom, createTerminationNotice, findAdminBadDebts,
+  cancelMergedOldInvoices, closeContractAndReleaseRoom, createTerminationNotice, findAdminBadDebts,
   findContractForTerminationTx, findContractScopeWithCoResident, findLatestMeterReadings,
   findLiquidationByContractId, findLiquidationForActorTx, findLiquidationScopeForActor,
   findOverdueRefundConfirmations, findTerminationNotices, findUnbilledTenantRepairTickets,
@@ -529,13 +529,14 @@ export async function confirmLiquidation(tenantId: string, liquidationId: string
         where: { id: liq.invoiceId },
         data: { status: INVOICE_STATUS.PAID, paidAt: now },
       });
-      await closeContractAndReleaseRoom(tx, liq.contractId, liq.contract.roomId, liq.targetRoomStatus, now, liq.invoiceId);
+      await closeContractAndReleaseRoom(tx, liq.contractId, liq.contract.roomId, liq.targetRoomStatus, now, liq.invoiceId, true, tenantId);
     } else if (balance > 0) {
       nextStatus = LIQUIDATION_STATUS.AWAITING_PAYMENT;
       await tx.invoice.update({
         where: { id: liq.invoiceId },
         data: { status: INVOICE_STATUS.ISSUED, issuedAt: now },
       });
+      await cancelMergedOldInvoices(tx, liq.contractId, liq.invoiceId, tenantId);
     } else {
       nextStatus = LIQUIDATION_STATUS.AWAITING_REFUND;
     }
@@ -685,7 +686,7 @@ export async function confirmLiquidationRefund(tenantId: string, liquidationId: 
       where: { id: liq.invoiceId },
       data: { status: INVOICE_STATUS.PAID, paidAt: now },
     });
-    await closeContractAndReleaseRoom(tx, liq.contractId, liq.contract.roomId, liq.targetRoomStatus, now, liq.invoiceId);
+    await closeContractAndReleaseRoom(tx, liq.contractId, liq.contract.roomId, liq.targetRoomStatus, now, liq.invoiceId, true, tenantId);
 
     await recordAuditLog(tx, {
       actorId: tenantId,
@@ -797,11 +798,26 @@ export async function unilateralContractLiquidation(
         }
 
         const moveoutDate = getTodayUtc7Date(now);
-        const year = moveoutDate.getUTCFullYear();
-        const month = moveoutDate.getUTCMonth();
-        const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-        const stayedDays = moveoutDate.getUTCDate();
-        const proratedRent = Number(((contract.rentSnapshot.toNumber() / daysInMonth) * stayedDays).toFixed(2));
+        const y = moveoutDate.getUTCFullYear();
+        const m = moveoutDate.getUTCMonth() + 1;
+        const activeStartRaw = contract.activatedAt ?? contract.startDate;
+        const activeStartDateOnly = new Date(Date.UTC(activeStartRaw.getUTCFullYear(), activeStartRaw.getUTCMonth(), activeStartRaw.getUTCDate()));
+        const hasMonthlyInvoiceForMoveoutMonth = contract.invoices.some((inv) =>
+          inv.invoiceType === INVOICE_TYPE.MONTHLY
+          && inv.billingMonth !== null
+          && inv.billingMonth.getUTCFullYear() === y
+          && inv.billingMonth.getUTCMonth() + 1 === m,
+        );
+        const totalDays = getDaysInMonth(y, m);
+        let activeDays = 0;
+        let proratedRent = 0;
+        if (!hasMonthlyInvoiceForMoveoutMonth) {
+          const startDay = (activeStartDateOnly.getUTCFullYear() === y && activeStartDateOnly.getUTCMonth() + 1 === m)
+            ? activeStartDateOnly.getUTCDate()
+            : 1;
+          activeDays = Math.max(1, moveoutDate.getUTCDate() - startDay + 1);
+          proratedRent = calculateProratedRent(contract.rentSnapshot.toNumber(), totalDays, activeDays);
+        }
 
         const repairTickets = await findUnbilledTenantRepairTickets(tx, contract.roomId);
         const repairTotal = repairTickets.reduce((sum, t) => sum + (t.repairCost?.toNumber() ?? 0), 0);
@@ -817,13 +833,14 @@ export async function unilateralContractLiquidation(
         const depositCredit = contract.depositCarried.gt(0)
           ? contract.depositCarried.toNumber()
           : contract.depositSnapshot.toNumber();
-        const finalBalance = Number((proratedRent + repairTotal + oldDebt - depositCredit).toFixed(2));
+        const baseAmount = proratedRent + repairTotal;
+        const finalBalance = Number((baseAmount + oldDebt - depositCredit).toFixed(2));
         const invoice = await tx.invoice.create({
           data: {
             contractId: contract.id,
             invoiceType: INVOICE_TYPE.LIQUIDATION,
             status: finalBalance <= 0 ? INVOICE_STATUS.PAID : INVOICE_STATUS.ISSUED,
-            baseAmount: new Prisma.Decimal(proratedRent.toFixed(2)),
+            baseAmount: new Prisma.Decimal(baseAmount.toFixed(2)),
             oldDebt: new Prisma.Decimal(oldDebt.toFixed(2)),
             totalAmount: new Prisma.Decimal(Math.max(0, finalBalance).toFixed(2)),
             issuedAt: now,
@@ -832,19 +849,26 @@ export async function unilateralContractLiquidation(
             items: {
               create: [
                 ...(proratedRent > 0 ? [{
-                  itemType: 'RENT',
-                  description: `Tiền thuê phòng tính theo ngày (${stayedDays}/${daysInMonth} ngày)`,
-                  quantity: new Prisma.Decimal(stayedDays),
-                  unitPrice: new Prisma.Decimal((contract.rentSnapshot.toNumber() / daysInMonth).toFixed(2)),
+                  itemType: INVOICE_ITEM_TYPE.PRORATED_RENT,
+                  description: `Tiền phòng ${activeDays} ngày cuối`,
+                  quantity: new Prisma.Decimal(activeDays),
+                  unitPrice: new Prisma.Decimal(Math.round(contract.rentSnapshot.toNumber() / totalDays)),
                   amount: new Prisma.Decimal(proratedRent.toFixed(2)),
                 }] : []),
                 ...repairTickets.map((t) => ({
-                  itemType: 'REPAIR',
+                  itemType: INVOICE_ITEM_TYPE.REPAIR,
                   description: `Chi phí sửa chữa: ${t.title}`,
                   quantity: new Prisma.Decimal(1),
                   unitPrice: new Prisma.Decimal((t.repairCost?.toNumber() ?? 0).toFixed(2)),
                   amount: new Prisma.Decimal((t.repairCost?.toNumber() ?? 0).toFixed(2)),
                 })),
+                ...(oldDebt > 0 ? [{
+                  itemType: INVOICE_ITEM_TYPE.OLD_DEBT,
+                  description: 'Nợ hóa đơn cũ chưa thanh toán',
+                  quantity: new Prisma.Decimal(1),
+                  unitPrice: new Prisma.Decimal(oldDebt.toFixed(2)),
+                  amount: new Prisma.Decimal(oldDebt.toFixed(2)),
+                }] : []),
               ],
             },
           },
@@ -880,6 +904,7 @@ export async function unilateralContractLiquidation(
       );
 
       if (liquidation.finalBalance.toNumber() > 0) {
+        await cancelMergedOldInvoices(tx, contract.id, liquidation.invoiceId, landlordId);
         await tx.user.update({
           where: { id: contract.tenantId },
           data: { hasBadDebt: true },
@@ -992,11 +1017,9 @@ export async function listAdminBadDebts(page = 1, pageSize = 20) {
         overdueInvoicesCount,
       };
     }),
-    pagination: {
-      page,
-      pageSize,
-      totalItems,
-      totalPages: Math.ceil(totalItems / pageSize),
-    },
+    page,
+    pageSize,
+    totalItems,
+    totalPages: Math.ceil(totalItems / pageSize),
   };
 }

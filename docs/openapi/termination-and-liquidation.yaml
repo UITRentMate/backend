@@ -287,14 +287,27 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         invoice:
-          type: object
-          nullable: true
+          type: [object, "null"]
           properties:
             id: { type: string, format: uuid }
             status: { type: string }
+            baseAmount: { type: number }
+            oldDebt: { type: number }
             totalAmount: { type: number }
             paidAmount: { type: number }
-            dueAt: { type: [string, "null"], format: date-time }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  itemType: { type: string }
+                  description: { type: string }
+                  quantity: { type: number }
+                  unitPrice: { type: number }
+                  amount: { type: number }
+                  reason: { type: [string, "null"] }
+                  evidenceUrl: { type: [string, "null"] }
     AdminBadDebtItem:
       type: object
       required: [id, fullName, email, phone, hasBadDebt, totalOverdueDebt, overdueInvoicesCount]
@@ -308,16 +321,12 @@ components:
         overdueInvoicesCount: { type: integer }
     AdminBadDebtsResponse:
       type: object
-      required: [items, pagination]
+      required: [items, page, pageSize, totalItems, totalPages]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/AdminBadDebtItem' }
-        pagination:
-          type: object
-          required: [page, pageSize, totalItems, totalPages]
-          properties:
-            page: { type: integer }
-            pageSize: { type: integer }
-            totalItems: { type: integer }
-            totalPages: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalItems: { type: integer }
+        totalPages: { type: integer }
