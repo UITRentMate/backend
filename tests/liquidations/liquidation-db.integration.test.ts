@@ -302,7 +302,7 @@ test('PostgreSQL E2E: unilateral !liquidation (RepairTicket, oldDebt, hasBadDebt
       data: {
         propertyId: property.id,
         roomId: room.id,
-        reportedById: tenant.id,
+        createdById: tenant.id,
         title: 'Hỏng khóa cửa',
         description: 'Cần thay khóa',
         costBearer: 'TENANT',
@@ -361,11 +361,15 @@ test('PostgreSQL E2E: unilateral !liquidation (RepairTicket, oldDebt, hasBadDebt
       assert.equal(res2.status, 409);
     }
   } finally {
-    await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id] } } });
     await prisma.notification.deleteMany({ where: { recipientId: { in: [landlord.id, tenant.id] } } });
+    await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id] } } });
+    await prisma.invoicePaymentProof.deleteMany({ where: { invoice: { contract: { roomId: room.id } } } });
+    await prisma.meterReading.deleteMany({ where: { invoice: { contract: { roomId: room.id } } } });
+    await prisma.invoiceItem.deleteMany({ where: { invoice: { contract: { roomId: room.id } } } });
     await prisma.liquidation.deleteMany({ where: { contract: { roomId: room.id } } });
     await prisma.invoice.deleteMany({ where: { contract: { roomId: room.id } } });
     await prisma.repairTicket.deleteMany({ where: { roomId: room.id } });
+    await prisma.handoverRecord.deleteMany({ where: { contract: { roomId: room.id } } });
     await prisma.contract.deleteMany({ where: { roomId: room.id } });
     await prisma.room.deleteMany({ where: { id: room.id } });
     await prisma.property.deleteMany({ where: { id: property.id } });
@@ -518,15 +522,126 @@ test('PostgreSQL E2E: confirmLiquidation 3 nhánh (=== 0, > 0, < 0) & BE-P4-02 c
 
     const finalLiq = await prisma.liquidation.findUnique({ where: { id: liq.id } });
     assert.equal(finalLiq?.status, 'CONFIRMED');
+
+    // Nhánh === 0: tạo hợp đồng & thanh lý mới với finalBalance = 0 -> CONFIRMED ngay, đóng HĐ/phòng
+    const roomZero = await prisma.room.create({
+      data: {
+        propertyId: property.id,
+        roomCode: `ZRO-${randomUUID().slice(0, 8)}`,
+        areaM2: 20,
+        maxOccupants: 2,
+        monthlyRent: 3000000,
+        depositRequired: 1000000,
+        electricityRate: 3500,
+        waterRate: 20000,
+        occupancyStatus: 'RENTED',
+        visibilityStatus: 'VISIBLE',
+      },
+    });
+    const contractZero = await prisma.contract.create({
+      data: {
+        roomId: roomZero.id,
+        tenantId: tenant.id,
+        startDate: new Date('2026-10-01T00:00:00.000Z'),
+        endDate: new Date('2027-04-01T00:00:00.000Z'),
+        status: 'ACTIVE',
+        rentSnapshot: 3000000,
+        depositSnapshot: 0,
+        electricityRate: 3500,
+        waterRate: 20000,
+        acceptedAt: new Date(),
+        activatedAt: new Date(),
+      },
+    });
+    const invZero = await prisma.invoice.create({
+      data: {
+        contractId: contractZero.id,
+        invoiceType: 'LIQUIDATION',
+        billingMonth: new Date('2026-11-01T00:00:00.000Z'),
+        baseAmount: 0,
+        totalAmount: 0,
+        paidAmount: 0,
+        status: 'DRAFT',
+        dueAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    });
+    const liqZero = await prisma.liquidation.create({
+      data: {
+        contractId: contractZero.id,
+        invoiceId: invZero.id,
+        depositCredit: 0,
+        finalBalance: 0,
+        status: 'PENDING_CONFIRM',
+      },
+    });
+    const confirmZeroRes = await fetch(`${baseUrl}/api/v1/liquidations/${liqZero.id}/confirm`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+    });
+    assert.equal(confirmZeroRes.status, 200);
+    const confirmedZero = await confirmZeroRes.json() as any;
+    assert.equal(confirmedZero.status, 'CONFIRMED');
+    const closedContractZero = await prisma.contract.findUnique({ where: { id: contractZero.id } });
+    const closedRoomZero = await prisma.room.findUnique({ where: { id: roomZero.id } });
+    assert.equal(closedContractZero?.status, 'TERMINATED');
+    assert.equal(closedRoomZero?.occupancyStatus, 'AVAILABLE');
+
+    // Nhánh < 0: finalBalance < 0 -> AWAITING_REFUND
+    const contractNeg = await prisma.contract.create({
+      data: {
+        roomId: roomZero.id,
+        tenantId: tenant.id,
+        startDate: new Date('2026-10-01T00:00:00.000Z'),
+        endDate: new Date('2027-04-01T00:00:00.000Z'),
+        status: 'ACTIVE',
+        rentSnapshot: 3000000,
+        depositSnapshot: 2000000,
+        electricityRate: 3500,
+        waterRate: 20000,
+        acceptedAt: new Date(),
+        activatedAt: new Date(),
+      },
+    });
+    const invNeg = await prisma.invoice.create({
+      data: {
+        contractId: contractNeg.id,
+        invoiceType: 'LIQUIDATION',
+        billingMonth: new Date('2026-11-01T00:00:00.000Z'),
+        baseAmount: 0,
+        totalAmount: 0,
+        paidAmount: 0,
+        status: 'DRAFT',
+        dueAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    });
+    const liqNeg = await prisma.liquidation.create({
+      data: {
+        contractId: contractNeg.id,
+        invoiceId: invNeg.id,
+        depositCredit: 2000000,
+        finalBalance: -2000000,
+        status: 'PENDING_CONFIRM',
+      },
+    });
+    const confirmNegRes = await fetch(`${baseUrl}/api/v1/liquidations/${liqNeg.id}/confirm`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+    });
+    assert.equal(confirmNegRes.status, 200);
+    const confirmedNeg = await confirmNegRes.json() as any;
+    assert.equal(confirmedNeg.status, 'AWAITING_REFUND');
   } finally {
-    await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id] } } });
     await prisma.notification.deleteMany({ where: { recipientId: { in: [landlord.id, tenant.id] } } });
-    await prisma.invoicePaymentProof.deleteMany({ where: { invoice: { contractId: contract.id } } });
-    await prisma.liquidation.deleteMany({ where: { contractId: contract.id } });
-    await prisma.invoice.deleteMany({ where: { contractId: contract.id } });
-    await prisma.handoverRecord.deleteMany({ where: { contractId: contract.id } });
-    await prisma.contract.deleteMany({ where: { id: contract.id } });
-    await prisma.room.deleteMany({ where: { id: room.id } });
+    await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id] } } });
+    await prisma.invoicePaymentProof.deleteMany({ where: { invoice: { contract: { room: { propertyId: property.id } } } } });
+    await prisma.meterReading.deleteMany({ where: { invoice: { contract: { room: { propertyId: property.id } } } } });
+    await prisma.invoiceItem.deleteMany({ where: { invoice: { contract: { room: { propertyId: property.id } } } } });
+    await prisma.liquidation.deleteMany({ where: { contract: { room: { propertyId: property.id } } } });
+    await prisma.invoice.deleteMany({ where: { contract: { room: { propertyId: property.id } } } });
+    await prisma.repairTicket.deleteMany({ where: { propertyId: property.id } });
+    await prisma.handoverRecord.deleteMany({ where: { contract: { room: { propertyId: property.id } } } });
+    await prisma.contract.deleteMany({ where: { room: { propertyId: property.id } } });
+    await prisma.room.deleteMany({ where: { propertyId: property.id } });
     await prisma.property.deleteMany({ where: { id: property.id } });
     await prisma.user.deleteMany({ where: { id: { in: [landlord.id, tenant.id] } } });
   }
@@ -613,8 +728,104 @@ test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + G
     await once(server, 'listening');
     t.after(() => server.close());
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const landlordToken = signAccessToken(landlord.id);
+    const tenantToken = signAccessToken(tenant.id);
     const adminToken = signAccessToken(admin.id);
 
+    // 1. refund-proof + confirm-refund
+    const invRefund = await prisma.invoice.create({
+      data: {
+        contractId: contract.id,
+        invoiceType: 'LIQUIDATION',
+        billingMonth: new Date('2026-11-01T00:00:00.000Z'),
+        baseAmount: 0,
+        totalAmount: 0,
+        paidAmount: 0,
+        status: 'DRAFT',
+        dueAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    });
+    const liqRefund = await prisma.liquidation.create({
+      data: {
+        contractId: contract.id,
+        invoiceId: invRefund.id,
+        depositCredit: 5000000,
+        finalBalance: -5000000,
+        status: 'AWAITING_REFUND',
+      },
+    });
+    const refundForm = new FormData();
+    refundForm.set('proof', new Blob([PNG_BYTES], { type: 'image/png' }), 'refund.png');
+    const refundProofRes = await fetch(`${baseUrl}/api/v1/liquidations/${liqRefund.id}/refund-proof`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${landlordToken}` },
+      body: refundForm,
+    });
+    assert.equal(refundProofRes.status, 200);
+
+    const confirmRefundRes = await fetch(`${baseUrl}/api/v1/liquidations/${liqRefund.id}/confirm-refund`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+    });
+    assert.equal(confirmRefundRes.status, 200);
+    const confirmedRefund = await confirmRefundRes.json() as any;
+    assert.equal(confirmedRefund.status, 'CONFIRMED');
+
+    const refundAudit = await prisma.auditLog.findFirst({
+      where: { entityType: 'LIQUIDATION', entityId: liqRefund.id, action: 'CONFIRM_REFUND' },
+    });
+    assert.ok(refundAudit);
+    const refundNotif = await prisma.notification.findFirst({
+      where: { recipientId: landlord.id },
+    });
+    assert.ok(refundNotif);
+
+    // 2. syncAutoConfirmRefunds cho liquidation quá 5 ngày chưa confirm-refund
+    const sixDaysAgo = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
+    const contractAuto = await prisma.contract.create({
+      data: {
+        roomId: room.id,
+        tenantId: tenant.id,
+        startDate: new Date('2026-10-01T00:00:00.000Z'),
+        endDate: new Date('2027-04-01T00:00:00.000Z'),
+        status: 'ACTIVE',
+        rentSnapshot: 3000000,
+        depositSnapshot: 2000000,
+        electricityRate: 3500,
+        waterRate: 20000,
+        acceptedAt: new Date(),
+        activatedAt: new Date(),
+      },
+    });
+    const invAuto = await prisma.invoice.create({
+      data: {
+        contractId: contractAuto.id,
+        invoiceType: 'LIQUIDATION',
+        billingMonth: new Date('2026-11-01T00:00:00.000Z'),
+        baseAmount: 0,
+        totalAmount: 0,
+        paidAmount: 0,
+        status: 'DRAFT',
+        dueAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    });
+    const liqAuto = await prisma.liquidation.create({
+      data: {
+        contractId: contractAuto.id,
+        invoiceId: invAuto.id,
+        depositCredit: 2000000,
+        finalBalance: -2000000,
+        status: 'AWAITING_REFUND',
+        refundProofUrl: 'https://res.cloudinary.com/demo/image/upload/auto.png',
+        responseDeadline: sixDaysAgo,
+      },
+    });
+    const { syncAutoConfirmRefunds } = await import('../../src/modules/liquidations/liquidation.service');
+    await syncAutoConfirmRefunds();
+    const autoConfirmed = await prisma.liquidation.findUnique({ where: { id: liqAuto.id } });
+    assert.equal(autoConfirmed?.status, 'CONFIRMED');
+
+    // 3. GET /admin/bad-debts?page=1&pageSize=10 và page=2
     const badDebtRes = await fetch(`${baseUrl}/api/v1/admin/bad-debts?page=1&pageSize=10`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
@@ -626,9 +837,24 @@ test('PostgreSQL E2E: refund-proof + confirm-refund + syncAutoConfirmRefunds + G
     const foundTenant = badDebtBody.items.find((u: any) => u.id === tenant.id);
     assert.ok(foundTenant);
     assert.equal(foundTenant.totalOverdueDebt, 1000000);
+
+    const badDebtPage2Res = await fetch(`${baseUrl}/api/v1/admin/bad-debts?page=2&pageSize=10`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(badDebtPage2Res.status, 200);
+    const badDebtPage2Body = await badDebtPage2Res.json() as any;
+    assert.ok(Array.isArray(badDebtPage2Body.items));
   } finally {
-    await prisma.invoice.deleteMany({ where: { contractId: contract.id } });
-    await prisma.contract.deleteMany({ where: { id: contract.id } });
+    await prisma.notification.deleteMany({ where: { recipientId: { in: [landlord.id, tenant.id, admin.id] } } });
+    await prisma.auditLog.deleteMany({ where: { actorId: { in: [landlord.id, tenant.id, admin.id] } } });
+    await prisma.invoicePaymentProof.deleteMany({ where: { invoice: { contract: { roomId: room.id } } } });
+    await prisma.meterReading.deleteMany({ where: { invoice: { contract: { roomId: room.id } } } });
+    await prisma.invoiceItem.deleteMany({ where: { invoice: { contract: { roomId: room.id } } } });
+    await prisma.liquidation.deleteMany({ where: { contract: { roomId: room.id } } });
+    await prisma.invoice.deleteMany({ where: { contract: { roomId: room.id } } });
+    await prisma.repairTicket.deleteMany({ where: { roomId: room.id } });
+    await prisma.handoverRecord.deleteMany({ where: { contract: { roomId: room.id } } });
+    await prisma.contract.deleteMany({ where: { roomId: room.id } });
     await prisma.room.deleteMany({ where: { id: room.id } });
     await prisma.property.deleteMany({ where: { id: property.id } });
     await prisma.user.deleteMany({ where: { id: { in: [landlord.id, tenant.id, admin.id] } } });

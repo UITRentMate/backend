@@ -322,6 +322,10 @@ export async function findAdminBadDebts(page: number, pageSize: number) {
                     invoiceType: INVOICE_TYPE.LIQUIDATION,
                     status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
                   },
+                  {
+                    status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                    dueAt: { lt: new Date() },
+                  },
                 ],
               },
             },
@@ -336,6 +340,10 @@ export async function findAdminBadDebts(page: number, pageSize: number) {
                   {
                     invoiceType: INVOICE_TYPE.LIQUIDATION,
                     status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                  },
+                  {
+                    status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+                    dueAt: { lt: new Date() },
                   },
                 ],
               },
