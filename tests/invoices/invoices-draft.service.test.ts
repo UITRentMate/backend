@@ -121,8 +121,14 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
       meterReadings: [],
       contract: { room: { property: { landlordId } } },
     }),
+    findInvoiceForLifecycle: async () => null,
+    findInvoicesForActor: async () => ({ items: [], totalItems: 0 }),
+    countBlockingPaymentProofs: async () => 0,
+    markInvoiceIssued: async () => {},
+    markInvoiceCancelled: async () => {},
     findBillableRepairTickets: async () => [],
     markRepairTicketsBilled: async () => {},
+    releaseRepairTicketsForInvoice: async () => 0,
     replaceInvoiceItemsAndUpdateTotals: async (_tx, _id, items, updates, replaceItems) => {
       if (replaceItems) {
         storedItems = items.map((item, idx) => ({
@@ -162,6 +168,7 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
     rollbackPhoto: async () => {},
     recordAuditLog: async () => ({}) as never,
     createNotification: async () => ({}) as never,
+    createNotificationsBatch: async () => ({ count: 0 }),
     ...overrides,
   };
 }

@@ -238,6 +238,7 @@ test('HTTP POST /contracts/:contractId/invoices: 403 TENANT, 400 validation, 422
             }),
         },
         invoiceItem: { deleteMany: async () => ({}), createMany: async () => ({}) },
+        repairTicket: { updateMany: async () => ({ count: 0 }) },
         auditLog: { create: async () => ({}) },
       }),
     );
@@ -298,6 +299,7 @@ test('HTTP PUT /invoices/:invoiceId: 404 non-owner, 409 non-DRAFT, 200 success',
           update: async () => ({}),
         },
         invoiceItem: { deleteMany: async () => ({}), createMany: async () => ({}) },
+        repairTicket: { updateMany: async () => ({ count: 0 }) },
         auditLog: { create: async () => ({}) },
       }),
     );

@@ -68,8 +68,14 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
     createAdjustmentDraftInvoice: async () => ({ id: invoiceId }),
     findInvoiceByIdForContract: async () => null,
     findInvoiceWithDetailsById: async () => null,
+    findInvoiceForLifecycle: async () => null,
+    findInvoicesForActor: async () => ({ items: [], totalItems: 0 }),
+    countBlockingPaymentProofs: async () => 0,
+    markInvoiceIssued: async () => {},
+    markInvoiceCancelled: async () => {},
     findBillableRepairTickets: async () => [],
     markRepairTicketsBilled: async () => {},
+    releaseRepairTicketsForInvoice: async () => 0,
     replaceInvoiceItemsAndUpdateTotals: async () => {},
     upsertMeterReading: async (_tx, data): Promise<MeterReadingWithInvoiceRow> => ({
       id: readingId,
@@ -94,6 +100,7 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
     rollbackPhoto: async () => {},
     recordAuditLog: async () => ({}) as never,
     createNotification: async () => ({}) as never,
+    createNotificationsBatch: async () => ({ count: 0 }),
     ...overrides,
   };
 }
