@@ -33,3 +33,15 @@ adminRouter.post(
   requireRole('ADMIN'),
   AdminController.warnUser,
 );
+
+adminRouter.patch(
+  '/api/v1/admin/rooms/:roomId/lock',
+  requireRole('ADMIN'),
+  AdminController.lockRoom,
+);
+
+adminRouter.patch(
+  '/api/v1/admin/rooms/:roomId/unlock',
+  requireRole('ADMIN'),
+  AdminController.unlockRoom,
+);

@@ -7,6 +7,7 @@ import {
 import { prisma } from '../../infrastructure/database/prisma';
 import type {
   AdminNotificationRow,
+  AdminRoomRow,
   AdminUserOverviewStatsDTO,
   AdminUserRow,
   ListAdminUsersQuery,
@@ -33,6 +34,26 @@ export const ADMIN_USER_SELECT = {
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.UserSelect;
+
+export const ADMIN_ROOM_SELECT = {
+  id: true,
+  propertyId: true,
+  roomCode: true,
+  occupancyStatus: true,
+  visibilityStatus: true,
+  isArchived: true,
+  adminLocked: true,
+  adminLockReason: true,
+  adminLockedAt: true,
+  createdAt: true,
+  property: {
+    select: {
+      id: true,
+      name: true,
+      landlordId: true,
+    },
+  },
+} satisfies Prisma.RoomSelect;
 
 export const AdminRepository = {
   runInTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -82,8 +103,8 @@ export const AdminRepository = {
   },
 
   async findUserById(
-    db: PrismaDbClient,
     userId: string,
+    db: PrismaDbClient = prisma,
   ): Promise<AdminUserRow | null> {
     return db.user.findUnique({
       where: { id: userId },
@@ -92,8 +113,8 @@ export const AdminRepository = {
   },
 
   async getUserOverviewStats(
-    db: PrismaDbClient,
     userId: string,
+    db: PrismaDbClient = prisma,
   ): Promise<AdminUserOverviewStatsDTO> {
     const contractPartyWhere: Prisma.ContractWhereInput = {
       OR: [
@@ -171,5 +192,35 @@ export const AdminRepository = {
     input: CreateNotificationInput,
   ): Promise<AdminNotificationRow> {
     return createNotification(db, input);
+  },
+
+  async lockRoomRowForUpdate(tx: PrismaDbClient, roomId: string): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${roomId}::uuid FOR UPDATE`;
+  },
+
+  async findRoomById(
+    roomId: string,
+    db: PrismaDbClient = prisma,
+  ): Promise<AdminRoomRow | null> {
+    return db.room.findUnique({
+      where: { id: roomId },
+      select: ADMIN_ROOM_SELECT,
+    });
+  },
+
+  async updateRoomAdminLock(
+    db: PrismaDbClient,
+    roomId: string,
+    data: {
+      adminLocked: boolean;
+      adminLockReason: string | null;
+      adminLockedAt: Date | null;
+    },
+  ): Promise<AdminRoomRow> {
+    return db.room.update({
+      where: { id: roomId },
+      data,
+      select: ADMIN_ROOM_SELECT,
+    });
   },
 };

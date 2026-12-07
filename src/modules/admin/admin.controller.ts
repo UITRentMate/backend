@@ -3,9 +3,12 @@ import { ApiError } from '../../common/errors/api-error';
 import type { CurrentUser } from '../../common/middleware/require-role';
 import { AdminService } from './admin.service';
 import {
+  validateAdminRoomIdParam,
   validateAdminUserIdParam,
   validateListAdminUsersQuery,
+  validateLockAdminRoomBody,
   validateLockAdminUserBody,
+  validateUnlockAdminRoomBody,
   validateUnlockAdminUserBody,
   validateWarnAdminUserBody,
 } from './admin.validation';
@@ -90,6 +93,38 @@ export class AdminController {
       const input = validateWarnAdminUserBody(req.body);
       const result = await AdminService.warnUser(userId, input, actor);
       res.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async lockRoom(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = requireCurrentUser(res);
+      const roomId = validateAdminRoomIdParam(req.params.roomId);
+      const input = validateLockAdminRoomBody(req.body);
+      const result = await AdminService.lockRoom(roomId, input, actor);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async unlockRoom(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = requireCurrentUser(res);
+      const roomId = validateAdminRoomIdParam(req.params.roomId);
+      const input = validateUnlockAdminRoomBody(req.body);
+      const result = await AdminService.unlockRoom(roomId, input, actor);
+      res.status(200).json(result);
     } catch (error) {
       next(error);
     }

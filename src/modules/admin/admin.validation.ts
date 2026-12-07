@@ -4,7 +4,9 @@ import {
   ADMIN_USER_ACCOUNT_STATUSES,
   ADMIN_USER_ROLES,
   type ListAdminUsersQuery,
+  type LockAdminRoomInput,
   type LockAdminUserInput,
+  type UnlockAdminRoomInput,
   type UnlockAdminUserInput,
   type WarnAdminUserInput,
 } from './admin.types';
@@ -97,11 +99,16 @@ function booleanQueryField(fieldLabel: string) {
   }, z.boolean({ error: `${fieldLabel} phải là true hoặc false` }).optional());
 }
 
-const userIdParamSchema = z
-  .string({ error: 'userId phải là UUID hợp lệ' })
-  .trim()
-  .regex(UUID_REGEX, 'userId phải là UUID hợp lệ')
-  .transform((val) => val.toLowerCase());
+function uuidParamSchema(paramName: string) {
+  return z
+    .string({ error: `${paramName} phải là UUID hợp lệ` })
+    .trim()
+    .regex(UUID_REGEX, `${paramName} phải là UUID hợp lệ`)
+    .transform((val) => val.toLowerCase());
+}
+
+const userIdParamSchema = uuidParamSchema('userId');
+const roomIdParamSchema = uuidParamSchema('roomId');
 
 const listUsersQuerySchema = z.strictObject({
   role: z.preprocess(
@@ -210,4 +217,16 @@ export function validateUnlockAdminUserBody(body: unknown): UnlockAdminUserInput
 
 export function validateWarnAdminUserBody(body: unknown): WarnAdminUserInput {
   return parseZod(warnUserBodySchema, body ?? {});
+}
+
+export function validateAdminRoomIdParam(roomId: unknown): string {
+  return parseZod(roomIdParamSchema, roomId);
+}
+
+export function validateLockAdminRoomBody(body: unknown): LockAdminRoomInput {
+  return parseZod(lockUserBodySchema, body ?? {});
+}
+
+export function validateUnlockAdminRoomBody(body: unknown): UnlockAdminRoomInput {
+  return parseZod(unlockUserBodySchema, body ?? {});
 }

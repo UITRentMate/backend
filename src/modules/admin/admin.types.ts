@@ -130,3 +130,46 @@ export interface WarnAdminUserResponseDTO {
   message: string;
   relatedComplaintId: string | null;
 }
+
+export interface AdminRoomRow {
+  id: string;
+  propertyId: string;
+  roomCode: string;
+  occupancyStatus: string;
+  visibilityStatus: string;
+  isArchived: boolean;
+  adminLocked: boolean;
+  adminLockReason: string | null;
+  adminLockedAt: Date | null;
+  createdAt: Date;
+  property: {
+    id: string;
+    name: string;
+    landlordId: string;
+  };
+}
+
+export interface AdminRoomDTO {
+  id: string;
+  propertyId: string;
+  roomCode: string;
+  occupancyStatus: string;
+  visibilityStatus: string;
+  isArchived: boolean;
+  adminLocked: boolean;
+  adminLockReason: string | null;
+  adminLockedAt: string | null;
+  createdAt: string;
+}
+
+export interface LockAdminRoomInput {
+  reason: string;
+}
+
+export interface UnlockAdminRoomInput {
+  reason?: string;
+}
+
+export interface AdminRoomModerationResponseDTO {
+  room: AdminRoomDTO;
+}

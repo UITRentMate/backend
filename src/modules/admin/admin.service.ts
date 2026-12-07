@@ -5,18 +5,22 @@ import {
 } from '../../common/constants/admin-complaint.constants';
 import { ApiError } from '../../common/errors/api-error';
 import type { CurrentUser } from '../../common/middleware/require-role';
-import { prisma } from '../../infrastructure/database/prisma';
 import { AdminRepository } from './admin.repository';
 import type {
   AdminNotificationDTO,
   AdminNotificationRow,
+  AdminRoomDTO,
+  AdminRoomModerationResponseDTO,
+  AdminRoomRow,
   AdminUserDTO,
   AdminUserDetailResponseDTO,
   AdminUserRow,
   ListAdminUsersQuery,
   ListAdminUsersResponseDTO,
+  LockAdminRoomInput,
   LockAdminUserInput,
   LockAdminUserResponseDTO,
+  UnlockAdminRoomInput,
   UnlockAdminUserInput,
   UnlockAdminUserResponseDTO,
   WarnAdminUserInput,
@@ -62,6 +66,21 @@ function mapAdminNotification(row: AdminNotificationRow): AdminNotificationDTO {
   };
 }
 
+function mapAdminRoom(row: AdminRoomRow): AdminRoomDTO {
+  return {
+    id: row.id,
+    propertyId: row.propertyId,
+    roomCode: row.roomCode,
+    occupancyStatus: row.occupancyStatus,
+    visibilityStatus: row.visibilityStatus,
+    isArchived: row.isArchived,
+    adminLocked: row.adminLocked,
+    adminLockReason: row.adminLockReason,
+    adminLockedAt: row.adminLockedAt ? row.adminLockedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 export const AdminService = {
   async listUsers(query: ListAdminUsersQuery): Promise<ListAdminUsersResponseDTO> {
     const { rows, total } = await AdminRepository.listUsers(query);
@@ -77,12 +96,12 @@ export const AdminService = {
   },
 
   async getUserDetail(userId: string): Promise<AdminUserDetailResponseDTO> {
-    const user = await AdminRepository.findUserById(prisma, userId);
+    const user = await AdminRepository.findUserById(userId);
     if (!user) {
       throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy người dùng');
     }
 
-    const stats = await AdminRepository.getUserOverviewStats(prisma, userId);
+    const stats = await AdminRepository.getUserOverviewStats(userId);
     return {
       user: mapAdminUser(user),
       stats,
@@ -106,7 +125,7 @@ export const AdminService = {
     return AdminRepository.runInTransaction(async (tx) => {
       await AdminRepository.lockUserRowForUpdate(tx, userId);
 
-      const targetUser = await AdminRepository.findUserById(tx, userId);
+      const targetUser = await AdminRepository.findUserById(userId, tx);
       if (!targetUser) {
         throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy người dùng');
       }
@@ -152,7 +171,12 @@ export const AdminService = {
         recipientId: userId,
         title: 'Tài khoản của bạn đã bị khóa',
         eventType: ADMIN_COMPLAINT_NOTIFICATION_EVENT_TYPE.ACCOUNT_LOCKED,
-        payload: { reason: input.reason },
+        payload: {
+          content: `Tài khoản của bạn đã bị quản trị viên khóa. Lý do: ${input.reason}`,
+          relatedEntityType: AUDIT_ENTITY_TYPE.USER,
+          relatedEntityId: userId,
+          reason: input.reason,
+        },
       });
 
       return {
@@ -170,7 +194,7 @@ export const AdminService = {
     return AdminRepository.runInTransaction(async (tx) => {
       await AdminRepository.lockUserRowForUpdate(tx, userId);
 
-      const targetUser = await AdminRepository.findUserById(tx, userId);
+      const targetUser = await AdminRepository.findUserById(userId, tx);
       if (!targetUser) {
         throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy người dùng');
       }
@@ -205,7 +229,14 @@ export const AdminService = {
         recipientId: userId,
         title: 'Tài khoản của bạn đã được mở khóa',
         eventType: ADMIN_COMPLAINT_NOTIFICATION_EVENT_TYPE.ACCOUNT_UNLOCKED,
-        payload: input.reason ? { reason: input.reason } : {},
+        payload: {
+          content: input.reason
+            ? `Tài khoản của bạn đã được mở khóa. Ghi chú: ${input.reason}`
+            : 'Tài khoản của bạn đã được quản trị viên mở khóa.',
+          relatedEntityType: AUDIT_ENTITY_TYPE.USER,
+          relatedEntityId: userId,
+          ...(input.reason ? { reason: input.reason } : {}),
+        },
       });
 
       return {
@@ -220,7 +251,7 @@ export const AdminService = {
     actor: CurrentUser,
   ): Promise<WarnAdminUserResponseDTO> {
     return AdminRepository.runInTransaction(async (tx) => {
-      const targetUser = await AdminRepository.findUserById(tx, userId);
+      const targetUser = await AdminRepository.findUserById(userId, tx);
       if (!targetUser) {
         throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy người dùng');
       }
@@ -239,7 +270,7 @@ export const AdminService = {
         }
       }
 
-      const payloadData = {
+      const auditData = {
         message: input.message,
         ...(input.relatedComplaintId
           ? { relatedComplaintId: input.relatedComplaintId }
@@ -250,7 +281,14 @@ export const AdminService = {
         recipientId: userId,
         title: 'Cảnh báo từ quản trị viên',
         eventType: ADMIN_COMPLAINT_NOTIFICATION_EVENT_TYPE.ADMIN_WARNING,
-        payload: payloadData,
+        payload: {
+          content: input.message,
+          relatedEntityType: input.relatedComplaintId
+            ? AUDIT_ENTITY_TYPE.COMPLAINT
+            : AUDIT_ENTITY_TYPE.USER,
+          relatedEntityId: input.relatedComplaintId ?? userId,
+          ...auditData,
+        },
       });
 
       await AdminRepository.createAuditLog(tx, {
@@ -259,7 +297,7 @@ export const AdminService = {
         entityId: userId,
         action: AUDIT_ACTION.USER_WARNED,
         oldData: null,
-        newData: payloadData,
+        newData: auditData,
       });
 
       return {
@@ -267,6 +305,138 @@ export const AdminService = {
         userId,
         message: input.message,
         relatedComplaintId: input.relatedComplaintId ?? null,
+      };
+    });
+  },
+
+  async lockRoom(
+    roomId: string,
+    input: LockAdminRoomInput,
+    actor: CurrentUser,
+    now: Date = new Date(),
+  ): Promise<AdminRoomModerationResponseDTO> {
+    return AdminRepository.runInTransaction(async (tx) => {
+      await AdminRepository.lockRoomRowForUpdate(tx, roomId);
+
+      const room = await AdminRepository.findRoomById(roomId, tx);
+      if (!room) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy phòng');
+      }
+
+      if (room.adminLocked) {
+        throw new ApiError(
+          409,
+          'ROOM_ALREADY_LOCKED',
+          'Phòng đã bị quản trị viên khóa trước đó',
+        );
+      }
+
+      const updatedRoom = await AdminRepository.updateRoomAdminLock(tx, roomId, {
+        adminLocked: true,
+        adminLockReason: input.reason,
+        adminLockedAt: now,
+      });
+
+      await AdminRepository.createAuditLog(tx, {
+        actorId: actor.id,
+        entityType: AUDIT_ENTITY_TYPE.ROOM,
+        entityId: roomId,
+        action: AUDIT_ACTION.ROOM_ADMIN_LOCKED,
+        oldData: {
+          adminLocked: false,
+          adminLockReason: room.adminLockReason,
+          adminLockedAt: room.adminLockedAt ? room.adminLockedAt.toISOString() : null,
+        },
+        newData: {
+          adminLocked: true,
+          adminLockReason: input.reason,
+          adminLockedAt: now.toISOString(),
+        },
+      });
+
+      await AdminRepository.createNotification(tx, {
+        recipientId: room.property.landlordId,
+        title: `Phòng ${room.roomCode} đã bị quản trị viên khóa`,
+        eventType: ADMIN_COMPLAINT_NOTIFICATION_EVENT_TYPE.ROOM_ADMIN_LOCKED,
+        payload: {
+          content: `Phòng ${room.roomCode} thuộc khu trọ ${room.property.name} đã bị khóa. Lý do: ${input.reason}`,
+          relatedEntityType: AUDIT_ENTITY_TYPE.ROOM,
+          relatedEntityId: roomId,
+          roomId,
+          propertyId: room.property.id,
+          reason: input.reason,
+        },
+      });
+
+      return {
+        room: mapAdminRoom(updatedRoom),
+      };
+    });
+  },
+
+  async unlockRoom(
+    roomId: string,
+    input: UnlockAdminRoomInput,
+    actor: CurrentUser,
+  ): Promise<AdminRoomModerationResponseDTO> {
+    return AdminRepository.runInTransaction(async (tx) => {
+      await AdminRepository.lockRoomRowForUpdate(tx, roomId);
+
+      const room = await AdminRepository.findRoomById(roomId, tx);
+      if (!room) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy phòng');
+      }
+
+      if (!room.adminLocked) {
+        throw new ApiError(
+          409,
+          'ROOM_NOT_LOCKED',
+          'Phòng hiện không ở trạng thái bị quản trị viên khóa',
+        );
+      }
+
+      const updatedRoom = await AdminRepository.updateRoomAdminLock(tx, roomId, {
+        adminLocked: false,
+        adminLockReason: null,
+        adminLockedAt: null,
+      });
+
+      await AdminRepository.createAuditLog(tx, {
+        actorId: actor.id,
+        entityType: AUDIT_ENTITY_TYPE.ROOM,
+        entityId: roomId,
+        action: AUDIT_ACTION.ROOM_ADMIN_UNLOCKED,
+        oldData: {
+          adminLocked: true,
+          adminLockReason: room.adminLockReason,
+          adminLockedAt: room.adminLockedAt ? room.adminLockedAt.toISOString() : null,
+        },
+        newData: {
+          adminLocked: false,
+          adminLockReason: null,
+          adminLockedAt: null,
+          ...(input.reason ? { reason: input.reason } : {}),
+        },
+      });
+
+      await AdminRepository.createNotification(tx, {
+        recipientId: room.property.landlordId,
+        title: `Phòng ${room.roomCode} đã được mở khóa`,
+        eventType: ADMIN_COMPLAINT_NOTIFICATION_EVENT_TYPE.ROOM_ADMIN_UNLOCKED,
+        payload: {
+          content: input.reason
+            ? `Phòng ${room.roomCode} thuộc khu trọ ${room.property.name} đã được mở khóa. Ghi chú: ${input.reason}`
+            : `Phòng ${room.roomCode} thuộc khu trọ ${room.property.name} đã được quản trị viên mở khóa.`,
+          relatedEntityType: AUDIT_ENTITY_TYPE.ROOM,
+          relatedEntityId: roomId,
+          roomId,
+          propertyId: room.property.id,
+          ...(input.reason ? { reason: input.reason } : {}),
+        },
+      });
+
+      return {
+        room: mapAdminRoom(updatedRoom),
       };
     });
   },
