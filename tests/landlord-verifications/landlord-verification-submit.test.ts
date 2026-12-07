@@ -710,6 +710,52 @@ describe('HTTP POST /api/v1/landlord-verifications & GET /api/v1/landlord-verifi
     assert.equal(uploadCalled, false);
   });
 
+  test('6b. Pre-Multer role guard rejects empty/missing-file POST from LANDLORD (409 ALREADY_LANDLORD) and ADMIN (403 FORBIDDEN) before Multer validation with 0 Cloudinary uploads and no extra DB query', async () => {
+    let uploadCalled = false;
+    let userFindCount = 0;
+
+    stub(mediaService, 'uploadStream', async () => {
+      uploadCalled = true;
+      return { secureUrl: 'x', publicId: 'y' };
+    });
+
+    // LANDLORD with empty POST (no files) -> 409 ALREADY_LANDLORD before Multer file validation
+    stub(prisma.user, 'findUnique', async () => {
+      userFindCount += 1;
+      return {
+        ...TENANT_USER,
+        role: 'LANDLORD',
+      };
+    });
+    const landlordEmptyRes = await request('/api/v1/landlord-verifications', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${signAccessToken(TENANT_USER.id)}` },
+    });
+    assert.equal(landlordEmptyRes.response.status, 409);
+    assert.equal(landlordEmptyRes.body.code, 'ALREADY_LANDLORD');
+    assert.equal(userFindCount, 1);
+
+    // ADMIN with empty FormData (missing files) -> 403 FORBIDDEN before Multer file validation
+    userFindCount = 0;
+    stub(prisma.user, 'findUnique', async () => {
+      userFindCount += 1;
+      return {
+        ...TENANT_USER,
+        role: 'ADMIN',
+      };
+    });
+    const adminEmptyRes = await request('/api/v1/landlord-verifications', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${signAccessToken(TENANT_USER.id)}` },
+      body: new FormData(),
+    });
+    assert.equal(adminEmptyRes.response.status, 403);
+    assert.equal(adminEmptyRes.body.code, 'FORBIDDEN');
+    assert.equal(userFindCount, 1);
+
+    assert.equal(uploadCalled, false);
+  });
+
   test('11. HTTP GET /api/v1/landlord-verifications/me requires auth (401) and returns history newest-first', async () => {
     const unauthRes = await request('/api/v1/landlord-verifications/me');
     assert.equal(unauthRes.response.status, 401);

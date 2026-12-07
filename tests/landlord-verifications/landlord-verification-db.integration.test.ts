@@ -3,7 +3,10 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { app } from '../../src/app';
-import { LANDLORD_APPLICATION_STATUS } from '../../src/common/constants/phase3-status';
+import {
+  LANDLORD_APPLICATION_STATUS,
+  NOTIFICATION_EVENT_TYPE,
+} from '../../src/common/constants/phase3-status';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
 import { mediaService } from '../../src/modules/media/media.service';
@@ -222,6 +225,361 @@ test('Live DB: after REJECTED application, resubmitting creates a new PENDING ro
     mediaService.deleteResource = originalDeleteResource;
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (userIds.length > 0) {
+      await prisma.landlordApplication
+        .deleteMany({ where: { userId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
+    }
+  }
+});
+
+test('Live DB: concurrent 2-Admin approve/reject race allows only 1 winner and rejects the 2nd with 409 INVALID_APPLICATION_STATUS', async (t) => {
+  if (!(await checkLandlordVerificationSchemaReady(t))) {
+    return;
+  }
+
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+  const userIds: string[] = [];
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const tenant = await prisma.user.create({
+      data: {
+        fullName: 'Race Review Tenant',
+        email: `p3-race-tenant-${suffix}@rentmate.test`,
+        phone: `09${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`,
+        passwordHash: 'test-only',
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    userIds.push(tenant.id);
+
+    const admin1 = await prisma.user.create({
+      data: {
+        fullName: 'Race Review Admin 1',
+        email: `p3-race-admin1-${suffix}@rentmate.test`,
+        phone: `08${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`,
+        passwordHash: 'test-only',
+        role: 'ADMIN',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    userIds.push(admin1.id);
+
+    const admin2 = await prisma.user.create({
+      data: {
+        fullName: 'Race Review Admin 2',
+        email: `p3-race-admin2-${suffix}@rentmate.test`,
+        phone: `07${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`,
+        passwordHash: 'test-only',
+        role: 'ADMIN',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    userIds.push(admin2.id);
+
+    const appRecord = await prisma.landlordApplication.create({
+      data: {
+        userId: tenant.id,
+        cccdFrontUrl: 'https://res.cloudinary.com/demo/image/upload/v1/front.webp',
+        cccdBackUrl: 'https://res.cloudinary.com/demo/image/upload/v1/back.webp',
+        ownershipProofUrl: 'https://res.cloudinary.com/demo/image/upload/v1/proof.webp',
+        status: LANDLORD_APPLICATION_STATUS.PENDING,
+      },
+    });
+
+    const [approveRes, rejectRes] = await Promise.all([
+      fetch(`${baseUrl}/api/v1/admin/landlord-verifications/${appRecord.id}/approve`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${signAccessToken(admin1.id)}` },
+      }),
+      fetch(`${baseUrl}/api/v1/admin/landlord-verifications/${appRecord.id}/reject`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${signAccessToken(admin2.id)}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          rejectionReason: 'Hồ sơ cần bổ sung thêm thông tin chủ sở hữu.',
+        }),
+      }),
+    ]);
+
+    const approveBody = await approveRes.json();
+    const rejectBody = await rejectRes.json();
+    const statuses = [approveRes.status, rejectRes.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [200, 409]);
+
+    const loserBody = approveRes.status === 409 ? approveBody : rejectBody;
+    assert.equal(loserBody.code, 'INVALID_APPLICATION_STATUS');
+
+    const auditCount = await prisma.auditLog.count({
+      where: { entityType: 'LandlordApplication', entityId: appRecord.id },
+    });
+    assert.equal(auditCount, 1);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (userIds.length > 0) {
+      await prisma.notification
+        .deleteMany({ where: { recipientId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.auditLog
+        .deleteMany({ where: { actorId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.landlordApplication
+        .deleteMany({ where: { userId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
+    }
+  }
+});
+
+test('Live DB E2E: TENANT submits -> ADMIN approves -> user creates property (201), AuditLog & Notification persisted', async (t) => {
+  if (!(await checkLandlordVerificationSchemaReady(t))) {
+    return;
+  }
+
+  const originalUploadStream = mediaService.uploadStream.bind(mediaService);
+  const originalDeleteResource = mediaService.deleteResource.bind(mediaService);
+
+  mediaService.uploadStream = async (_buffer: Buffer, options) => {
+    const publicId = options.publicId ?? `rentmate/verifications/fallback_${Date.now()}`;
+    return {
+      secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${publicId}.webp`,
+      publicId,
+    };
+  };
+  mediaService.deleteResource = async () => true;
+
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+  const userIds: string[] = [];
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const tenant = await prisma.user.create({
+      data: {
+        fullName: 'E2E Approve Tenant',
+        email: `p3-e2e-approve-tenant-${suffix}@rentmate.test`,
+        phone: `09${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`,
+        passwordHash: 'test-only',
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    userIds.push(tenant.id);
+
+    const admin = await prisma.user.create({
+      data: {
+        fullName: 'E2E Approve Admin',
+        email: `p3-e2e-approve-admin-${suffix}@rentmate.test`,
+        phone: `08${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`,
+        passwordHash: 'test-only',
+        role: 'ADMIN',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    userIds.push(admin.id);
+
+    const tenantToken = signAccessToken(tenant.id);
+    const adminToken = signAccessToken(admin.id);
+
+    // 1. TENANT submits verification
+    const submitRes = await fetch(`${baseUrl}/api/v1/landlord-verifications`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: buildVerificationFormData(),
+    });
+    assert.equal(submitRes.status, 201);
+    const submitBody = await submitRes.json();
+
+    // 2. ADMIN approves verification
+    const approveRes = await fetch(
+      `${baseUrl}/api/v1/admin/landlord-verifications/${submitBody.id}/approve`,
+      {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      },
+    );
+    assert.equal(approveRes.status, 200);
+    const approveBody = await approveRes.json();
+    assert.equal(approveBody.status, LANDLORD_APPLICATION_STATUS.APPROVED);
+    assert.equal(approveBody.applicant.role, 'LANDLORD');
+
+    // 3. Elevated user immediately creates a property -> 201 Created
+    const propRes = await fetch(`${baseUrl}/api/v1/landlord/properties`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tenantToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: `Nhà trọ E2E ${suffix}`,
+        address: '123 Võ Văn Ngân, TP. Thủ Đức, TP.HCM',
+      }),
+    });
+    assert.equal(propRes.status, 201);
+
+    // 4. Verify AuditLog and Notification in DB
+    const auditLogs = await prisma.auditLog.findMany({
+      where: {
+        entityType: 'LandlordApplication',
+        entityId: submitBody.id,
+        action: 'LANDLORD_VERIFICATION_APPROVED',
+      },
+    });
+    assert.equal(auditLogs.length, 1);
+
+    const notifications = await prisma.notification.findMany({
+      where: {
+        recipientId: tenant.id,
+        eventType: NOTIFICATION_EVENT_TYPE.LANDLORD_VERIFICATION_APPROVED,
+      },
+    });
+    assert.equal(notifications.length, 1);
+  } finally {
+    mediaService.uploadStream = originalUploadStream;
+    mediaService.deleteResource = originalDeleteResource;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (userIds.length > 0) {
+      await prisma.property
+        .deleteMany({ where: { landlordId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.notification
+        .deleteMany({ where: { recipientId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.auditLog
+        .deleteMany({ where: { actorId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.landlordApplication
+        .deleteMany({ where: { userId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
+    }
+  }
+});
+
+test('Live DB E2E: ADMIN rejects -> TENANT resubmits new PENDING (201) -> GET /me returns both new PENDING and old REJECTED', async (t) => {
+  if (!(await checkLandlordVerificationSchemaReady(t))) {
+    return;
+  }
+
+  const originalUploadStream = mediaService.uploadStream.bind(mediaService);
+  const originalDeleteResource = mediaService.deleteResource.bind(mediaService);
+
+  mediaService.uploadStream = async (_buffer: Buffer, options) => {
+    const publicId = options.publicId ?? `rentmate/verifications/fallback_${Date.now()}`;
+    return {
+      secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${publicId}.webp`,
+      publicId,
+    };
+  };
+  mediaService.deleteResource = async () => true;
+
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+  const userIds: string[] = [];
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const tenant = await prisma.user.create({
+      data: {
+        fullName: 'E2E Reject Tenant',
+        email: `p3-e2e-reject-tenant-${suffix}@rentmate.test`,
+        phone: `07${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`,
+        passwordHash: 'test-only',
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    userIds.push(tenant.id);
+
+    const admin = await prisma.user.create({
+      data: {
+        fullName: 'E2E Reject Admin',
+        email: `p3-e2e-reject-admin-${suffix}@rentmate.test`,
+        phone: `06${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`,
+        passwordHash: 'test-only',
+        role: 'ADMIN',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    userIds.push(admin.id);
+
+    const tenantToken = signAccessToken(tenant.id);
+    const adminToken = signAccessToken(admin.id);
+
+    // 1. TENANT submits first application
+    const submit1Res = await fetch(`${baseUrl}/api/v1/landlord-verifications`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: buildVerificationFormData(),
+    });
+    assert.equal(submit1Res.status, 201);
+    const submit1Body = await submit1Res.json();
+
+    // 2. ADMIN rejects first application
+    const reason = 'Giấy tờ chứng minh sở hữu bị mờ và thiếu trang dấu giáp lai.';
+    const rejectRes = await fetch(
+      `${baseUrl}/api/v1/admin/landlord-verifications/${submit1Body.id}/reject`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ rejectionReason: reason }),
+      },
+    );
+    assert.equal(rejectRes.status, 200);
+    const rejectBody = await rejectRes.json();
+    assert.equal(rejectBody.status, LANDLORD_APPLICATION_STATUS.REJECTED);
+    assert.equal(rejectBody.applicant.role, 'TENANT');
+
+    // 3. TENANT resubmits new application -> 201 Created
+    const submit2Res = await fetch(`${baseUrl}/api/v1/landlord-verifications`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: buildVerificationFormData(),
+    });
+    assert.equal(submit2Res.status, 201);
+    const submit2Body = await submit2Res.json();
+    assert.notEqual(submit2Body.id, submit1Body.id);
+
+    // 4. GET /me returns both new PENDING and old REJECTED
+    const historyRes = await fetch(`${baseUrl}/api/v1/landlord-verifications/me`, {
+      headers: { Authorization: `Bearer ${tenantToken}` },
+    });
+    assert.equal(historyRes.status, 200);
+    const historyBody = await historyRes.json();
+    assert.equal(historyBody.items.length, 2);
+    assert.equal(historyBody.items[0].id, submit2Body.id);
+    assert.equal(historyBody.items[0].status, LANDLORD_APPLICATION_STATUS.PENDING);
+    assert.equal(historyBody.items[1].id, submit1Body.id);
+    assert.equal(historyBody.items[1].status, LANDLORD_APPLICATION_STATUS.REJECTED);
+    assert.equal(historyBody.items[1].rejectionReason, reason);
+  } finally {
+    mediaService.uploadStream = originalUploadStream;
+    mediaService.deleteResource = originalDeleteResource;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (userIds.length > 0) {
+      await prisma.notification
+        .deleteMany({ where: { recipientId: { in: userIds } } })
+        .catch(() => {});
+      await prisma.auditLog
+        .deleteMany({ where: { actorId: { in: userIds } } })
+        .catch(() => {});
       await prisma.landlordApplication
         .deleteMany({ where: { userId: { in: userIds } } })
         .catch(() => {});
