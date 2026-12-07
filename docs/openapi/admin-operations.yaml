@@ -1,0 +1,730 @@
+openapi: 3.1.0
+info:
+  title: RentMate — Admin Users, Room Moderation & Immutable AuditLog API
+  version: 1.0.0
+  description: |
+    Đặc tả API chuẩn OpenAPI 3.1 cho phân hệ Quản trị Người dùng, Khóa/Mở khóa Phòng vi phạm
+    và Nhật ký kiểm toán bất biến (`BE-P4-04` / Issue #54).
+
+    - Tất cả 9 endpoint đều được bảo vệ bởi `requireRole('ADMIN')` (JWT hợp lệ, `role = 'ADMIN'`, `accountStatus = 'ACTIVE'`).
+    - Tuyệt đối không trả về `passwordHash` trong bất kỳ response nào.
+    - `AuditLog` bất biến theo `BR-23`: chỉ hỗ trợ `GET`, không có `PUT` / `PATCH` / `DELETE`.
+    - Khóa/mở khóa phòng bởi Admin chỉ cập nhật `adminLocked`, `adminLockReason`, `adminLockedAt` và giữ nguyên `visibilityStatus`.
+servers:
+  - url: http://localhost:5000
+    description: Local Development
+tags:
+  - name: Admin Users
+    description: Quản lý danh sách, chi tiết, khóa/mở khóa và cảnh báo người dùng
+  - name: Admin Rooms
+    description: Khóa và mở khóa phòng vi phạm bởi quản trị viên
+  - name: Admin Audit Logs
+    description: Truy vấn nhật ký kiểm toán bất biến (BR-23)
+
+paths:
+  /api/v1/admin/users:
+    get:
+      tags: [Admin Users]
+      summary: Lấy danh sách người dùng có bộ lọc và phân trang
+      operationId: listAdminUsers
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [TENANT, LANDLORD, ADMIN]
+        - name: accountStatus
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, LOCKED, PENDING_VERIFICATION]
+        - name: hasBadDebt
+          in: query
+          schema:
+            type: string
+            enum: ['true', 'false']
+        - name: keyword
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Danh sách người dùng (không bao gồm passwordHash)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAdminUsersResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/users/{userId}:
+    get:
+      tags: [Admin Users]
+      summary: Lấy chi tiết người dùng và thống kê tổng quan
+      operationId: getAdminUserDetail
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: Chi tiết người dùng và thống kê
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/users/{userId}/lock:
+    patch:
+      tags: [Admin Users]
+      summary: Khóa tài khoản người dùng và thu hồi toàn bộ RefreshSession đang hoạt động
+      operationId: lockAdminUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequiredBody'
+      responses:
+        '200':
+          description: Khóa tài khoản thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LockAdminUserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrCannotLockAdmin'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableSelfLock'
+
+  /api/v1/admin/users/{userId}/unlock:
+    patch:
+      tags: [Admin Users]
+      summary: Mở khóa tài khoản người dùng
+      operationId: unlockAdminUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonOptionalBody'
+      responses:
+        '200':
+          description: Mở khóa tài khoản thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnlockAdminUserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/admin/users/{userId}/warnings:
+    post:
+      tags: [Admin Users]
+      summary: Gửi cảnh báo từ quản trị viên tới người dùng
+      operationId: warnAdminUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WarnAdminUserBody'
+      responses:
+        '201':
+          description: Gửi cảnh báo thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WarnAdminUserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/rooms/{roomId}/lock:
+    patch:
+      tags: [Admin Rooms]
+      summary: Khóa phòng vi phạm bởi quản trị viên (giữ nguyên visibilityStatus)
+      operationId: lockAdminRoom
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RoomIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequiredBody'
+      responses:
+        '200':
+          description: Khóa phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRoomModerationResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/admin/rooms/{roomId}/unlock:
+    patch:
+      tags: [Admin Rooms]
+      summary: Mở khóa phòng đã bị quản trị viên khóa (giữ nguyên visibilityStatus)
+      operationId: unlockAdminRoom
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RoomIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonOptionalBody'
+      responses:
+        '200':
+          description: Mở khóa phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRoomModerationResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/admin/audit-logs:
+    get:
+      tags: [Admin Audit Logs]
+      summary: Tra cứu danh sách nhật ký kiểm toán bất biến (BR-23)
+      operationId: listAdminAuditLogs
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entityType
+          in: query
+          schema:
+            type: string
+            maxLength: 60
+        - name: entityId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            type: string
+            maxLength: 60
+        - name: actorId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          description: Ngày YYYY-MM-DD hoặc ISO 8601 datetime
+          schema:
+            type: string
+        - name: to
+          in: query
+          description: Ngày YYYY-MM-DD (bao gồm đến 23:59:59.999Z) hoặc ISO 8601 datetime
+          schema:
+            type: string
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Danh sách AuditLog theo thứ tự mới nhất trước
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAdminAuditLogsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/audit-logs/{logId}:
+    get:
+      tags: [Admin Audit Logs]
+      summary: Xem chi tiết một bản ghi AuditLog bất biến
+      operationId: getAdminAuditLogDetail
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/LogIdPath'
+      responses:
+        '200':
+          description: Chi tiết bản ghi AuditLog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAuditLogDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    UserIdPath:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RoomIdPath:
+      name: roomId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LogIdPath:
+      name: logId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PageQuery:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    PaginationDTO:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+        totalPages:
+          type: integer
+
+    AdminUserDTO:
+      type: object
+      description: Thông tin người dùng an toàn (tuyệt đối không có passwordHash)
+      required:
+        - id
+        - fullName
+        - email
+        - phone
+        - role
+        - accountStatus
+        - hasBadDebt
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        role:
+          type: string
+          enum: [TENANT, LANDLORD, ADMIN]
+        accountStatus:
+          type: string
+          enum: [ACTIVE, LOCKED, PENDING_VERIFICATION]
+        avatarUrl:
+          type: [string, 'null']
+        dateOfBirth:
+          type: [string, 'null']
+        address:
+          type: [string, 'null']
+        idCardNumber:
+          type: [string, 'null']
+        idCardIssuedDate:
+          type: [string, 'null']
+        idCardIssuedPlace:
+          type: [string, 'null']
+        hasBadDebt:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AdminUserOverviewStatsDTO:
+      type: object
+      required:
+        - propertyCount
+        - contractCount
+        - activeContractCount
+        - complaintsFiledCount
+        - complaintsAgainstCount
+      properties:
+        propertyCount:
+          type: integer
+        contractCount:
+          type: integer
+        activeContractCount:
+          type: integer
+        complaintsFiledCount:
+          type: integer
+        complaintsAgainstCount:
+          type: integer
+
+    ListAdminUsersResponse:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUserDTO'
+        pagination:
+          $ref: '#/components/schemas/PaginationDTO'
+
+    AdminUserDetailResponse:
+      type: object
+      required: [user, stats]
+      properties:
+        user:
+          $ref: '#/components/schemas/AdminUserDTO'
+        stats:
+          $ref: '#/components/schemas/AdminUserOverviewStatsDTO'
+
+    ReasonRequiredBody:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 1000
+
+    ReasonOptionalBody:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+
+    LockAdminUserResponse:
+      type: object
+      required: [user, revokedSessionsCount]
+      properties:
+        user:
+          $ref: '#/components/schemas/AdminUserDTO'
+        revokedSessionsCount:
+          type: integer
+
+    UnlockAdminUserResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/AdminUserDTO'
+
+    WarnAdminUserBody:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 5
+          maxLength: 1000
+        relatedComplaintId:
+          type: string
+          format: uuid
+
+    AdminNotificationDTO:
+      type: object
+      required: [id, recipientId, title, eventType, payload, isRead, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        recipientId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        eventType:
+          type: string
+        payload:
+          type: [object, 'null']
+        isRead:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    WarnAdminUserResponse:
+      type: object
+      required: [notification, userId, message, relatedComplaintId]
+      properties:
+        notification:
+          $ref: '#/components/schemas/AdminNotificationDTO'
+        userId:
+          type: string
+          format: uuid
+        message:
+          type: string
+        relatedComplaintId:
+          type: [string, 'null']
+          format: uuid
+
+    AdminRoomDTO:
+      type: object
+      required:
+        - id
+        - propertyId
+        - roomCode
+        - occupancyStatus
+        - visibilityStatus
+        - isArchived
+        - adminLocked
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        propertyId:
+          type: string
+          format: uuid
+        roomCode:
+          type: string
+        occupancyStatus:
+          type: string
+        visibilityStatus:
+          type: string
+        isArchived:
+          type: boolean
+        adminLocked:
+          type: boolean
+        adminLockReason:
+          type: [string, 'null']
+        adminLockedAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminRoomModerationResponse:
+      type: object
+      required: [room]
+      properties:
+        room:
+          $ref: '#/components/schemas/AdminRoomDTO'
+
+    AdminAuditActorDTO:
+      type: object
+      required: [id, fullName, email, role, accountStatus]
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+        accountStatus:
+          type: string
+
+    AdminAuditLogDTO:
+      type: object
+      required: [id, actorId, actor, entityType, entityId, action, oldData, newData, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        actorId:
+          type: [string, 'null']
+          format: uuid
+        actor:
+          oneOf:
+            - $ref: '#/components/schemas/AdminAuditActorDTO'
+            - type: 'null'
+        entityType:
+          type: string
+        entityId:
+          type: string
+          format: uuid
+        action:
+          type: string
+        oldData:
+          type: [object, array, string, number, boolean, 'null']
+        newData:
+          type: [object, array, string, number, boolean, 'null']
+        createdAt:
+          type: string
+          format: date-time
+
+    ListAdminAuditLogsResponse:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminAuditLogDTO'
+        pagination:
+          $ref: '#/components/schemas/PaginationDTO'
+
+    ApiErrorResponse:
+      type: object
+      required: [success, code, message, traceId]
+      properties:
+        success:
+          type: boolean
+          const: false
+        code:
+          type: string
+        message:
+          type: string
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        traceId:
+          type: string
+
+  responses:
+    ValidationError:
+      description: Dữ liệu đầu vào không hợp lệ (400 VALIDATION_ERROR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    Unauthorized:
+      description: Thiếu hoặc token không hợp lệ (401 UNAUTHORIZED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    Forbidden:
+      description: Không có quyền ADMIN hoặc tài khoản bị khóa (403 FORBIDDEN / ACCOUNT_LOCKED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    ForbiddenOrCannotLockAdmin:
+      description: Không có quyền ADMIN hoặc cố gắng khóa tài khoản ADMIN (403 FORBIDDEN / ACCOUNT_LOCKED / CANNOT_LOCK_ADMIN)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    NotFound:
+      description: Không tìm thấy tài nguyên (404 NOT_FOUND)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    Conflict:
+      description: Xung đột trạng thái hiện tại (409 USER_ALREADY_LOCKED / USER_NOT_LOCKED / ROOM_ALREADY_LOCKED / ROOM_NOT_LOCKED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    UnprocessableSelfLock:
+      description: Không thể tự khóa tài khoản của chính mình (422 CANNOT_LOCK_SELF)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
