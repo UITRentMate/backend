@@ -57,11 +57,20 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
   return {
     runInTransaction: async (fn) => fn({} as Prisma.TransactionClient),
     lockContractRow: async () => {},
+    lockInvoiceRow: async () => {},
     findContractForMeterReading: async () => makeContract(),
-    findRoomForMeterReadingAccess: async () => ({ id: roomId }),
+    findRoomForMeterReadingAccess: async () => ({ id: roomId, activeContractId: null }),
     findPreviousMeterReading: async () => null,
+    findExistingMeterReadingOnInvoice: async () => null,
+    findMeterReadingsOnInvoice: async () => [],
     findActiveMonthlyInvoiceForMonth: async () => null,
     createDraftMonthlyInvoice: async () => ({ id: invoiceId, status: INVOICE_STATUS.DRAFT }),
+    createAdjustmentDraftInvoice: async () => ({ id: invoiceId }),
+    findInvoiceByIdForContract: async () => null,
+    findInvoiceWithDetailsById: async () => null,
+    findBillableRepairTickets: async () => [],
+    markRepairTicketsBilled: async () => {},
+    replaceInvoiceItemsAndUpdateTotals: async () => {},
     upsertMeterReading: async (_tx, data): Promise<MeterReadingWithInvoiceRow> => ({
       id: readingId,
       invoiceId: data.invoiceId,
@@ -282,7 +291,7 @@ test('listRoomMeterReadings kiểm tra Anti-IDOR 404 và trả phân trang đún
   const service = createInvoiceService(
     makeDeps({
       findRoomForMeterReadingAccess: async (_roomId, actor) =>
-        actor.id === strangerId ? null : { id: roomId },
+        actor.id === strangerId ? null : { id: roomId, activeContractId: null },
       findRoomMeterReadings: async () => ({
         items: [
           {
