@@ -95,6 +95,16 @@ function invoiceNotFound(): ApiError {
   return new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hóa đơn');
 }
 
+function assertNotLiquidationInvoice(invoiceType: string): void {
+  if (invoiceType === INVOICE_TYPE.LIQUIDATION) {
+    throw new ApiError(
+      409,
+      'LIQUIDATION_INVOICE_MANAGED_SEPARATELY',
+      'Hóa đơn thanh lý được quản lý qua quy trình trả phòng/thanh lý hợp đồng',
+    );
+  }
+}
+
 function mapMeterReadingToDto(row: MeterReadingWithInvoiceRow): MeterReadingDto {
   const previousValue = row.previousValue.toNumber();
   const currentValue = row.currentValue.toNumber();
@@ -861,6 +871,8 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         throw invoiceNotFound();
       }
 
+      assertNotLiquidationInvoice(existing.invoiceType);
+
       if (existing.status !== INVOICE_STATUS.DRAFT) {
         throw new ApiError(
           409,
@@ -978,6 +990,8 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         throw invoiceNotFound();
       }
 
+      assertNotLiquidationInvoice(existing.invoiceType);
+
       if (existing.status !== INVOICE_STATUS.DRAFT) {
         throw new ApiError(
           409,
@@ -1075,6 +1089,8 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
       if (!existing || existing.contract.room.property.landlordId !== actor.id) {
         throw invoiceNotFound();
       }
+
+      assertNotLiquidationInvoice(existing.invoiceType);
 
       if (existing.paidAmount.toNumber() > 0) {
         throw new ApiError(

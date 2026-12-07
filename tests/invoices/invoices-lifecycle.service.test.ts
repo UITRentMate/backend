@@ -455,3 +455,43 @@ test('Phase 2 review fixes: PUT bỏ REPAIR nhả RepairTicket, recordMeterReadi
     (err: unknown) => err instanceof ApiError && err.statusCode === 400,
   );
 });
+
+test('LIQUIDATION guard: updateDraftInvoice, issueInvoice, cancelInvoice đều chặn hóa đơn LIQUIDATION với 409', async () => {
+  const liqService = createInvoiceService(
+    makeDeps({
+      findInvoiceWithDetailsById: async () => ({
+        ...makeLifecycleInvoice({ invoiceType: INVOICE_TYPE.LIQUIDATION }),
+        contract: { room: { property: { landlordId } } },
+      }),
+      findInvoiceForLifecycle: async () =>
+        makeLifecycleInvoice({ invoiceType: INVOICE_TYPE.LIQUIDATION }),
+    }),
+  );
+
+  await assert.rejects(
+    () => liqService.updateDraftInvoice({ id: landlordId, role: 'LANDLORD' }, invoiceId, { dueAt: null }),
+    (err: unknown) =>
+      err instanceof ApiError &&
+      err.statusCode === 409 &&
+      err.code === 'LIQUIDATION_INVOICE_MANAGED_SEPARATELY',
+  );
+
+  await assert.rejects(
+    () => liqService.issueInvoice({ id: landlordId, role: 'LANDLORD' }, invoiceId, {}),
+    (err: unknown) =>
+      err instanceof ApiError &&
+      err.statusCode === 409 &&
+      err.code === 'LIQUIDATION_INVOICE_MANAGED_SEPARATELY',
+  );
+
+  await assert.rejects(
+    () =>
+      liqService.cancelInvoice({ id: landlordId, role: 'LANDLORD' }, invoiceId, {
+        cancelledReason: 'Thử hủy thanh lý',
+      }),
+    (err: unknown) =>
+      err instanceof ApiError &&
+      err.statusCode === 409 &&
+      err.code === 'LIQUIDATION_INVOICE_MANAGED_SEPARATELY',
+  );
+});
