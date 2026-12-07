@@ -1,0 +1,132 @@
+import type { Prisma, PrismaClient } from '@prisma/client';
+
+export type PrismaDbClient = PrismaClient | Prisma.TransactionClient;
+
+export const ADMIN_USER_ROLES = ['TENANT', 'LANDLORD', 'ADMIN'] as const;
+export type AdminUserRole = (typeof ADMIN_USER_ROLES)[number];
+
+export const ADMIN_USER_ACCOUNT_STATUSES = [
+  'ACTIVE',
+  'LOCKED',
+  'PENDING_VERIFICATION',
+] as const;
+export type AdminUserAccountStatus = (typeof ADMIN_USER_ACCOUNT_STATUSES)[number];
+
+export interface AdminUserRow {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: string;
+  accountStatus: string;
+  avatarUrl: string | null;
+  dateOfBirth: Date | null;
+  address: string | null;
+  idCardNumber: string | null;
+  idCardIssuedDate: Date | null;
+  idCardIssuedPlace: string | null;
+  hasBadDebt: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface AdminUserDTO {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: string;
+  accountStatus: string;
+  avatarUrl: string | null;
+  dateOfBirth: string | null;
+  address: string | null;
+  idCardNumber: string | null;
+  idCardIssuedDate: string | null;
+  idCardIssuedPlace: string | null;
+  hasBadDebt: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListAdminUsersQuery {
+  role?: AdminUserRole;
+  accountStatus?: AdminUserAccountStatus;
+  hasBadDebt?: boolean;
+  keyword?: string;
+  page: number;
+  limit: number;
+}
+
+export interface AdminPaginationDTO {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface ListAdminUsersResponseDTO {
+  items: AdminUserDTO[];
+  pagination: AdminPaginationDTO;
+}
+
+export interface AdminUserOverviewStatsDTO {
+  propertyCount: number;
+  contractCount: number;
+  activeContractCount: number;
+  complaintsFiledCount: number;
+  complaintsAgainstCount: number;
+}
+
+export interface AdminUserDetailResponseDTO {
+  user: AdminUserDTO;
+  stats: AdminUserOverviewStatsDTO;
+}
+
+export interface LockAdminUserInput {
+  reason: string;
+}
+
+export interface LockAdminUserResponseDTO {
+  user: AdminUserDTO;
+  revokedSessionsCount: number;
+}
+
+export interface UnlockAdminUserInput {
+  reason?: string;
+}
+
+export interface UnlockAdminUserResponseDTO {
+  user: AdminUserDTO;
+}
+
+export interface WarnAdminUserInput {
+  message: string;
+  relatedComplaintId?: string;
+}
+
+export interface AdminNotificationRow {
+  id: string;
+  recipientId: string;
+  title: string;
+  eventType: string;
+  payload: Prisma.JsonValue | null;
+  isRead: boolean;
+  createdAt: Date;
+}
+
+export interface AdminNotificationDTO {
+  id: string;
+  recipientId: string;
+  title: string;
+  eventType: string;
+  payload: unknown;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface WarnAdminUserResponseDTO {
+  notification: AdminNotificationDTO;
+  userId: string;
+  message: string;
+  relatedComplaintId: string | null;
+}

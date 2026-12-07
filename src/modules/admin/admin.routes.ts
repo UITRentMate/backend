@@ -1,0 +1,35 @@
+import { Router } from 'express';
+import { requireRole } from '../../common/middleware/require-role';
+import { AdminController } from './admin.controller';
+
+export const adminRouter = Router();
+
+adminRouter.get(
+  '/api/v1/admin/users',
+  requireRole('ADMIN'),
+  AdminController.listUsers,
+);
+
+adminRouter.get(
+  '/api/v1/admin/users/:userId',
+  requireRole('ADMIN'),
+  AdminController.getUserDetail,
+);
+
+adminRouter.patch(
+  '/api/v1/admin/users/:userId/lock',
+  requireRole('ADMIN'),
+  AdminController.lockUser,
+);
+
+adminRouter.patch(
+  '/api/v1/admin/users/:userId/unlock',
+  requireRole('ADMIN'),
+  AdminController.unlockUser,
+);
+
+adminRouter.post(
+  '/api/v1/admin/users/:userId/warnings',
+  requireRole('ADMIN'),
+  AdminController.warnUser,
+);
