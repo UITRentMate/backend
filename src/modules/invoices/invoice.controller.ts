@@ -2,8 +2,10 @@ import type { Request, Response } from 'express';
 
 import { invoiceService } from './invoice.service';
 import {
+  validateCreateInvoiceBody,
   validateListRoomMeterReadingsQuery,
   validateRecordMeterReadingBody,
+  validateUpdateDraftInvoiceBody,
   validateUuidParam,
 } from './invoice.validation';
 
@@ -26,6 +28,24 @@ export async function listRoomMeterReadingsController(req: Request, res: Respons
     res.locals.currentUser!,
     roomId,
     query,
+  );
+  res.status(200).json(result);
+}
+
+export async function createInvoiceController(req: Request, res: Response): Promise<void> {
+  const contractId = validateUuidParam(req.params.contractId, 'contractId');
+  const input = validateCreateInvoiceBody(req.body);
+  const result = await invoiceService.createInvoice(res.locals.currentUser!, contractId, input);
+  res.status(201).json(result);
+}
+
+export async function updateDraftInvoiceController(req: Request, res: Response): Promise<void> {
+  const invoiceId = validateUuidParam(req.params.invoiceId, 'invoiceId');
+  const input = validateUpdateDraftInvoiceBody(req.body);
+  const result = await invoiceService.updateDraftInvoice(
+    res.locals.currentUser!,
+    invoiceId,
+    input,
   );
   res.status(200).json(result);
 }

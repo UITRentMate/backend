@@ -50,6 +50,26 @@ export function formatBillingMonth(date: Date): string {
 }
 
 /**
+ * Kiểm tra tháng lập hóa đơn có sớm hơn tháng kích hoạt hợp đồng theo giờ Việt Nam (UTC+7) hay không.
+ */
+export function isBillingMonthBeforeActivation(
+  billingMonth: string,
+  contractActivatedAt: Date | null,
+): boolean {
+  if (!contractActivatedAt || Number.isNaN(contractActivatedAt.getTime())) {
+    return false;
+  }
+
+  const monthStart = parseBillingMonthToDate(billingMonth);
+  const targetYm = monthStart.getUTCFullYear() * 12 + (monthStart.getUTCMonth() + 1);
+
+  const vnActivated = new Date(contractActivatedAt.getTime() + VN_TIMEZONE_OFFSET_MS);
+  const activatedYm = vnActivated.getUTCFullYear() * 12 + (vnActivated.getUTCMonth() + 1);
+
+  return targetYm < activatedYm;
+}
+
+/**
  * Tính lượng tiêu thụ điện/nước và thành tiền làm tròn đơn vị đồng (VND).
  * Chặn chỉ số mới nhỏ hơn chỉ số kỳ trước (422 METER_READING_REGRESSION).
  */

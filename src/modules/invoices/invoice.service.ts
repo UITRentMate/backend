@@ -3,7 +3,9 @@ import { Prisma } from '@prisma/client';
 import { AUDIT_ACTION, AUDIT_ENTITY_TYPE } from '../../common/constants/admin-complaint.constants';
 import {
   BILLING_NOTIFICATION_EVENT_TYPE,
+  INVOICE_ITEM_TYPE,
   INVOICE_STATUS,
+  INVOICE_TYPE,
   METER_TYPE,
   type MeterType,
 } from '../../common/constants/billing.constants';
@@ -13,33 +15,58 @@ import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification } from '../../common/utils/notification.util';
 import {
   calculateMeterUsage,
+  calculateMonthlyRent,
+  calculateWaterEstimate,
   formatBillingMonth,
+  isBillingMonthBeforeActivation,
   parseBillingMonthToDate,
   roundTo3Decimals,
 } from './invoice.calculator';
 import { rollbackMeterReadingPhoto, uploadMeterReadingPhoto } from './invoice.cloudinary';
 import {
+  createAdjustmentDraftInvoice,
   createDraftMonthlyInvoice,
   findActiveMonthlyInvoiceForMonth,
+  findBillableRepairTickets,
   findContractForMeterReading,
+  findExistingMeterReadingOnInvoice,
+  findInvoiceByIdForContract,
+  findInvoiceWithDetailsById,
+  findMeterReadingsOnInvoice,
   findPreviousMeterReading,
   findRoomForMeterReadingAccess,
   findRoomMeterReadings,
   lockContractRow,
+  lockInvoiceRow,
+  markRepairTicketsBilled,
+  replaceInvoiceItemsAndUpdateTotals,
   runInInvoiceTransaction,
   upsertMeterReading,
   type InvoiceDbClient,
 } from './invoice.repository';
 import type {
   ContractForMeterReading,
+  CreateAdjustmentInvoiceInput,
+  CreateInvoiceInput,
+  CreateMonthlyInvoiceInput,
   InvoiceActor,
+  InvoiceDto,
+  InvoiceWithDetailsRow,
   ListRoomMeterReadingsQuery,
   ListRoomMeterReadingsResponse,
   MeterReadingDto,
   MeterReadingWithInvoiceRow,
   RecordMeterReadingInput,
   RecordMeterReadingResponse,
+  UpdateDraftInvoiceInput,
 } from './invoice.types';
+
+const ADJUSTABLE_INVOICE_STATUSES = new Set<string>([
+  INVOICE_STATUS.ISSUED,
+  INVOICE_STATUS.PARTIALLY_PAID,
+  INVOICE_STATUS.OVERDUE,
+  INVOICE_STATUS.PAID,
+]);
 
 function contractNotFound(): ApiError {
   return new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hợp đồng');
@@ -47,6 +74,10 @@ function contractNotFound(): ApiError {
 
 function roomNotFound(): ApiError {
   return new ApiError(404, 'NOT_FOUND', 'Không tìm thấy phòng trọ');
+}
+
+function invoiceNotFound(): ApiError {
+  return new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hóa đơn');
 }
 
 function mapMeterReadingToDto(row: MeterReadingWithInvoiceRow): MeterReadingDto {
@@ -66,6 +97,41 @@ function mapMeterReadingToDto(row: MeterReadingWithInvoiceRow): MeterReadingDto 
     photoUrl: row.photoUrl,
     recordedById: row.recordedById,
     recordedAt: row.recordedAt.toISOString(),
+  };
+}
+
+function mapInvoiceToDto(row: InvoiceWithDetailsRow): InvoiceDto {
+  return {
+    id: row.id,
+    contractId: row.contractId,
+    adjustsInvoiceId: row.adjustsInvoiceId,
+    invoiceType: row.invoiceType,
+    billingMonth: row.billingMonth ? formatBillingMonth(row.billingMonth) : null,
+    status: row.status,
+    baseAmount: row.baseAmount.toNumber(),
+    oldDebt: row.oldDebt.toNumber(),
+    totalAmount: row.totalAmount.toNumber(),
+    paidAmount: row.paidAmount.toNumber(),
+    lateFee: row.lateFee.toNumber(),
+    isWaterEstimated: row.isWaterEstimated,
+    cancelledReason: row.cancelledReason,
+    dueAt: row.dueAt ? row.dueAt.toISOString() : null,
+    issuedAt: row.issuedAt ? row.issuedAt.toISOString() : null,
+    paidAt: row.paidAt ? row.paidAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    items: row.items.map((item) => ({
+      id: item.id,
+      invoiceId: item.invoiceId,
+      itemType: item.itemType,
+      description: item.description,
+      quantity: item.quantity.toNumber(),
+      unitPrice: item.unitPrice.toNumber(),
+      amount: item.amount.toNumber(),
+      reason: item.reason,
+      evidenceUrl: item.evidenceUrl,
+    })),
+    meterReadings: row.meterReadings.map(mapMeterReadingToDto),
   };
 }
 
@@ -114,7 +180,7 @@ function assertContractActiveAndInvoiceEditable(
     throw new ApiError(
       409,
       'INVALID_CONTRACT_STATUS',
-      'Chỉ có thể ghi nhận chỉ số đồng hồ cho hợp đồng đang có hiệu lực',
+      'Chỉ có thể thực hiện thao tác này cho hợp đồng đang có hiệu lực',
     );
   }
 
@@ -122,7 +188,7 @@ function assertContractActiveAndInvoiceEditable(
     throw new ApiError(
       409,
       'INVOICE_ALREADY_ISSUED',
-      'Hóa đơn tháng này đã được phát hành, không thể cập nhật chỉ số đồng hồ',
+      'Hóa đơn tháng này đã được phát hành, không thể cập nhật',
     );
   }
 
@@ -132,11 +198,20 @@ function assertContractActiveAndInvoiceEditable(
 export interface InvoiceServiceDeps {
   runInTransaction: typeof runInInvoiceTransaction;
   lockContractRow: typeof lockContractRow;
+  lockInvoiceRow: typeof lockInvoiceRow;
   findContractForMeterReading: typeof findContractForMeterReading;
   findRoomForMeterReadingAccess: typeof findRoomForMeterReadingAccess;
   findPreviousMeterReading: typeof findPreviousMeterReading;
+  findExistingMeterReadingOnInvoice: typeof findExistingMeterReadingOnInvoice;
+  findMeterReadingsOnInvoice: typeof findMeterReadingsOnInvoice;
   findActiveMonthlyInvoiceForMonth: typeof findActiveMonthlyInvoiceForMonth;
   createDraftMonthlyInvoice: typeof createDraftMonthlyInvoice;
+  createAdjustmentDraftInvoice: typeof createAdjustmentDraftInvoice;
+  findInvoiceByIdForContract: typeof findInvoiceByIdForContract;
+  findInvoiceWithDetailsById: typeof findInvoiceWithDetailsById;
+  findBillableRepairTickets: typeof findBillableRepairTickets;
+  markRepairTicketsBilled: typeof markRepairTicketsBilled;
+  replaceInvoiceItemsAndUpdateTotals: typeof replaceInvoiceItemsAndUpdateTotals;
   upsertMeterReading: typeof upsertMeterReading;
   findRoomMeterReadings: typeof findRoomMeterReadings;
   uploadPhoto: typeof uploadMeterReadingPhoto;
@@ -148,11 +223,20 @@ export interface InvoiceServiceDeps {
 const defaultDeps: InvoiceServiceDeps = {
   runInTransaction: runInInvoiceTransaction,
   lockContractRow,
+  lockInvoiceRow,
   findContractForMeterReading,
   findRoomForMeterReadingAccess,
   findPreviousMeterReading,
+  findExistingMeterReadingOnInvoice,
+  findMeterReadingsOnInvoice,
   findActiveMonthlyInvoiceForMonth,
   createDraftMonthlyInvoice,
+  createAdjustmentDraftInvoice,
+  findInvoiceByIdForContract,
+  findInvoiceWithDetailsById,
+  findBillableRepairTickets,
+  markRepairTicketsBilled,
+  replaceInvoiceItemsAndUpdateTotals,
   upsertMeterReading,
   findRoomMeterReadings,
   uploadPhoto: uploadMeterReadingPhoto,
@@ -216,6 +300,10 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         );
         const validContract = assertContractActiveAndInvoiceEditable(contract, existingInvoice);
 
+        const existingReading = existingInvoice
+          ? await deps.findExistingMeterReadingOnInvoice(existingInvoice.id, input.meterType, tx)
+          : null;
+
         const prevReading = await deps.findPreviousMeterReading(
           validContract.id,
           input.meterType,
@@ -249,6 +337,17 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           entityType: AUDIT_ENTITY_TYPE.METER_READING,
           entityId: savedReading.id,
           action: AUDIT_ACTION.METER_READING_RECORDED,
+          ...(existingReading
+            ? {
+                oldData: {
+                  previousValue: existingReading.previousValue.toNumber(),
+                  currentValue: existingReading.currentValue.toNumber(),
+                  unitPrice: existingReading.unitPrice.toNumber(),
+                  photoUrl: existingReading.photoUrl,
+                  recordedById: existingReading.recordedById,
+                },
+              }
+            : {}),
           newData: {
             invoiceId: invoice.id,
             contractId: validContract.id,
@@ -303,12 +402,16 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
     roomId: string,
     query: ListRoomMeterReadingsQuery,
   ): Promise<ListRoomMeterReadingsResponse> {
-    const room = await deps.findRoomForMeterReadingAccess(roomId, actor);
-    if (!room) {
+    const access = await deps.findRoomForMeterReadingAccess(roomId, actor);
+    if (!access) {
       throw roomNotFound();
     }
 
-    const { items, totalItems } = await deps.findRoomMeterReadings(roomId, query);
+    const { items, totalItems } = await deps.findRoomMeterReadings(
+      roomId,
+      query,
+      access.activeContractId,
+    );
 
     return {
       items: items.map(mapMeterReadingToDto),
@@ -321,10 +424,421 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
     };
   }
 
+  async function createMonthlyInvoice(
+    actor: InvoiceActor,
+    contractId: string,
+    input: CreateMonthlyInvoiceInput,
+  ): Promise<InvoiceDto> {
+    const billingMonthDate = parseBillingMonthToDate(input.billingMonth);
+
+    try {
+      return await deps.runInTransaction(async (tx) => {
+        await deps.lockContractRow(tx, contractId);
+
+        const contract = await deps.findContractForMeterReading(contractId, actor, tx);
+        const existingInvoice = await deps.findActiveMonthlyInvoiceForMonth(
+          contractId,
+          billingMonthDate,
+          tx,
+        );
+        const validContract = assertContractActiveAndInvoiceEditable(contract, existingInvoice);
+
+        if (isBillingMonthBeforeActivation(input.billingMonth, validContract.activatedAt)) {
+          throw new ApiError(
+            422,
+            'INVALID_BILLING_MONTH',
+            'Tháng lập hóa đơn không được sớm hơn tháng kích hoạt hợp đồng',
+          );
+        }
+
+        const draftInvoice =
+          existingInvoice ??
+          (await deps.createDraftMonthlyInvoice(tx, validContract.id, billingMonthDate));
+
+        const readings = await deps.findMeterReadingsOnInvoice(draftInvoice.id, tx);
+        const electricityReading = readings.find((r) => r.meterType === METER_TYPE.ELECTRICITY);
+        const waterReading = readings.find((r) => r.meterType === METER_TYPE.WATER);
+
+        const itemDrafts: Array<{
+          itemType: string;
+          description: string;
+          quantity: number;
+          unitPrice: number;
+          amount: number;
+        }> = [];
+
+        // 1. Tiền phòng (trọn tháng hoặc prorated theo ngày kích hoạt)
+        const rentCalc = calculateMonthlyRent(
+          validContract.rentSnapshot.toNumber(),
+          input.billingMonth,
+          validContract.activatedAt,
+        );
+        itemDrafts.push({
+          itemType: rentCalc.itemType,
+          description:
+            rentCalc.itemType === INVOICE_ITEM_TYPE.PRORATED_RENT
+              ? `Tiền phòng tháng ${input.billingMonth} (${rentCalc.daysBilled}/${rentCalc.daysInMonth} ngày)`
+              : `Tiền phòng tháng ${input.billingMonth}`,
+          quantity: 1,
+          unitPrice: rentCalc.amount,
+          amount: rentCalc.amount,
+        });
+
+        // 2. Phí dịch vụ cố định theo hợp đồng
+        for (const fee of validContract.contractServiceFees ?? []) {
+          const feeAmount = Math.round(fee.monthlyAmount.toNumber());
+          itemDrafts.push({
+            itemType: INVOICE_ITEM_TYPE.SERVICE_FEE,
+            description: fee.feeName,
+            quantity: 1,
+            unitPrice: feeAmount,
+            amount: feeAmount,
+          });
+        }
+
+        // 3. Tiền điện (nếu đã ghi chỉ số)
+        if (electricityReading) {
+          const prev = electricityReading.previousValue.toNumber();
+          const curr = electricityReading.currentValue.toNumber();
+          const unitPrice = electricityReading.unitPrice.toNumber();
+          const usageCalc = calculateMeterUsage(prev, curr, unitPrice);
+          itemDrafts.push({
+            itemType: INVOICE_ITEM_TYPE.ELECTRICITY,
+            description: `Tiền điện tháng ${input.billingMonth} (${usageCalc.previousValue} -> ${usageCalc.currentValue})`,
+            quantity: usageCalc.usage,
+            unitPrice: usageCalc.unitPrice,
+            amount: usageCalc.amount,
+          });
+        }
+
+        // 4. Tiền nước (ưu tiên chỉ số thực tế; nếu chưa có thì khoán 5m3)
+        let isWaterEstimated = false;
+        if (waterReading) {
+          const prev = waterReading.previousValue.toNumber();
+          const curr = waterReading.currentValue.toNumber();
+          const unitPrice = waterReading.unitPrice.toNumber();
+          const usageCalc = calculateMeterUsage(prev, curr, unitPrice);
+          itemDrafts.push({
+            itemType: INVOICE_ITEM_TYPE.WATER,
+            description: `Tiền nước tháng ${input.billingMonth} (${usageCalc.previousValue} -> ${usageCalc.currentValue})`,
+            quantity: usageCalc.usage,
+            unitPrice: usageCalc.unitPrice,
+            amount: usageCalc.amount,
+          });
+        } else {
+          const waterEst = calculateWaterEstimate(validContract.waterRate.toNumber());
+          isWaterEstimated = true;
+          itemDrafts.push({
+            itemType: waterEst.itemType,
+            description: `Tiền nước khoán tháng ${input.billingMonth} (${waterEst.quantity}m³)`,
+            quantity: waterEst.quantity,
+            unitPrice: waterEst.unitPrice,
+            amount: waterEst.amount,
+          });
+        }
+
+        // 5. Chi phí sửa chữa do người thuê chịu chưa được gắn hóa đơn
+        const repairTickets = await deps.findBillableRepairTickets(
+          validContract.roomId,
+          draftInvoice.id,
+          tx,
+        );
+        const ticketIdsToMark: string[] = [];
+        for (const ticket of repairTickets) {
+          const cost = ticket.repairCost ? ticket.repairCost.toNumber() : 0;
+          if (cost <= 0) continue;
+          const roundedCost = Math.round(cost);
+          itemDrafts.push({
+            itemType: INVOICE_ITEM_TYPE.REPAIR,
+            description: `Chi phí sửa chữa: ${ticket.title}`,
+            quantity: 1,
+            unitPrice: roundedCost,
+            amount: roundedCost,
+          });
+          if (ticket.billedInvoiceId !== draftInvoice.id) {
+            ticketIdsToMark.push(ticket.id);
+          }
+        }
+        await deps.markRepairTicketsBilled(tx, ticketIdsToMark, draftInvoice.id);
+
+        // 6. Các khoản phụ thu thêm (nếu có)
+        for (const extra of input.additionalItems ?? []) {
+          const amount = Math.round(extra.quantity * extra.unitPrice);
+          itemDrafts.push({
+            itemType: INVOICE_ITEM_TYPE.OTHER,
+            description: extra.description,
+            quantity: roundTo3Decimals(extra.quantity),
+            unitPrice: extra.unitPrice,
+            amount,
+          });
+        }
+
+        const baseAmount = itemDrafts.reduce((sum, item) => sum + item.amount, 0);
+        const prismaItems = itemDrafts.map((item) => ({
+          itemType: item.itemType,
+          description: item.description,
+          quantity: new Prisma.Decimal(item.quantity.toFixed(3)),
+          unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(2)),
+          amount: new Prisma.Decimal(item.amount.toFixed(2)),
+        }));
+
+        await deps.replaceInvoiceItemsAndUpdateTotals(
+          tx,
+          draftInvoice.id,
+          prismaItems,
+          {
+            baseAmount: new Prisma.Decimal(baseAmount.toFixed(2)),
+            oldDebt: new Prisma.Decimal('0.00'),
+            totalAmount: new Prisma.Decimal(baseAmount.toFixed(2)),
+            isWaterEstimated,
+            ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {}),
+          },
+          true,
+        );
+
+        await deps.recordAuditLog(tx, {
+          actorId: actor.id,
+          entityType: AUDIT_ENTITY_TYPE.INVOICE,
+          entityId: draftInvoice.id,
+          action: existingInvoice ? 'INVOICE_UPDATED' : 'INVOICE_CREATED',
+          newData: {
+            contractId: validContract.id,
+            invoiceType: INVOICE_TYPE.MONTHLY,
+            billingMonth: input.billingMonth,
+            baseAmount,
+            oldDebt: 0,
+            totalAmount: baseAmount,
+            isWaterEstimated,
+            itemCount: prismaItems.length,
+          },
+        });
+
+        const fullInvoice = await deps.findInvoiceWithDetailsById(draftInvoice.id, tx);
+        if (!fullInvoice) {
+          throw invoiceNotFound();
+        }
+        return mapInvoiceToDto(fullInvoice);
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ApiError(
+          409,
+          'INVOICE_ALREADY_EXISTS',
+          'Hóa đơn tháng này đã tồn tại cho hợp đồng',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async function createAdjustmentInvoice(
+    actor: InvoiceActor,
+    contractId: string,
+    input: CreateAdjustmentInvoiceInput,
+  ): Promise<InvoiceDto> {
+    return deps.runInTransaction(async (tx) => {
+      await deps.lockContractRow(tx, contractId);
+
+      const contract = await deps.findContractForMeterReading(contractId, actor, tx);
+      if (!contract) {
+        throw contractNotFound();
+      }
+
+      const targetInvoice = await deps.findInvoiceByIdForContract(
+        input.adjustsInvoiceId,
+        contractId,
+        tx,
+      );
+      if (!targetInvoice) {
+        throw invoiceNotFound();
+      }
+
+      if (!ADJUSTABLE_INVOICE_STATUSES.has(targetInvoice.status)) {
+        throw new ApiError(
+          409,
+          'INVALID_ADJUSTMENT_TARGET',
+          'Chỉ có thể tạo hóa đơn điều chỉnh cho hóa đơn đã phát hành hoặc đã thanh toán',
+        );
+      }
+
+      const prismaItems = input.items.map((item) => {
+        const quantity = roundTo3Decimals(item.quantity);
+        const amount = Math.round(quantity * item.unitPrice);
+        return {
+          itemType: INVOICE_ITEM_TYPE.ADJUSTMENT,
+          description: item.description,
+          quantity: new Prisma.Decimal(quantity.toFixed(3)),
+          unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(2)),
+          amount: new Prisma.Decimal(amount.toFixed(2)),
+          reason: input.reason,
+          evidenceUrl: input.evidenceUrl ?? null,
+        };
+      });
+
+      const baseAmount = prismaItems.reduce((sum, item) => sum + item.amount.toNumber(), 0);
+      const baseDecimal = new Prisma.Decimal(baseAmount.toFixed(2));
+
+      const created = await deps.createAdjustmentDraftInvoice(tx, {
+        contractId: contract.id,
+        adjustsInvoiceId: targetInvoice.id,
+        billingMonth: targetInvoice.billingMonth,
+        baseAmount: baseDecimal,
+        totalAmount: baseDecimal,
+        dueAt: input.dueAt ?? null,
+      });
+
+      await deps.replaceInvoiceItemsAndUpdateTotals(tx, created.id, prismaItems, {}, true);
+
+      await deps.recordAuditLog(tx, {
+        actorId: actor.id,
+        entityType: AUDIT_ENTITY_TYPE.INVOICE,
+        entityId: created.id,
+        action: 'INVOICE_CREATED',
+        newData: {
+          contractId: contract.id,
+          invoiceType: INVOICE_TYPE.ADJUSTMENT,
+          adjustsInvoiceId: targetInvoice.id,
+          reason: input.reason,
+          baseAmount,
+          totalAmount: baseAmount,
+          itemCount: prismaItems.length,
+        },
+      });
+
+      const fullInvoice = await deps.findInvoiceWithDetailsById(created.id, tx);
+      if (!fullInvoice) {
+        throw invoiceNotFound();
+      }
+      return mapInvoiceToDto(fullInvoice);
+    });
+  }
+
+  async function createInvoice(
+    actor: InvoiceActor,
+    contractId: string,
+    input: CreateInvoiceInput,
+  ): Promise<InvoiceDto> {
+    if (input.invoiceType === INVOICE_TYPE.MONTHLY) {
+      return createMonthlyInvoice(actor, contractId, input);
+    }
+    return createAdjustmentInvoice(actor, contractId, input);
+  }
+
+  async function updateDraftInvoice(
+    actor: InvoiceActor,
+    invoiceId: string,
+    input: UpdateDraftInvoiceInput,
+  ): Promise<InvoiceDto> {
+    return deps.runInTransaction(async (tx) => {
+      await deps.lockInvoiceRow(tx, invoiceId);
+
+      const existing = await deps.findInvoiceWithDetailsById(invoiceId, tx);
+      if (!existing || existing.contract?.room.property.landlordId !== actor.id) {
+        throw invoiceNotFound();
+      }
+
+      if (existing.status !== INVOICE_STATUS.DRAFT) {
+        throw new ApiError(
+          409,
+          'INVOICE_NOT_EDITABLE',
+          'Chỉ có thể chỉnh sửa hóa đơn đang ở trạng thái nháp (DRAFT)',
+        );
+      }
+
+      const replaceItems = input.items !== undefined;
+      const prismaItems = (input.items ?? []).map((item) => {
+        const quantity = roundTo3Decimals(item.quantity);
+        const amount = Math.round(quantity * item.unitPrice);
+        return {
+          itemType: item.itemType,
+          description: item.description,
+          quantity: new Prisma.Decimal(quantity.toFixed(3)),
+          unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(2)),
+          amount: new Prisma.Decimal(amount.toFixed(2)),
+          reason: item.reason ?? null,
+          evidenceUrl: item.evidenceUrl ?? null,
+        };
+      });
+
+      const updates: {
+        baseAmount?: Prisma.Decimal;
+        oldDebt?: Prisma.Decimal;
+        totalAmount?: Prisma.Decimal;
+        isWaterEstimated?: boolean;
+        dueAt?: Date | null;
+      } = {};
+
+      if (replaceItems) {
+        const baseAmount = prismaItems.reduce((sum, item) => sum + item.amount.toNumber(), 0);
+        const baseDecimal = new Prisma.Decimal(baseAmount.toFixed(2));
+        updates.baseAmount = baseDecimal;
+        updates.oldDebt = new Prisma.Decimal('0.00');
+        updates.totalAmount = baseDecimal;
+        if (existing.invoiceType === INVOICE_TYPE.MONTHLY) {
+          updates.isWaterEstimated = prismaItems.some(
+            (item) => item.itemType === INVOICE_ITEM_TYPE.WATER_ESTIMATED,
+          );
+        }
+      }
+
+      if (input.dueAt !== undefined) {
+        updates.dueAt = input.dueAt;
+      }
+
+      await deps.replaceInvoiceItemsAndUpdateTotals(
+        tx,
+        invoiceId,
+        prismaItems,
+        updates,
+        replaceItems,
+      );
+
+      await deps.recordAuditLog(tx, {
+        actorId: actor.id,
+        entityType: AUDIT_ENTITY_TYPE.INVOICE,
+        entityId: invoiceId,
+        action: 'INVOICE_UPDATED',
+        oldData: {
+          baseAmount: existing.baseAmount.toNumber(),
+          totalAmount: existing.totalAmount.toNumber(),
+          isWaterEstimated: existing.isWaterEstimated,
+          dueAt: existing.dueAt ? existing.dueAt.toISOString() : null,
+          itemCount: existing.items.length,
+        },
+        newData: {
+          baseAmount: updates.baseAmount
+            ? updates.baseAmount.toNumber()
+            : existing.baseAmount.toNumber(),
+          totalAmount: updates.totalAmount
+            ? updates.totalAmount.toNumber()
+            : existing.totalAmount.toNumber(),
+          isWaterEstimated: updates.isWaterEstimated ?? existing.isWaterEstimated,
+          dueAt:
+            input.dueAt !== undefined
+              ? input.dueAt
+                ? input.dueAt.toISOString()
+                : null
+              : existing.dueAt
+                ? existing.dueAt.toISOString()
+                : null,
+          itemCount: replaceItems ? prismaItems.length : existing.items.length,
+        },
+      });
+
+      const updated = await deps.findInvoiceWithDetailsById(invoiceId, tx);
+      if (!updated) {
+        throw invoiceNotFound();
+      }
+      return mapInvoiceToDto(updated);
+    });
+  }
+
   return {
     recordMeterReading,
     listRoomMeterReadings,
     resolvePreviousValue,
+    createInvoice,
+    updateDraftInvoice,
   };
 }
 

@@ -95,6 +95,150 @@ export interface ContractForMeterReading {
     electricityE0: Prisma.Decimal;
     waterW0: Prisma.Decimal;
   } | null;
+  contractServiceFees?: Array<{
+    id: string;
+    feeName: string;
+    monthlyAmount: Prisma.Decimal;
+  }>;
+}
+
+export interface RoomAccessResult {
+  id: string;
+  activeContractId: string | null;
+}
+
+export interface InvoiceItemInput {
+  itemType: InvoiceItemType;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  reason?: string | null;
+  evidenceUrl?: string | null;
+}
+
+export interface CreateMonthlyInvoiceInput {
+  invoiceType: 'MONTHLY';
+  billingMonth: string;
+  dueAt?: Date | null;
+  useWaterEstimate?: boolean;
+  additionalItems?: Array<{
+    description: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+}
+
+export interface CreateAdjustmentInvoiceInput {
+  invoiceType: 'ADJUSTMENT';
+  adjustsInvoiceId: string;
+  reason: string;
+  evidenceUrl?: string | null;
+  dueAt?: Date | null;
+  items: Array<{
+    description: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+}
+
+export type CreateInvoiceInput = CreateMonthlyInvoiceInput | CreateAdjustmentInvoiceInput;
+
+export interface UpdateDraftInvoiceInput {
+  dueAt?: Date | null;
+  items?: InvoiceItemInput[];
+}
+
+export interface InvoiceItemDto {
+  id: string;
+  invoiceId: string;
+  itemType: string;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+  reason: string | null;
+  evidenceUrl: string | null;
+}
+
+export interface InvoiceDto {
+  id: string;
+  contractId: string;
+  adjustsInvoiceId: string | null;
+  invoiceType: string;
+  billingMonth: string | null;
+  status: string;
+  baseAmount: number;
+  oldDebt: number;
+  totalAmount: number;
+  paidAmount: number;
+  lateFee: number;
+  isWaterEstimated: boolean;
+  cancelledReason: string | null;
+  dueAt: string | null;
+  issuedAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: InvoiceItemDto[];
+  meterReadings: MeterReadingDto[];
+}
+
+export interface InvoiceItemRow {
+  id: string;
+  invoiceId: string;
+  itemType: string;
+  description: string;
+  quantity: Prisma.Decimal;
+  unitPrice: Prisma.Decimal;
+  amount: Prisma.Decimal;
+  reason: string | null;
+  evidenceUrl: string | null;
+}
+
+export interface InvoiceWithDetailsRow {
+  id: string;
+  contractId: string;
+  adjustsInvoiceId: string | null;
+  invoiceType: string;
+  billingMonth: Date | null;
+  status: string;
+  baseAmount: Prisma.Decimal;
+  oldDebt: Prisma.Decimal;
+  totalAmount: Prisma.Decimal;
+  paidAmount: Prisma.Decimal;
+  lateFee: Prisma.Decimal;
+  isWaterEstimated: boolean;
+  cancelledReason: string | null;
+  dueAt: Date | null;
+  issuedAt: Date | null;
+  paidAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  items: InvoiceItemRow[];
+  meterReadings: MeterReadingWithInvoiceRow[];
+  contract?: {
+    room: {
+      property: {
+        landlordId: string;
+      };
+    };
+  };
+}
+
+export interface ExistingMeterReadingSnapshot {
+  id: string;
+  previousValue: Prisma.Decimal;
+  currentValue: Prisma.Decimal;
+  unitPrice: Prisma.Decimal;
+  photoUrl: string;
+  recordedById: string | null;
+}
+
+export interface BillableRepairTicketRow {
+  id: string;
+  title: string;
+  repairCost: Prisma.Decimal | null;
+  billedInvoiceId: string | null;
 }
 
 export interface MeterReadingWithInvoiceRow {

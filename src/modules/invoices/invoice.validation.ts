@@ -1,9 +1,14 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 
-import { METER_TYPE } from '../../common/constants/billing.constants';
+import { INVOICE_ITEM_TYPE, INVOICE_TYPE, METER_TYPE } from '../../common/constants/billing.constants';
 import { ApiError } from '../../common/errors/api-error';
-import type { ListRoomMeterReadingsQuery, RecordMeterReadingInput } from './invoice.types';
+import type {
+  CreateInvoiceInput,
+  ListRoomMeterReadingsQuery,
+  RecordMeterReadingInput,
+  UpdateDraftInvoiceInput,
+} from './invoice.types';
 
 const uuidSchema = z.uuid();
 const BILLING_MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -18,7 +23,7 @@ function toFieldErrors(error: z.ZodError): Record<string, string[]> {
   return errors;
 }
 
-export function validateUuidParam(value: unknown, field: 'contractId' | 'roomId'): string {
+export function validateUuidParam(value: unknown, field: 'contractId' | 'roomId' | 'invoiceId'): string {
   const parsed = uuidSchema.safeParse(value);
   if (!parsed.success) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Mã định danh không hợp lệ', {
@@ -35,6 +40,11 @@ export const validateContractIdParam: RequestHandler = (req, _res, next) => {
 
 export const validateRoomIdParam: RequestHandler = (req, _res, next) => {
   validateUuidParam(req.params.roomId, 'roomId');
+  next();
+};
+
+export const validateInvoiceIdParam: RequestHandler = (req, _res, next) => {
+  validateUuidParam(req.params.invoiceId, 'invoiceId');
   next();
 };
 
@@ -86,6 +96,92 @@ export function validateListRoomMeterReadingsQuery(query: unknown): ListRoomMete
       400,
       'VALIDATION_ERROR',
       'Tham số truy vấn lịch sử chỉ số đồng hồ không hợp lệ',
+      toFieldErrors(parsed.error),
+    );
+  }
+  return parsed.data;
+}
+
+const optionalDueAtSchema = z
+  .union([z.string().datetime({ offset: true }), z.null()])
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    return new Date(val);
+  });
+
+const positiveLineItemSchema = z.strictObject({
+  description: z.string().trim().min(1, 'Mô tả khoản mục không được để trống').max(500),
+  quantity: z.number().finite().gt(0, 'Số lượng phải lớn hơn 0').max(999999999),
+  unitPrice: z.number().finite().gt(0, 'Đơn giá phải lớn hơn 0').max(999999999999),
+});
+
+const createMonthlyInvoiceSchema = z.strictObject({
+  invoiceType: z.literal(INVOICE_TYPE.MONTHLY),
+  billingMonth: z
+    .string({ error: 'Tháng lập hóa đơn là bắt buộc' })
+    .trim()
+    .regex(BILLING_MONTH_REGEX, 'Tháng lập hóa đơn phải có định dạng YYYY-MM'),
+  dueAt: optionalDueAtSchema,
+  useWaterEstimate: z.boolean().optional(),
+  additionalItems: z.array(positiveLineItemSchema).max(50).optional(),
+});
+
+const createAdjustmentInvoiceSchema = z.strictObject({
+  invoiceType: z.literal(INVOICE_TYPE.ADJUSTMENT),
+  adjustsInvoiceId: z.uuid({ error: 'adjustsInvoiceId phải là UUID hợp lệ' }),
+  reason: z.string().trim().min(3, 'Lý do điều chỉnh phải từ 3 ký tự').max(1000),
+  evidenceUrl: z.union([z.string().trim().url('evidenceUrl không hợp lệ').max(2048), z.null()]).optional(),
+  dueAt: optionalDueAtSchema,
+  items: z.array(positiveLineItemSchema).min(1, 'Hóa đơn điều chỉnh cần ít nhất 1 khoản mục').max(50),
+});
+
+const createInvoiceSchema = z.discriminatedUnion('invoiceType', [
+  createMonthlyInvoiceSchema,
+  createAdjustmentInvoiceSchema,
+]);
+
+export function validateCreateInvoiceBody(body: unknown): CreateInvoiceInput {
+  const parsed = createInvoiceSchema.safeParse(body ?? {});
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Dữ liệu tạo hóa đơn không hợp lệ',
+      toFieldErrors(parsed.error),
+    );
+  }
+  return parsed.data;
+}
+
+const invoiceItemTypeValues = Object.values(INVOICE_ITEM_TYPE) as [string, ...string[]];
+
+const editableInvoiceItemSchema = z.strictObject({
+  itemType: z.enum(invoiceItemTypeValues as [typeof INVOICE_ITEM_TYPE[keyof typeof INVOICE_ITEM_TYPE], ...Array<typeof INVOICE_ITEM_TYPE[keyof typeof INVOICE_ITEM_TYPE]>]),
+  description: z.string().trim().min(1, 'Mô tả khoản mục không được để trống').max(500),
+  quantity: z.number().finite().gt(0, 'Số lượng phải lớn hơn 0').max(999999999),
+  unitPrice: z.number().finite().gt(0, 'Đơn giá phải lớn hơn 0').max(999999999999),
+  reason: z.union([z.string().trim().max(1000), z.null()]).optional(),
+  evidenceUrl: z.union([z.string().trim().url('evidenceUrl không hợp lệ').max(2048), z.null()]).optional(),
+});
+
+const updateDraftInvoiceSchema = z
+  .strictObject({
+    dueAt: optionalDueAtSchema,
+    items: z.array(editableInvoiceItemSchema).min(1, 'Hóa đơn phải có ít nhất 1 khoản mục').max(100).optional(),
+  })
+  .refine((data) => data.dueAt !== undefined || data.items !== undefined, {
+    message: 'Cần cung cấp ít nhất dueAt hoặc items để cập nhật',
+  });
+
+export function validateUpdateDraftInvoiceBody(body: unknown): UpdateDraftInvoiceInput {
+  const parsed = updateDraftInvoiceSchema.safeParse(body ?? {});
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Dữ liệu cập nhật hóa đơn nháp không hợp lệ',
       toFieldErrors(parsed.error),
     );
   }

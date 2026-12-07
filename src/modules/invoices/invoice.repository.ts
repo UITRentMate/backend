@@ -5,13 +5,21 @@ import {
   INVOICE_TYPE,
   type MeterType,
 } from '../../common/constants/billing.constants';
-import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
+import {
+  CONTRACT_STATUS,
+  REPAIR_COST_BEARER,
+  REPAIR_TICKET_STATUS,
+} from '../../common/constants/phase3-status';
 import { prisma } from '../../infrastructure/database/prisma';
 import type {
+  BillableRepairTicketRow,
   ContractForMeterReading,
+  ExistingMeterReadingSnapshot,
   InvoiceActor,
+  InvoiceWithDetailsRow,
   ListRoomMeterReadingsQuery,
   MeterReadingWithInvoiceRow,
+  RoomAccessResult,
 } from './invoice.types';
 
 export type InvoiceDbClient = Prisma.TransactionClient | typeof prisma;
@@ -27,6 +35,13 @@ export async function lockContractRow(
   contractId: string,
 ): Promise<void> {
   await tx.$queryRaw`SELECT id FROM contracts WHERE id = ${contractId}::uuid FOR UPDATE`;
+}
+
+export async function lockInvoiceRow(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${invoiceId}::uuid FOR UPDATE`;
 }
 
 function buildContractActorWhere(contractId: string, actor: InvoiceActor): Prisma.ContractWhereInput {
@@ -80,26 +95,35 @@ export function findContractForMeterReading(
           waterW0: true,
         },
       },
+      contractServiceFees: {
+        select: {
+          id: true,
+          feeName: true,
+          monthlyAmount: true,
+        },
+        orderBy: { id: 'asc' },
+      },
     },
   });
 }
 
-export function findRoomForMeterReadingAccess(
+export async function findRoomForMeterReadingAccess(
   roomId: string,
   actor: InvoiceActor,
   client: InvoiceDbClient = prisma,
-): Promise<{ id: string } | null> {
+): Promise<RoomAccessResult | null> {
   if (actor.role === 'LANDLORD') {
-    return client.room.findFirst({
+    const room = await client.room.findFirst({
       where: {
         id: roomId,
         property: { landlordId: actor.id },
       },
       select: { id: true },
     });
+    return room ? { id: room.id, activeContractId: null } : null;
   }
 
-  return client.room.findFirst({
+  const room = await client.room.findFirst({
     where: {
       id: roomId,
       contracts: {
@@ -112,8 +136,30 @@ export function findRoomForMeterReadingAccess(
         },
       },
     },
-    select: { id: true },
+    select: {
+      id: true,
+      contracts: {
+        where: {
+          status: CONTRACT_STATUS.ACTIVE,
+          OR: [
+            { tenantId: actor.id },
+            { contractResidents: { some: { userId: actor.id, leftAt: null } } },
+          ],
+        },
+        select: { id: true },
+        take: 1,
+      },
+    },
   });
+
+  if (!room || room.contracts.length === 0) {
+    return null;
+  }
+
+  return {
+    id: room.id,
+    activeContractId: room.contracts[0].id,
+  };
 }
 
 export function findPreviousMeterReading(
@@ -232,12 +278,13 @@ export function upsertMeterReading(
 export async function findRoomMeterReadings(
   roomId: string,
   filter: ListRoomMeterReadingsQuery,
+  contractIdScope?: string | null,
   client: InvoiceDbClient = prisma,
 ): Promise<{ items: MeterReadingWithInvoiceRow[]; totalItems: number }> {
   const where: Prisma.MeterReadingWhereInput = {
     ...(filter.meterType ? { meterType: filter.meterType } : {}),
     invoice: {
-      contract: { roomId },
+      ...(contractIdScope ? { contractId: contractIdScope } : { contract: { roomId } }),
       status: { not: INVOICE_STATUS.CANCELLED },
     },
   };
@@ -263,4 +310,222 @@ export async function findRoomMeterReadings(
   ]);
 
   return { items, totalItems };
+}
+
+export function findExistingMeterReadingOnInvoice(
+  invoiceId: string,
+  meterType: MeterType,
+  client: InvoiceDbClient = prisma,
+): Promise<ExistingMeterReadingSnapshot | null> {
+  return client.meterReading.findUnique({
+    where: {
+      invoiceId_meterType: {
+        invoiceId,
+        meterType,
+      },
+    },
+    select: {
+      id: true,
+      previousValue: true,
+      currentValue: true,
+      unitPrice: true,
+      photoUrl: true,
+      recordedById: true,
+    },
+  });
+}
+
+export function findMeterReadingsOnInvoice(
+  invoiceId: string,
+  client: InvoiceDbClient = prisma,
+): Promise<MeterReadingWithInvoiceRow[]> {
+  return client.meterReading.findMany({
+    where: { invoiceId },
+    include: {
+      invoice: {
+        select: {
+          contractId: true,
+          billingMonth: true,
+        },
+      },
+    },
+  });
+}
+
+export function findBillableRepairTickets(
+  roomId: string,
+  draftInvoiceId: string,
+  client: InvoiceDbClient = prisma,
+): Promise<BillableRepairTicketRow[]> {
+  return client.repairTicket.findMany({
+    where: {
+      roomId,
+      status: REPAIR_TICKET_STATUS.CLOSED,
+      costBearer: REPAIR_COST_BEARER.TENANT,
+      repairCost: { gt: 0 },
+      OR: [{ billedInvoiceId: null }, { billedInvoiceId: draftInvoiceId }],
+    },
+    orderBy: [{ closedAt: 'asc' }, { createdAt: 'asc' }],
+    select: {
+      id: true,
+      title: true,
+      repairCost: true,
+      billedInvoiceId: true,
+    },
+  });
+}
+
+export async function markRepairTicketsBilled(
+  tx: Prisma.TransactionClient,
+  ticketIds: string[],
+  invoiceId: string,
+): Promise<void> {
+  if (ticketIds.length === 0) return;
+  await tx.repairTicket.updateMany({
+    where: {
+      id: { in: ticketIds },
+    },
+    data: {
+      billedInvoiceId: invoiceId,
+    },
+  });
+}
+
+export function findInvoiceByIdForContract(
+  invoiceId: string,
+  contractId: string,
+  client: InvoiceDbClient = prisma,
+): Promise<{ id: string; contractId: string; status: string; billingMonth: Date | null } | null> {
+  return client.invoice.findFirst({
+    where: {
+      id: invoiceId,
+      contractId,
+    },
+    select: {
+      id: true,
+      contractId: true,
+      status: true,
+      billingMonth: true,
+    },
+  });
+}
+
+export function createAdjustmentDraftInvoice(
+  tx: Prisma.TransactionClient,
+  data: {
+    contractId: string;
+    adjustsInvoiceId: string;
+    billingMonth: Date | null;
+    baseAmount: Prisma.Decimal;
+    totalAmount: Prisma.Decimal;
+    dueAt?: Date | null;
+  },
+): Promise<{ id: string }> {
+  return tx.invoice.create({
+    data: {
+      contractId: data.contractId,
+      adjustsInvoiceId: data.adjustsInvoiceId,
+      invoiceType: INVOICE_TYPE.ADJUSTMENT,
+      billingMonth: data.billingMonth,
+      status: INVOICE_STATUS.DRAFT,
+      baseAmount: data.baseAmount,
+      oldDebt: 0,
+      totalAmount: data.totalAmount,
+      paidAmount: 0,
+      lateFee: 0,
+      isWaterEstimated: false,
+      dueAt: data.dueAt ?? null,
+    },
+    select: { id: true },
+  });
+}
+
+export async function replaceInvoiceItemsAndUpdateTotals(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+  items: Array<{
+    itemType: string;
+    description: string;
+    quantity: Prisma.Decimal;
+    unitPrice: Prisma.Decimal;
+    amount: Prisma.Decimal;
+    reason?: string | null;
+    evidenceUrl?: string | null;
+  }>,
+  updates: {
+    baseAmount?: Prisma.Decimal;
+    oldDebt?: Prisma.Decimal;
+    totalAmount?: Prisma.Decimal;
+    isWaterEstimated?: boolean;
+    dueAt?: Date | null;
+  },
+  replaceItems: boolean,
+): Promise<void> {
+  if (replaceItems) {
+    await tx.invoiceItem.deleteMany({ where: { invoiceId } });
+    if (items.length > 0) {
+      await tx.invoiceItem.createMany({
+        data: items.map((item) => ({
+          invoiceId,
+          itemType: item.itemType,
+          description: item.description,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          amount: item.amount,
+          reason: item.reason ?? null,
+          evidenceUrl: item.evidenceUrl ?? null,
+        })),
+      });
+    }
+  }
+
+  await tx.invoice.update({
+    where: { id: invoiceId },
+    data: {
+      ...(updates.baseAmount !== undefined ? { baseAmount: updates.baseAmount } : {}),
+      ...(updates.oldDebt !== undefined ? { oldDebt: updates.oldDebt } : {}),
+      ...(updates.totalAmount !== undefined ? { totalAmount: updates.totalAmount } : {}),
+      ...(updates.isWaterEstimated !== undefined
+        ? { isWaterEstimated: updates.isWaterEstimated }
+        : {}),
+      ...(updates.dueAt !== undefined ? { dueAt: updates.dueAt } : {}),
+    },
+  });
+}
+
+export function findInvoiceWithDetailsById(
+  invoiceId: string,
+  client: InvoiceDbClient = prisma,
+): Promise<InvoiceWithDetailsRow | null> {
+  return client.invoice.findUnique({
+    where: { id: invoiceId },
+    include: {
+      items: {
+        orderBy: { id: 'asc' },
+      },
+      meterReadings: {
+        include: {
+          invoice: {
+            select: {
+              contractId: true,
+              billingMonth: true,
+            },
+          },
+        },
+      },
+      contract: {
+        select: {
+          room: {
+            select: {
+              property: {
+                select: {
+                  landlordId: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
 }
