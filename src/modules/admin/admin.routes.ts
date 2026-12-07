@@ -45,3 +45,15 @@ adminRouter.patch(
   requireRole('ADMIN'),
   AdminController.unlockRoom,
 );
+
+adminRouter.get(
+  '/api/v1/admin/audit-logs',
+  requireRole('ADMIN'),
+  AdminController.listAuditLogs,
+);
+
+adminRouter.get(
+  '/api/v1/admin/audit-logs/:logId',
+  requireRole('ADMIN'),
+  AdminController.getAuditLogDetail,
+);

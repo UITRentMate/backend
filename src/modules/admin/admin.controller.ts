@@ -3,8 +3,10 @@ import { ApiError } from '../../common/errors/api-error';
 import type { CurrentUser } from '../../common/middleware/require-role';
 import { AdminService } from './admin.service';
 import {
+  validateAdminLogIdParam,
   validateAdminRoomIdParam,
   validateAdminUserIdParam,
+  validateListAdminAuditLogsQuery,
   validateListAdminUsersQuery,
   validateLockAdminRoomBody,
   validateLockAdminUserBody,
@@ -124,6 +126,34 @@ export class AdminController {
       const roomId = validateAdminRoomIdParam(req.params.roomId);
       const input = validateUnlockAdminRoomBody(req.body);
       const result = await AdminService.unlockRoom(roomId, input, actor);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async listAuditLogs(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const query = validateListAdminAuditLogsQuery(req.query);
+      const result = await AdminService.listAuditLogs(query);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getAuditLogDetail(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const logId = validateAdminLogIdParam(req.params.logId);
+      const result = await AdminService.getAuditLogDetail(logId);
       res.status(200).json(result);
     } catch (error) {
       next(error);

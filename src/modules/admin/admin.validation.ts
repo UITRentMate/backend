@@ -3,6 +3,7 @@ import { ApiError } from '../../common/errors/api-error';
 import {
   ADMIN_USER_ACCOUNT_STATUSES,
   ADMIN_USER_ROLES,
+  type ListAdminAuditLogsQuery,
   type ListAdminUsersQuery,
   type LockAdminRoomInput,
   type LockAdminUserInput,
@@ -109,6 +110,103 @@ function uuidParamSchema(paramName: string) {
 
 const userIdParamSchema = uuidParamSchema('userId');
 const roomIdParamSchema = uuidParamSchema('roomId');
+const logIdParamSchema = uuidParamSchema('logId');
+
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function isValidCalendarDate(dateStr: string): boolean {
+  if (!DATE_ONLY_REGEX.test(dateStr)) {
+    return false;
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function parseDateFilterField(fieldLabel: string, bound: 'start' | 'end') {
+  return z.preprocess(
+    emptyStringToUndefined,
+    z
+      .string({ error: `${fieldLabel} phải là chuỗi ngày YYYY-MM-DD hoặc ISO datetime` })
+      .trim()
+      .refine(
+        (val) => {
+          if (DATE_ONLY_REGEX.test(val)) {
+            return isValidCalendarDate(val);
+          }
+          if (ISO_DATETIME_REGEX.test(val)) {
+            return !Number.isNaN(new Date(val).getTime());
+          }
+          return false;
+        },
+        `${fieldLabel} phải là ngày YYYY-MM-DD hợp lệ hoặc ISO datetime`,
+      )
+      .transform((val) => {
+        if (DATE_ONLY_REGEX.test(val)) {
+          return bound === 'start'
+            ? new Date(`${val}T00:00:00.000Z`)
+            : new Date(`${val}T23:59:59.999Z`);
+        }
+        return new Date(val);
+      })
+      .optional(),
+  );
+}
+
+function optionalUuidQueryField(fieldLabel: string) {
+  return z.preprocess(
+    emptyStringToUndefined,
+    z
+      .string({ error: `${fieldLabel} phải là UUID hợp lệ` })
+      .trim()
+      .regex(UUID_REGEX, `${fieldLabel} phải là UUID hợp lệ`)
+      .transform((val) => val.toLowerCase())
+      .optional(),
+  );
+}
+
+const listAuditLogsQuerySchema = z
+  .strictObject({
+    entityType: z.preprocess(
+      emptyStringToUndefined,
+      z
+        .string({ error: 'entityType phải là chuỗi' })
+        .trim()
+        .min(1, 'entityType không được để trống')
+        .max(60, 'entityType tối đa 60 ký tự')
+        .optional(),
+    ),
+    entityId: optionalUuidQueryField('entityId'),
+    action: z.preprocess(
+      emptyStringToUndefined,
+      z
+        .string({ error: 'action phải là chuỗi' })
+        .trim()
+        .min(1, 'action không được để trống')
+        .max(60, 'action tối đa 60 ký tự')
+        .optional(),
+    ),
+    actorId: optionalUuidQueryField('actorId'),
+    from: parseDateFilterField('from', 'start'),
+    to: parseDateFilterField('to', 'end'),
+    page: strictIntQueryField('page', 1),
+    limit: strictIntQueryField('limit', 1, MAX_ADMIN_USERS_LIMIT),
+  })
+  .superRefine((data, ctx) => {
+    if (data.from && data.to && data.from.getTime() > data.to.getTime()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['from'],
+        message: 'from không được lớn hơn to',
+      });
+    }
+  });
 
 const listUsersQuerySchema = z.strictObject({
   role: z.preprocess(
@@ -229,4 +327,24 @@ export function validateLockAdminRoomBody(body: unknown): LockAdminRoomInput {
 
 export function validateUnlockAdminRoomBody(body: unknown): UnlockAdminRoomInput {
   return parseZod(unlockUserBodySchema, body ?? {});
+}
+
+export function validateAdminLogIdParam(logId: unknown): string {
+  return parseZod(logIdParamSchema, logId);
+}
+
+export function validateListAdminAuditLogsQuery(
+  query: unknown,
+): ListAdminAuditLogsQuery {
+  const parsed = parseZod(listAuditLogsQuerySchema, query ?? {});
+  return {
+    entityType: parsed.entityType,
+    entityId: parsed.entityId,
+    action: parsed.action,
+    actorId: parsed.actorId,
+    from: parsed.from,
+    to: parsed.to,
+    page: parsed.page ?? DEFAULT_ADMIN_USERS_PAGE,
+    limit: parsed.limit ?? DEFAULT_ADMIN_USERS_LIMIT,
+  };
 }

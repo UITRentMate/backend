@@ -7,6 +7,8 @@ import { ApiError } from '../../common/errors/api-error';
 import type { CurrentUser } from '../../common/middleware/require-role';
 import { AdminRepository } from './admin.repository';
 import type {
+  AdminAuditLogDTO,
+  AdminAuditLogRow,
   AdminNotificationDTO,
   AdminNotificationRow,
   AdminRoomDTO,
@@ -15,6 +17,8 @@ import type {
   AdminUserDTO,
   AdminUserDetailResponseDTO,
   AdminUserRow,
+  ListAdminAuditLogsQuery,
+  ListAdminAuditLogsResponseDTO,
   ListAdminUsersQuery,
   ListAdminUsersResponseDTO,
   LockAdminRoomInput,
@@ -77,6 +81,28 @@ function mapAdminRoom(row: AdminRoomRow): AdminRoomDTO {
     adminLocked: row.adminLocked,
     adminLockReason: row.adminLockReason,
     adminLockedAt: row.adminLockedAt ? row.adminLockedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function mapAdminAuditLog(row: AdminAuditLogRow): AdminAuditLogDTO {
+  return {
+    id: row.id,
+    actorId: row.actorId,
+    actor: row.actor
+      ? {
+          id: row.actor.id,
+          fullName: row.actor.fullName,
+          email: row.actor.email,
+          role: row.actor.role,
+          accountStatus: row.actor.accountStatus,
+        }
+      : null,
+    entityType: row.entityType,
+    entityId: row.entityId,
+    action: row.action,
+    oldData: row.oldData,
+    newData: row.newData,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -439,5 +465,28 @@ export const AdminService = {
         room: mapAdminRoom(updatedRoom),
       };
     });
+  },
+
+  async listAuditLogs(
+    query: ListAdminAuditLogsQuery,
+  ): Promise<ListAdminAuditLogsResponseDTO> {
+    const { rows, total } = await AdminRepository.listAuditLogs(query);
+    return {
+      items: rows.map(mapAdminAuditLog),
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+      },
+    };
+  },
+
+  async getAuditLogDetail(logId: string): Promise<AdminAuditLogDTO> {
+    const log = await AdminRepository.findAuditLogById(logId);
+    if (!log) {
+      throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy bản ghi nhật ký');
+    }
+    return mapAdminAuditLog(log);
   },
 };

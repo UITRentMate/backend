@@ -173,3 +173,51 @@ export interface UnlockAdminRoomInput {
 export interface AdminRoomModerationResponseDTO {
   room: AdminRoomDTO;
 }
+
+export interface AdminAuditActorDTO {
+  id: string;
+  fullName: string;
+  email: string;
+  role: string;
+  accountStatus: string;
+}
+
+export interface AdminAuditLogRow {
+  id: string;
+  actorId: string | null;
+  entityType: string;
+  entityId: string;
+  action: string;
+  oldData: Prisma.JsonValue | null;
+  newData: Prisma.JsonValue | null;
+  createdAt: Date;
+  actor: AdminAuditActorDTO | null;
+}
+
+export interface AdminAuditLogDTO {
+  id: string;
+  actorId: string | null;
+  actor: AdminAuditActorDTO | null;
+  entityType: string;
+  entityId: string;
+  action: string;
+  oldData: unknown;
+  newData: unknown;
+  createdAt: string;
+}
+
+export interface ListAdminAuditLogsQuery {
+  entityType?: string;
+  entityId?: string;
+  action?: string;
+  actorId?: string;
+  from?: Date;
+  to?: Date;
+  page: number;
+  limit: number;
+}
+
+export interface ListAdminAuditLogsResponseDTO {
+  items: AdminAuditLogDTO[];
+  pagination: AdminPaginationDTO;
+}

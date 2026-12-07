@@ -6,10 +6,12 @@ import {
 } from '../../common/utils/notification.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type {
+  AdminAuditLogRow,
   AdminNotificationRow,
   AdminRoomRow,
   AdminUserOverviewStatsDTO,
   AdminUserRow,
+  ListAdminAuditLogsQuery,
   ListAdminUsersQuery,
   PrismaDbClient,
 } from './admin.types';
@@ -54,6 +56,28 @@ export const ADMIN_ROOM_SELECT = {
     },
   },
 } satisfies Prisma.RoomSelect;
+
+export const ADMIN_AUDIT_ACTOR_SELECT = {
+  id: true,
+  fullName: true,
+  email: true,
+  role: true,
+  accountStatus: true,
+} satisfies Prisma.UserSelect;
+
+export const ADMIN_AUDIT_LOG_SELECT = {
+  id: true,
+  actorId: true,
+  entityType: true,
+  entityId: true,
+  action: true,
+  oldData: true,
+  newData: true,
+  createdAt: true,
+  actor: {
+    select: ADMIN_AUDIT_ACTOR_SELECT,
+  },
+} satisfies Prisma.AuditLogSelect;
 
 export const AdminRepository = {
   runInTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -221,6 +245,56 @@ export const AdminRepository = {
       where: { id: roomId },
       data,
       select: ADMIN_ROOM_SELECT,
+    });
+  },
+
+  async listAuditLogs(
+    query: ListAdminAuditLogsQuery,
+  ): Promise<{ rows: AdminAuditLogRow[]; total: number }> {
+    const where: Prisma.AuditLogWhereInput = {};
+
+    if (query.entityType !== undefined) {
+      where.entityType = { equals: query.entityType, mode: 'insensitive' };
+    }
+    if (query.entityId !== undefined) {
+      where.entityId = query.entityId;
+    }
+    if (query.action !== undefined) {
+      where.action = { equals: query.action, mode: 'insensitive' };
+    }
+    if (query.actorId !== undefined) {
+      where.actorId = query.actorId;
+    }
+    if (query.from !== undefined || query.to !== undefined) {
+      where.createdAt = {
+        ...(query.from !== undefined ? { gte: query.from } : {}),
+        ...(query.to !== undefined ? { lte: query.to } : {}),
+      };
+    }
+
+    const skip = (query.page - 1) * query.limit;
+
+    const [rows, total] = await Promise.all([
+      prisma.auditLog.findMany({
+        where,
+        select: ADMIN_AUDIT_LOG_SELECT,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take: query.limit,
+      }),
+      prisma.auditLog.count({ where }),
+    ]);
+
+    return { rows, total };
+  },
+
+  async findAuditLogById(
+    logId: string,
+    db: PrismaDbClient = prisma,
+  ): Promise<AdminAuditLogRow | null> {
+    return db.auditLog.findUnique({
+      where: { id: logId },
+      select: ADMIN_AUDIT_LOG_SELECT,
     });
   },
 };
