@@ -100,6 +100,15 @@ describe('AdminService - Immutable AuditLog Read APIs', () => {
       (err: unknown) =>
         err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
     );
+
+    assert.throws(
+      () =>
+        validateListAdminAuditLogsQuery({
+          from: '2026-02-30T10:00:00Z',
+        }),
+      (err: unknown) =>
+        err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
+    );
   });
 
   test('listAuditLogs returns mapped logs with pagination and zero passwordHash', async () => {

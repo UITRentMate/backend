@@ -141,7 +141,10 @@ function parseDateFilterField(fieldLabel: string, bound: 'start' | 'end') {
             return isValidCalendarDate(val);
           }
           if (ISO_DATETIME_REGEX.test(val)) {
-            return !Number.isNaN(new Date(val).getTime());
+            return (
+              isValidCalendarDate(val.slice(0, 10)) &&
+              !Number.isNaN(new Date(val).getTime())
+            );
           }
           return false;
         },
