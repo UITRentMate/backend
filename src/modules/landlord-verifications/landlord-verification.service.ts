@@ -1,8 +1,14 @@
+import {
+  LANDLORD_APPLICATION_STATUS,
+  NOTIFICATION_EVENT_TYPE,
+} from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
+import { recordAuditLog } from '../../common/utils/audit-log.util';
 import {
   buildLandlordVerificationPublicId,
   type LandlordVerificationDocType,
 } from '../../common/utils/cloudinary.util';
+import { createNotification } from '../../common/utils/notification.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import { mediaService } from '../media/media.service';
 import {
@@ -206,6 +212,181 @@ export class LandlordVerificationService {
     }
     return toAdminLandlordVerificationDTO(record);
   }
+
+  /**
+   * Admin phê duyệt hồ sơ xác minh Chủ trọ và nâng quyền user lên LANDLORD (LAND-06).
+   */
+  public static async approveLandlordVerification(
+    applicationId: string,
+    adminId: string,
+  ): Promise<AdminLandlordVerificationDTO> {
+    return prisma.$transaction(async (tx) => {
+      const lockedApp = await LandlordVerificationRepository.lockApplicationForUpdate(
+        tx,
+        applicationId,
+      );
+      if (!lockedApp) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hồ sơ xác minh Chủ trọ');
+      }
+      if (lockedApp.status !== LANDLORD_APPLICATION_STATUS.PENDING) {
+        throw new ApiError(
+          409,
+          'INVALID_APPLICATION_STATUS',
+          'Hồ sơ xác minh đã được xử lý trước đó',
+        );
+      }
+
+      const lockedUser = await LandlordVerificationRepository.lockApplicantForUpdate(
+        tx,
+        lockedApp.userId,
+      );
+      if (!lockedUser || lockedUser.role !== 'TENANT' || lockedUser.accountStatus !== 'ACTIVE') {
+        throw new ApiError(
+          409,
+          'APPLICANT_NOT_ELIGIBLE',
+          'Tài khoản người nộp không còn ở trạng thái TENANT ACTIVE nên không thể phê duyệt',
+        );
+      }
+
+      const now = new Date();
+      const updatedCount = await LandlordVerificationRepository.markApplicationApprovedInTx(tx, {
+        applicationId,
+        reviewerId: adminId,
+        reviewedAt: now,
+      });
+      if (updatedCount !== 1) {
+        throw new ApiError(
+          409,
+          'INVALID_APPLICATION_STATUS',
+          'Hồ sơ xác minh đã được xử lý trước đó',
+        );
+      }
+
+      await LandlordVerificationRepository.upgradeUserToLandlordInTx(tx, lockedApp.userId);
+
+      await recordAuditLog(tx, {
+        actorId: adminId,
+        entityType: 'LandlordApplication',
+        entityId: applicationId,
+        action: 'LANDLORD_VERIFICATION_APPROVED',
+        oldData: {
+          status: LANDLORD_APPLICATION_STATUS.PENDING,
+          userRole: lockedUser.role,
+        },
+        newData: {
+          status: LANDLORD_APPLICATION_STATUS.APPROVED,
+          userRole: 'LANDLORD',
+          applicantId: lockedApp.userId,
+          reviewedAt: now.toISOString(),
+        },
+      });
+
+      await createNotification(tx, {
+        recipientId: lockedApp.userId,
+        title: 'Hồ sơ xác minh Chủ trọ đã được phê duyệt',
+        eventType: NOTIFICATION_EVENT_TYPE.LANDLORD_VERIFICATION_APPROVED,
+        payload: {
+          content:
+            'Chúc mừng! Tài khoản của bạn đã được nâng quyền lên Chủ trọ và có thể tạo khu trọ ngay bây giờ.',
+          actionUrl: '/landlord/properties',
+          relatedEntityType: 'LandlordApplication',
+          relatedEntityId: applicationId,
+          applicationId,
+        },
+      });
+
+      const updated = await LandlordVerificationRepository.findAdminApplicationById(
+        applicationId,
+        tx,
+      );
+      if (!updated) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hồ sơ xác minh Chủ trọ');
+      }
+
+      return toAdminLandlordVerificationDTO(updated);
+    });
+  }
+
+  /**
+   * Admin từ chối hồ sơ xác minh Chủ trọ kèm lý do cụ thể (LAND-07).
+   */
+  public static async rejectLandlordVerification(
+    applicationId: string,
+    adminId: string,
+    rejectionReason: string,
+  ): Promise<AdminLandlordVerificationDTO> {
+    return prisma.$transaction(async (tx) => {
+      const lockedApp = await LandlordVerificationRepository.lockApplicationForUpdate(
+        tx,
+        applicationId,
+      );
+      if (!lockedApp) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hồ sơ xác minh Chủ trọ');
+      }
+      if (lockedApp.status !== LANDLORD_APPLICATION_STATUS.PENDING) {
+        throw new ApiError(
+          409,
+          'INVALID_APPLICATION_STATUS',
+          'Hồ sơ xác minh đã được xử lý trước đó',
+        );
+      }
+
+      const now = new Date();
+      const updatedCount = await LandlordVerificationRepository.markApplicationRejectedInTx(tx, {
+        applicationId,
+        reviewerId: adminId,
+        reviewedAt: now,
+        rejectionReason,
+      });
+      if (updatedCount !== 1) {
+        throw new ApiError(
+          409,
+          'INVALID_APPLICATION_STATUS',
+          'Hồ sơ xác minh đã được xử lý trước đó',
+        );
+      }
+
+      await recordAuditLog(tx, {
+        actorId: adminId,
+        entityType: 'LandlordApplication',
+        entityId: applicationId,
+        action: 'LANDLORD_VERIFICATION_REJECTED',
+        oldData: {
+          status: LANDLORD_APPLICATION_STATUS.PENDING,
+        },
+        newData: {
+          status: LANDLORD_APPLICATION_STATUS.REJECTED,
+          applicantId: lockedApp.userId,
+          rejectionReason,
+          reviewedAt: now.toISOString(),
+        },
+      });
+
+      await createNotification(tx, {
+        recipientId: lockedApp.userId,
+        title: 'Hồ sơ xác minh Chủ trọ bị từ chối',
+        eventType: NOTIFICATION_EVENT_TYPE.LANDLORD_VERIFICATION_REJECTED,
+        payload: {
+          content: `Hồ sơ xác minh Chủ trọ của bạn chưa được phê duyệt. Lý do: ${rejectionReason}`,
+          actionUrl: '/landlord-verification',
+          relatedEntityType: 'LandlordApplication',
+          relatedEntityId: applicationId,
+          applicationId,
+          rejectionReason,
+        },
+      });
+
+      const updated = await LandlordVerificationRepository.findAdminApplicationById(
+        applicationId,
+        tx,
+      );
+      if (!updated) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hồ sơ xác minh Chủ trọ');
+      }
+
+      return toAdminLandlordVerificationDTO(updated);
+    });
+  }
 }
 
 export const submitLandlordVerification =
@@ -216,3 +397,7 @@ export const listAdminLandlordVerifications =
   LandlordVerificationService.listAdminLandlordVerifications.bind(LandlordVerificationService);
 export const getAdminLandlordVerificationDetail =
   LandlordVerificationService.getAdminLandlordVerificationDetail.bind(LandlordVerificationService);
+export const approveLandlordVerification =
+  LandlordVerificationService.approveLandlordVerification.bind(LandlordVerificationService);
+export const rejectLandlordVerification =
+  LandlordVerificationService.rejectLandlordVerification.bind(LandlordVerificationService);

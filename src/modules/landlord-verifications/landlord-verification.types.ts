@@ -92,3 +92,13 @@ export interface AdminLandlordVerificationListDTO {
     totalPages: number;
   };
 }
+
+export interface LockedLandlordApplicationRecord {
+  id: string;
+  userId: string;
+  status: string;
+}
+
+export interface RejectLandlordApplicationInput {
+  rejectionReason: string;
+}

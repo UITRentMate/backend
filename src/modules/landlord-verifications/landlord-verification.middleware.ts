@@ -26,6 +26,46 @@ const verificationMulter = multer({
 ]);
 
 /**
+ * Middleware kiểm tra nhanh vai trò người nộp hồ sơ trước khi Multer đọc/validate file tải lên.
+ * Dùng kết quả `res.locals.currentUser` từ `requireActiveUser()` (không truy vấn DB bổ sung).
+ */
+export const requireLandlordVerificationApplicant: RequestHandler = (
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+): void => {
+  const role = res.locals.currentUser?.role;
+  if (!role) {
+    next(
+      new ApiError(
+        401,
+        'UNAUTHORIZED',
+        'Tài khoản không tồn tại hoặc phiên đăng nhập không hợp lệ',
+      ),
+    );
+    return;
+  }
+
+  if (role === 'LANDLORD') {
+    next(new ApiError(409, 'ALREADY_LANDLORD', 'Tài khoản của bạn đã là Chủ trọ'));
+    return;
+  }
+
+  if (role !== 'TENANT') {
+    next(
+      new ApiError(
+        403,
+        'FORBIDDEN',
+        'Chỉ người thuê (TENANT) mới được nộp hồ sơ xác minh Chủ trọ',
+      ),
+    );
+    return;
+  }
+
+  next();
+};
+
+/**
  * Middleware tiếp nhận 3 file tài liệu xác minh Chủ trọ (cccdFront, cccdBack, ownershipProof)
  * và xác thực MIME + Magic Bytes trước khi chuyển xuống Controller/Service.
  */

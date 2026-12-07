@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { requireActiveUser, requireRole } from '../../common/middleware/require-role';
 import { LandlordVerificationController } from './landlord-verification.controller';
-import { uploadLandlordVerificationDocuments } from './landlord-verification.middleware';
+import {
+  requireLandlordVerificationApplicant,
+  uploadLandlordVerificationDocuments,
+} from './landlord-verification.middleware';
 
 export const landlordVerificationRouter = Router();
 
@@ -9,6 +12,7 @@ export const landlordVerificationRouter = Router();
 landlordVerificationRouter.post(
   '/api/v1/landlord-verifications',
   requireActiveUser(),
+  requireLandlordVerificationApplicant,
   uploadLandlordVerificationDocuments,
   LandlordVerificationController.submit,
 );
@@ -32,4 +36,18 @@ landlordVerificationRouter.get(
   '/api/v1/admin/landlord-verifications/:applicationId',
   requireRole('ADMIN'),
   LandlordVerificationController.getAdminDetail,
+);
+
+// LAND-06: Admin phê duyệt hồ sơ xác minh Chủ trọ
+landlordVerificationRouter.patch(
+  '/api/v1/admin/landlord-verifications/:applicationId/approve',
+  requireRole('ADMIN'),
+  LandlordVerificationController.approve,
+);
+
+// LAND-07: Admin từ chối hồ sơ xác minh Chủ trọ
+landlordVerificationRouter.patch(
+  '/api/v1/admin/landlord-verifications/:applicationId/reject',
+  requireRole('ADMIN'),
+  LandlordVerificationController.reject,
 );

@@ -7,6 +7,7 @@ import { ApiError } from '../../common/errors/api-error';
 import { validateUploadedImageFile } from '../../common/utils/cloudinary.util';
 import type {
   AdminLandlordVerificationListQuery,
+  RejectLandlordApplicationInput,
   UploadedVerificationFile,
   UploadedVerificationFiles,
 } from './landlord-verification.types';
@@ -114,6 +115,32 @@ export function validateApplicationId(applicationId: unknown): string {
       {
         applicationId: parsed.error.issues.map((issue) => issue.message),
       },
+    );
+  }
+  return parsed.data;
+}
+
+const rejectApplicationBodySchema = z
+  .object({
+    rejectionReason: z
+      .string({ error: 'Lý do từ chối phải là chuỗi ký tự' })
+      .trim()
+      .min(10, 'Lý do từ chối phải có ít nhất 10 ký tự')
+      .max(1000, 'Lý do từ chối không được vượt quá 1000 ký tự'),
+  })
+  .strict();
+
+/**
+ * Xác thực payload từ chối hồ sơ xác minh Chủ trọ (LAND-07).
+ */
+export function validateRejectApplicationBody(body: unknown): RejectLandlordApplicationInput {
+  const parsed = rejectApplicationBodySchema.safeParse(body);
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Dữ liệu từ chối hồ sơ không hợp lệ',
+      formatZodIssues(parsed.error.issues),
     );
   }
   return parsed.data;
