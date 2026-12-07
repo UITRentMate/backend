@@ -233,7 +233,12 @@ describe('AdminService - User Management', () => {
       recipientId: TARGET_USER_ID,
       title: 'Tài khoản của bạn đã bị khóa',
       eventType: ADMIN_COMPLAINT_NOTIFICATION_EVENT_TYPE.ACCOUNT_LOCKED,
-      payload: { reason: 'Vi phạm nội quy nghiêm trọng' },
+      payload: {
+        content: 'Tài khoản của bạn đã bị quản trị viên khóa. Lý do: Vi phạm nội quy nghiêm trọng',
+        relatedEntityType: AUDIT_ENTITY_TYPE.USER,
+        relatedEntityId: TARGET_USER_ID,
+        reason: 'Vi phạm nội quy nghiêm trọng',
+      },
     });
   });
 
@@ -292,7 +297,12 @@ describe('AdminService - User Management', () => {
       recipientId: TARGET_USER_ID,
       title: 'Tài khoản của bạn đã được mở khóa',
       eventType: ADMIN_COMPLAINT_NOTIFICATION_EVENT_TYPE.ACCOUNT_UNLOCKED,
-      payload: { reason: 'Đã xác minh lại thông tin' },
+      payload: {
+        content: 'Tài khoản của bạn đã được mở khóa. Ghi chú: Đã xác minh lại thông tin',
+        relatedEntityType: AUDIT_ENTITY_TYPE.USER,
+        relatedEntityId: TARGET_USER_ID,
+        reason: 'Đã xác minh lại thông tin',
+      },
     });
   });
 
