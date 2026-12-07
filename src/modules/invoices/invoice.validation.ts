@@ -1,10 +1,18 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 
-import { INVOICE_ITEM_TYPE, INVOICE_TYPE, METER_TYPE } from '../../common/constants/billing.constants';
+import {
+  INVOICE_ITEM_TYPE,
+  INVOICE_STATUS,
+  INVOICE_TYPE,
+  METER_TYPE,
+} from '../../common/constants/billing.constants';
 import { ApiError } from '../../common/errors/api-error';
 import type {
+  CancelInvoiceInput,
   CreateInvoiceInput,
+  IssueInvoiceInput,
+  ListInvoicesQuery,
   ListRoomMeterReadingsQuery,
   RecordMeterReadingInput,
   UpdateDraftInvoiceInput,
@@ -155,10 +163,18 @@ export function validateCreateInvoiceBody(body: unknown): CreateInvoiceInput {
   return parsed.data;
 }
 
-const invoiceItemTypeValues = Object.values(INVOICE_ITEM_TYPE) as [string, ...string[]];
+const editableItemTypeValues = Object.values(INVOICE_ITEM_TYPE).filter(
+  (t) => t !== INVOICE_ITEM_TYPE.OLD_DEBT,
+);
+type EditableInvoiceItemType = Exclude<
+  (typeof INVOICE_ITEM_TYPE)[keyof typeof INVOICE_ITEM_TYPE],
+  typeof INVOICE_ITEM_TYPE.OLD_DEBT
+>;
 
 const editableInvoiceItemSchema = z.strictObject({
-  itemType: z.enum(invoiceItemTypeValues as [typeof INVOICE_ITEM_TYPE[keyof typeof INVOICE_ITEM_TYPE], ...Array<typeof INVOICE_ITEM_TYPE[keyof typeof INVOICE_ITEM_TYPE]>]),
+  itemType: z.enum(
+    editableItemTypeValues as [EditableInvoiceItemType, ...EditableInvoiceItemType[]],
+  ),
   description: z.string().trim().min(1, 'Mô tả khoản mục không được để trống').max(500),
   quantity: z.number().finite().gt(0, 'Số lượng phải lớn hơn 0').max(999999999),
   unitPrice: z.number().finite().gt(0, 'Đơn giá phải lớn hơn 0').max(999999999999),
@@ -182,6 +198,80 @@ export function validateUpdateDraftInvoiceBody(body: unknown): UpdateDraftInvoic
       400,
       'VALIDATION_ERROR',
       'Dữ liệu cập nhật hóa đơn nháp không hợp lệ',
+      toFieldErrors(parsed.error),
+    );
+  }
+  return parsed.data;
+}
+
+const issueInvoiceSchema = z.strictObject({
+  dueAt: z
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .transform((val) => (val !== undefined ? new Date(val) : undefined)),
+});
+
+export function validateIssueInvoiceBody(body: unknown): IssueInvoiceInput {
+  const parsed = issueInvoiceSchema.safeParse(body ?? {});
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Dữ liệu phát hành hóa đơn không hợp lệ',
+      toFieldErrors(parsed.error),
+    );
+  }
+  return parsed.data;
+}
+
+const cancelInvoiceSchema = z.strictObject({
+  cancelledReason: z
+    .string({ error: 'Lý do hủy hóa đơn là bắt buộc' })
+    .trim()
+    .min(3, 'Lý do hủy hóa đơn phải có ít nhất 3 ký tự')
+    .max(1000, 'Lý do hủy hóa đơn tối đa 1000 ký tự'),
+});
+
+export function validateCancelInvoiceBody(body: unknown): CancelInvoiceInput {
+  const parsed = cancelInvoiceSchema.safeParse(body ?? {});
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Dữ liệu hủy hóa đơn không hợp lệ',
+      toFieldErrors(parsed.error),
+    );
+  }
+  return parsed.data;
+}
+
+const invoiceStatusValues = Object.values(INVOICE_STATUS) as [
+  (typeof INVOICE_STATUS)[keyof typeof INVOICE_STATUS],
+  ...Array<(typeof INVOICE_STATUS)[keyof typeof INVOICE_STATUS]>,
+];
+const invoiceTypeValues = Object.values(INVOICE_TYPE) as [
+  (typeof INVOICE_TYPE)[keyof typeof INVOICE_TYPE],
+  ...Array<(typeof INVOICE_TYPE)[keyof typeof INVOICE_TYPE]>,
+];
+
+const listInvoicesQuerySchema = z.strictObject({
+  contractId: z.uuid().optional(),
+  roomId: z.uuid().optional(),
+  status: z.enum(invoiceStatusValues).optional(),
+  invoiceType: z.enum(invoiceTypeValues).optional(),
+  billingMonth: z.string().trim().regex(BILLING_MONTH_REGEX, 'Định dạng YYYY-MM').optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export function validateListInvoicesQuery(query: unknown): ListInvoicesQuery {
+  const parsed = listInvoicesQuerySchema.safeParse(query ?? {});
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Tham số truy vấn danh sách hóa đơn không hợp lệ',
       toFieldErrors(parsed.error),
     );
   }

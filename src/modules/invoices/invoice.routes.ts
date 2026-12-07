@@ -2,7 +2,11 @@ import { Router } from 'express';
 
 import { requireRole } from '../../common/middleware/require-role';
 import {
+  cancelInvoiceController,
   createInvoiceController,
+  getInvoiceDetailController,
+  issueInvoiceController,
+  listInvoicesController,
   listRoomMeterReadingsController,
   recordMeterReadingController,
   updateDraftInvoiceController,
@@ -44,4 +48,31 @@ invoiceRouter.put(
   requireRole('LANDLORD'),
   validateInvoiceIdParam,
   updateDraftInvoiceController,
+);
+
+invoiceRouter.patch(
+  '/api/v1/invoices/:invoiceId/issue',
+  requireRole('LANDLORD'),
+  validateInvoiceIdParam,
+  issueInvoiceController,
+);
+
+invoiceRouter.patch(
+  '/api/v1/invoices/:invoiceId/cancel',
+  requireRole('LANDLORD'),
+  validateInvoiceIdParam,
+  cancelInvoiceController,
+);
+
+invoiceRouter.get(
+  '/api/v1/invoices',
+  requireRole('LANDLORD', 'TENANT'),
+  listInvoicesController,
+);
+
+invoiceRouter.get(
+  '/api/v1/invoices/:invoiceId',
+  requireRole('LANDLORD', 'TENANT'),
+  validateInvoiceIdParam,
+  getInvoiceDetailController,
 );

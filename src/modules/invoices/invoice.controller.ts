@@ -2,7 +2,10 @@ import type { Request, Response } from 'express';
 
 import { invoiceService } from './invoice.service';
 import {
+  validateCancelInvoiceBody,
   validateCreateInvoiceBody,
+  validateIssueInvoiceBody,
+  validateListInvoicesQuery,
   validateListRoomMeterReadingsQuery,
   validateRecordMeterReadingBody,
   validateUpdateDraftInvoiceBody,
@@ -47,5 +50,31 @@ export async function updateDraftInvoiceController(req: Request, res: Response):
     invoiceId,
     input,
   );
+  res.status(200).json(result);
+}
+
+export async function issueInvoiceController(req: Request, res: Response): Promise<void> {
+  const invoiceId = validateUuidParam(req.params.invoiceId, 'invoiceId');
+  const input = validateIssueInvoiceBody(req.body);
+  const result = await invoiceService.issueInvoice(res.locals.currentUser!, invoiceId, input);
+  res.status(200).json(result);
+}
+
+export async function cancelInvoiceController(req: Request, res: Response): Promise<void> {
+  const invoiceId = validateUuidParam(req.params.invoiceId, 'invoiceId');
+  const input = validateCancelInvoiceBody(req.body);
+  const result = await invoiceService.cancelInvoice(res.locals.currentUser!, invoiceId, input);
+  res.status(200).json(result);
+}
+
+export async function listInvoicesController(req: Request, res: Response): Promise<void> {
+  const query = validateListInvoicesQuery(req.query);
+  const result = await invoiceService.listInvoices(res.locals.currentUser!, query);
+  res.status(200).json(result);
+}
+
+export async function getInvoiceDetailController(req: Request, res: Response): Promise<void> {
+  const invoiceId = validateUuidParam(req.params.invoiceId, 'invoiceId');
+  const result = await invoiceService.getInvoiceDetail(res.locals.currentUser!, invoiceId);
   res.status(200).json(result);
 }

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import {
   INVOICE_STATUS,
   INVOICE_TYPE,
+  PAYMENT_PROOF_STATUS,
   type MeterType,
 } from '../../common/constants/billing.constants';
 import {
@@ -16,7 +17,10 @@ import type {
   ContractForMeterReading,
   ExistingMeterReadingSnapshot,
   InvoiceActor,
+  InvoiceLifecycleRow,
+  InvoiceSummaryRow,
   InvoiceWithDetailsRow,
+  ListInvoicesQuery,
   ListRoomMeterReadingsQuery,
   MeterReadingWithInvoiceRow,
   RoomAccessResult,
@@ -528,4 +532,197 @@ export function findInvoiceWithDetailsById(
       },
     },
   });
+}
+
+export async function releaseRepairTicketsForInvoice(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+): Promise<number> {
+  const result = await tx.repairTicket.updateMany({
+    where: { billedInvoiceId: invoiceId },
+    data: { billedInvoiceId: null },
+  });
+  return result.count;
+}
+
+export function countBlockingPaymentProofs(
+  invoiceId: string,
+  client: InvoiceDbClient = prisma,
+): Promise<number> {
+  return client.invoicePaymentProof.count({
+    where: {
+      invoiceId,
+      status: {
+        in: [PAYMENT_PROOF_STATUS.PENDING, PAYMENT_PROOF_STATUS.CONFIRMED],
+      },
+    },
+  });
+}
+
+export async function markInvoiceIssued(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+  issuedAt: Date,
+  dueAt: Date,
+): Promise<void> {
+  await tx.invoice.update({
+    where: { id: invoiceId },
+    data: {
+      status: INVOICE_STATUS.ISSUED,
+      issuedAt,
+      dueAt,
+    },
+  });
+}
+
+export async function markInvoiceCancelled(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+  cancelledReason: string,
+): Promise<void> {
+  await tx.invoice.update({
+    where: { id: invoiceId },
+    data: {
+      status: INVOICE_STATUS.CANCELLED,
+      cancelledReason,
+    },
+  });
+}
+
+export function findInvoiceForLifecycle(
+  invoiceId: string,
+  client: InvoiceDbClient = prisma,
+): Promise<InvoiceLifecycleRow | null> {
+  return client.invoice.findUnique({
+    where: { id: invoiceId },
+    include: {
+      items: {
+        orderBy: { id: 'asc' },
+      },
+      meterReadings: {
+        include: {
+          invoice: {
+            select: {
+              contractId: true,
+              billingMonth: true,
+            },
+          },
+        },
+      },
+      paymentProofs: {
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+      },
+      adjustmentInvoices: {
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          status: true,
+          totalAmount: true,
+          createdAt: true,
+        },
+      },
+      contract: {
+        select: {
+          id: true,
+          tenantId: true,
+          room: {
+            select: {
+              id: true,
+              roomCode: true,
+              property: {
+                select: {
+                  id: true,
+                  landlordId: true,
+                },
+              },
+            },
+          },
+          contractResidents: {
+            where: { leftAt: null },
+            select: { userId: true },
+          },
+        },
+      },
+    },
+  });
+}
+
+export async function findInvoicesForActor(
+  actor: InvoiceActor,
+  filter: ListInvoicesQuery,
+  billingMonthDate?: Date,
+  client: InvoiceDbClient = prisma,
+): Promise<{ items: InvoiceSummaryRow[]; totalItems: number }> {
+  const isLandlord = actor.role === 'LANDLORD';
+
+  const contractScope: Prisma.ContractWhereInput = isLandlord
+    ? { room: { property: { landlordId: actor.id }, ...(filter.roomId ? { id: filter.roomId } : {}) } }
+    : {
+        ...(filter.roomId ? { roomId: filter.roomId } : {}),
+        OR: [
+          { tenantId: actor.id },
+          { contractResidents: { some: { userId: actor.id, leftAt: null } } },
+        ],
+      };
+
+  const statusFilter: Prisma.InvoiceWhereInput = isLandlord
+    ? filter.status
+      ? { status: filter.status }
+      : {}
+    : filter.status
+      ? filter.status === INVOICE_STATUS.DRAFT
+        ? { status: '__NONE__' }
+        : { status: filter.status }
+      : { status: { not: INVOICE_STATUS.DRAFT } };
+
+  const where: Prisma.InvoiceWhereInput = {
+    ...(filter.contractId ? { contractId: filter.contractId } : {}),
+    ...(filter.invoiceType ? { invoiceType: filter.invoiceType } : {}),
+    ...(billingMonthDate ? { billingMonth: billingMonthDate } : {}),
+    ...statusFilter,
+    contract: contractScope,
+  };
+
+  const skip = (filter.page - 1) * filter.limit;
+
+  const [items, totalItems] = await Promise.all([
+    client.invoice.findMany({
+      where,
+      skip,
+      take: filter.limit,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        contractId: true,
+        adjustsInvoiceId: true,
+        invoiceType: true,
+        billingMonth: true,
+        status: true,
+        baseAmount: true,
+        oldDebt: true,
+        totalAmount: true,
+        paidAmount: true,
+        lateFee: true,
+        isWaterEstimated: true,
+        cancelledReason: true,
+        dueAt: true,
+        issuedAt: true,
+        paidAt: true,
+        createdAt: true,
+        contract: {
+          select: {
+            room: {
+              select: {
+                id: true,
+                roomCode: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+    client.invoice.count({ where }),
+  ]);
+
+  return { items, totalItems };
 }
