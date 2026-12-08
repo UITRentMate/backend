@@ -2,6 +2,7 @@ import express, { type Request, type Response } from 'express';
 
 import { errorHandler } from './common/middleware/error-handler';
 
+import { adminRouter } from './modules/admin/admin.routes';
 import { adminDashboardRouter } from './modules/admin-dashboard/admin-dashboard.routes';
 import { authRoutes } from './modules/auth/auth.routes';
 import { complaintRouter } from './modules/complaints/complaint.routes';
@@ -90,6 +91,7 @@ app.use(notificationRouter);
 app.use(repairTicketRouter);
 app.use(complaintRouter);
 app.use(adminDashboardRouter);
+app.use(adminRouter);
 
 // Global Error Handler Middleware
 app.use(errorHandler);
