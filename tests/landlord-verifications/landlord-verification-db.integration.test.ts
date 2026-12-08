@@ -44,49 +44,81 @@ function extractDatabaseName(url?: string): string | null {
   }
 }
 
-export function isIsolatedTestDb(
-  databaseUrl = process.env.DATABASE_URL?.trim(),
-  dedicatedTestUrl = (
-    process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL ??
-    process.env.RENTMATE_TEST_DATABASE_URL
-  )?.trim(),
-): boolean {
-  if (!databaseUrl) {
+export function isIsolatedTestDbUrl(databaseUrl?: string, dedicatedTestUrl?: string): boolean {
+  const normalizedDatabaseUrl = databaseUrl?.trim();
+  const normalizedDedicatedUrl = dedicatedTestUrl?.trim();
+  if (!normalizedDatabaseUrl) {
     return false;
   }
-  if (dedicatedTestUrl && databaseUrl !== dedicatedTestUrl) {
+  if (normalizedDedicatedUrl && normalizedDatabaseUrl !== normalizedDedicatedUrl) {
     return false;
   }
-  const dbName = extractDatabaseName(databaseUrl);
+  const dbName = extractDatabaseName(normalizedDatabaseUrl);
   if (!dbName || /rentmate_dev/i.test(dbName)) {
     return false;
   }
   return /_test$/i.test(dbName);
 }
 
+export function isIsolatedTestDb(): boolean {
+  return isIsolatedTestDbUrl(
+    process.env.DATABASE_URL,
+    process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL ??
+      process.env.RENTMATE_TEST_DATABASE_URL,
+  );
+}
+
 test('DB guard blocks rentmate_dev, non-*_test DBs, and mismatched test DB URL', () => {
-  assert.equal(isIsolatedTestDb(undefined), false);
-  assert.equal(isIsolatedTestDb('postgresql://postgres:pass@localhost:5432/rentmate_dev'), false);
-  assert.equal(
-    isIsolatedTestDb('postgresql://postgres:pass@localhost:5432/rentmate_dev?schema=public'),
-    false,
-  );
-  assert.equal(isIsolatedTestDb('postgresql://postgres:pass@localhost:5432/rentmate'), false);
-  assert.equal(
-    isIsolatedTestDb(
-      'postgresql://postgres:pass@localhost:5432/rentmate_test',
-      'postgresql://postgres:pass@localhost:5432/other_test',
-    ),
-    false,
-  );
-  assert.equal(isIsolatedTestDb('postgresql://postgres:pass@localhost:5432/rentmate_test'), true);
-  assert.equal(
-    isIsolatedTestDb(
-      'postgresql://postgres:pass@localhost:5432/rentmate_test?schema=public',
-      'postgresql://postgres:pass@localhost:5432/rentmate_test?schema=public',
-    ),
-    true,
-  );
+  const originalDatabaseUrl = process.env.DATABASE_URL;
+  const originalTestDatabaseUrl = process.env.RENTMATE_TEST_DATABASE_URL;
+
+  try {
+    process.env.DATABASE_URL = 'postgresql://postgres:pass@localhost:5432/rentmate_test';
+    process.env.RENTMATE_TEST_DATABASE_URL =
+      'postgresql://postgres:pass@localhost:5432/rentmate_test';
+
+    assert.equal(isIsolatedTestDbUrl(undefined), false);
+    assert.equal(isIsolatedTestDb(), true);
+    assert.equal(
+      isIsolatedTestDbUrl('postgresql://postgres:pass@localhost:5432/rentmate_dev'),
+      false,
+    );
+    assert.equal(
+      isIsolatedTestDbUrl('postgresql://postgres:pass@localhost:5432/rentmate_dev?schema=public'),
+      false,
+    );
+    assert.equal(isIsolatedTestDbUrl('postgresql://postgres:pass@localhost:5432/rentmate'), false);
+    assert.equal(
+      isIsolatedTestDbUrl(
+        'postgresql://postgres:pass@localhost:5432/rentmate_test',
+        'postgresql://postgres:pass@localhost:5432/other_test',
+      ),
+      false,
+    );
+    assert.equal(
+      isIsolatedTestDbUrl('postgresql://postgres:pass@localhost:5432/rentmate_test'),
+      true,
+    );
+    assert.equal(
+      isIsolatedTestDbUrl(
+        'postgresql://postgres:pass@localhost:5432/rentmate_test?schema=public',
+        'postgresql://postgres:pass@localhost:5432/rentmate_test?schema=public',
+      ),
+      true,
+    );
+  } finally {
+    if (originalDatabaseUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDatabaseUrl;
+    }
+
+    if (originalTestDatabaseUrl === undefined) {
+      delete process.env.RENTMATE_TEST_DATABASE_URL;
+    } else {
+      process.env.RENTMATE_TEST_DATABASE_URL = originalTestDatabaseUrl;
+    }
+  }
 });
 
 async function checkLandlordVerificationSchemaReady(t: {
