@@ -17,6 +17,7 @@ import type {
   ContractForMeterReading,
   ExistingMeterReadingSnapshot,
   InvoiceActor,
+  InvoiceItemRow,
   InvoiceLifecycleRow,
   InvoiceSummaryRow,
   InvoiceWithDetailsRow,
@@ -132,7 +133,7 @@ export async function findRoomForMeterReadingAccess(
       id: roomId,
       contracts: {
         some: {
-          status: CONTRACT_STATUS.ACTIVE,
+          status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] },
           OR: [
             { tenantId: actor.id },
             { contractResidents: { some: { userId: actor.id, leftAt: null } } },
@@ -144,7 +145,7 @@ export async function findRoomForMeterReadingAccess(
       id: true,
       contracts: {
         where: {
-          status: CONTRACT_STATUS.ACTIVE,
+          status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] },
           OR: [
             { tenantId: actor.id },
             { contractResidents: { some: { userId: actor.id, leftAt: null } } },
@@ -399,7 +400,13 @@ export function findInvoiceByIdForContract(
   invoiceId: string,
   contractId: string,
   client: InvoiceDbClient = prisma,
-): Promise<{ id: string; contractId: string; status: string; billingMonth: Date | null } | null> {
+): Promise<{
+  id: string;
+  contractId: string;
+  invoiceType: string;
+  status: string;
+  billingMonth: Date | null;
+} | null> {
   return client.invoice.findFirst({
     where: {
       id: invoiceId,
@@ -408,9 +415,20 @@ export function findInvoiceByIdForContract(
     select: {
       id: true,
       contractId: true,
+      invoiceType: true,
       status: true,
       billingMonth: true,
     },
+  });
+}
+
+export function findInvoiceItemsByInvoiceId(
+  invoiceId: string,
+  client: InvoiceDbClient = prisma,
+): Promise<InvoiceItemRow[]> {
+  return client.invoiceItem.findMany({
+    where: { invoiceId },
+    orderBy: { id: 'asc' },
   });
 }
 

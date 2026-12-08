@@ -34,6 +34,7 @@ import {
   findExistingMeterReadingOnInvoice,
   findInvoiceByIdForContract,
   findInvoiceForLifecycle,
+  findInvoiceItemsByInvoiceId,
   findInvoicesForActor,
   findInvoiceWithDetailsById,
   findMeterReadingsOnInvoice,
@@ -305,6 +306,7 @@ export interface InvoiceServiceDeps {
   createAdjustmentDraftInvoice: typeof createAdjustmentDraftInvoice;
   findInvoiceByIdForContract: typeof findInvoiceByIdForContract;
   findInvoiceWithDetailsById: typeof findInvoiceWithDetailsById;
+  findInvoiceItemsByInvoiceId: typeof findInvoiceItemsByInvoiceId;
   findInvoiceForLifecycle: typeof findInvoiceForLifecycle;
   findInvoicesForActor: typeof findInvoicesForActor;
   countBlockingPaymentProofs: typeof countBlockingPaymentProofs;
@@ -337,6 +339,7 @@ const defaultDeps: InvoiceServiceDeps = {
   createAdjustmentDraftInvoice,
   findInvoiceByIdForContract,
   findInvoiceWithDetailsById,
+  findInvoiceItemsByInvoiceId,
   findInvoiceForLifecycle,
   findInvoicesForActor,
   countBlockingPaymentProofs,
@@ -458,6 +461,81 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           recordedAt: now,
         });
 
+        const existingItems = existingInvoice
+          ? await deps.findInvoiceItemsByInvoiceId(invoice.id, tx)
+          : [];
+
+        if (existingItems.length > 0) {
+          const isElectricity = input.meterType === METER_TYPE.ELECTRICITY;
+          const targetTypes = new Set<string>(
+            isElectricity
+              ? [INVOICE_ITEM_TYPE.ELECTRICITY]
+              : [INVOICE_ITEM_TYPE.WATER, INVOICE_ITEM_TYPE.WATER_ESTIMATED],
+          );
+          const replacementItem: {
+            itemType: string;
+            description: string;
+            quantity: Prisma.Decimal;
+            unitPrice: Prisma.Decimal;
+            amount: Prisma.Decimal;
+            reason: string | null;
+            evidenceUrl: string | null;
+          } = {
+            itemType: isElectricity ? INVOICE_ITEM_TYPE.ELECTRICITY : INVOICE_ITEM_TYPE.WATER,
+            description: isElectricity
+              ? `Tiền điện tháng ${input.billingMonth} (${usageCalc.previousValue} -> ${usageCalc.currentValue})`
+              : `Tiền nước tháng ${input.billingMonth} (${usageCalc.previousValue} -> ${usageCalc.currentValue})`,
+            quantity: new Prisma.Decimal(usageCalc.usage.toFixed(3)),
+            unitPrice: new Prisma.Decimal(usageCalc.unitPrice.toFixed(2)),
+            amount: new Prisma.Decimal(usageCalc.amount.toFixed(2)),
+            reason: null,
+            evidenceUrl: null,
+          };
+
+          const syncedItems: typeof replacementItem[] = [];
+          let inserted = false;
+          for (const item of existingItems) {
+            if (targetTypes.has(item.itemType)) {
+              if (!inserted) {
+                syncedItems.push(replacementItem);
+                inserted = true;
+              }
+              continue;
+            }
+            syncedItems.push({
+              itemType: item.itemType,
+              description: item.description,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              amount: item.amount,
+              reason: item.reason,
+              evidenceUrl: item.evidenceUrl,
+            });
+          }
+          if (!inserted) {
+            syncedItems.push(replacementItem);
+          }
+
+          const baseAmount = syncedItems.reduce(
+            (sum, item) => sum + Math.round(item.amount.toNumber()),
+            0,
+          );
+          const baseDecimal = new Prisma.Decimal(baseAmount.toFixed(2));
+
+          await deps.replaceInvoiceItemsAndUpdateTotals(
+            tx,
+            invoice.id,
+            syncedItems,
+            {
+              baseAmount: baseDecimal,
+              oldDebt: new Prisma.Decimal('0.00'),
+              totalAmount: baseDecimal,
+              ...(!isElectricity ? { isWaterEstimated: false } : {}),
+            },
+            true,
+          );
+        }
+
         await deps.recordAuditLog(tx, {
           actorId: actor.id,
           entityType: AUDIT_ENTITY_TYPE.METER_READING,
@@ -573,14 +651,6 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           throw new ApiError(
             422,
             'INVALID_BILLING_MONTH',
-            'Tháng ghi nhận chỉ số không được sớm hơn tháng kích hoạt hợp đồng',
-          );
-        }
-
-        if (isBillingMonthBeforeActivation(input.billingMonth, validContract.activatedAt)) {
-          throw new ApiError(
-            422,
-            'INVALID_BILLING_MONTH',
             'Tháng lập hóa đơn không được sớm hơn tháng kích hoạt hợp đồng',
           );
         }
@@ -660,6 +730,13 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
             amount: usageCalc.amount,
           });
         } else {
+          if (input.useWaterEstimate === false) {
+            throw new ApiError(
+              422,
+              'WATER_READING_REQUIRED',
+              'Bắt buộc phải có chỉ số nước khi không áp dụng mức khoán 5m³',
+            );
+          }
           const waterEst = calculateWaterEstimate(validContract.waterRate.toNumber());
           isWaterEstimated = true;
           itemDrafts.push({
@@ -786,6 +863,8 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
       if (!targetInvoice) {
         throw invoiceNotFound();
       }
+
+      assertNotLiquidationInvoice(targetInvoice.invoiceType);
 
       if (!ADJUSTABLE_INVOICE_STATUSES.has(targetInvoice.status)) {
         throw new ApiError(
