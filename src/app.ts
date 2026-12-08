@@ -11,6 +11,7 @@ import { contractRenewalRouter } from './modules/contract-renewals/contract-rene
 import { depositRouter } from './modules/deposits/deposit.routes';
 import { invoiceRouter } from './modules/invoices/invoice.routes';
 import { invoicePaymentRouter } from './modules/invoice-payments/invoice-payment.routes';
+import { landlordVerificationRouter } from './modules/landlord-verifications/landlord-verification.routes';
 import { liquidationRouter } from './modules/liquidations/liquidation.routes';
 import { notificationRouter } from './modules/notifications/notification.routes';
 import { propertyRouter } from './modules/properties/property.routes';
@@ -92,6 +93,9 @@ app.use(repairTicketRouter);
 app.use(complaintRouter);
 app.use(adminDashboardRouter);
 app.use(adminRouter);
+
+// Phân hệ Xác minh Chủ trọ (BE-P3-03 / Issue #32)
+app.use(landlordVerificationRouter);
 
 // Global Error Handler Middleware
 app.use(errorHandler);
