@@ -51,8 +51,56 @@ function assertEligibleApplicant(
   }
 }
 
+const PENDING_APPLICATION_CONSTRAINT_TARGETS = [
+  'uq_landlord_applications_pending_user',
+  'user_id',
+  'userid',
+] as const;
+
+function matchesPendingApplicationTarget(value: string): boolean {
+  const normalized = value.toLowerCase();
+  return PENDING_APPLICATION_CONSTRAINT_TARGETS.some((target) => normalized.includes(target));
+}
+
 function isPendingApplicationUniqueViolation(error: unknown): boolean {
-  return Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'P2002');
+  if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2002') {
+    return false;
+  }
+
+  const meta =
+    'meta' in error && error.meta && typeof error.meta === 'object'
+      ? (error.meta as Record<string, unknown>)
+      : undefined;
+  const target = meta?.target;
+
+  if (typeof target === 'string' && target.trim().length > 0) {
+    return matchesPendingApplicationTarget(target);
+  }
+
+  if (Array.isArray(target) && target.length > 0) {
+    return target.some(
+      (entry) => typeof entry === 'string' && matchesPendingApplicationTarget(entry),
+    );
+  }
+
+  const message = 'message' in error && typeof error.message === 'string' ? error.message : '';
+  const driverAdapterError =
+    meta?.driverAdapterError && typeof meta.driverAdapterError === 'object'
+      ? JSON.stringify(meta.driverAdapterError)
+      : '';
+  const diagnosticText = `${message} ${driverAdapterError}`.trim();
+
+  if (matchesPendingApplicationTarget(diagnosticText)) {
+    return true;
+  }
+
+  // If Prisma omitted meta.target, only fall back to true when no other constraint/field is named
+  const hasOtherNamedConstraint =
+    /unique constraint failed on the (?:fields|constraint):\s*\(?[`"']?[\w-]+/i.test(
+      diagnosticText,
+    ) || /violates unique constraint\s+["'][^"']+["']/i.test(diagnosticText);
+
+  return !hasOtherNamedConstraint;
 }
 
 async function rollbackCloudinaryAssets(publicIds: readonly string[]): Promise<void> {
