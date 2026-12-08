@@ -11,10 +11,28 @@ import type {
   AdminRoomRow,
   AdminUserOverviewStatsDTO,
   AdminUserRow,
+  AdminUserSummaryRow,
   ListAdminAuditLogsQuery,
   ListAdminUsersQuery,
   PrismaDbClient,
 } from './admin.types';
+
+/**
+ * Minimal allow-list for user listing: omits passwordHash and sensitive PII
+ * (idCardNumber, idCardIssuedDate, idCardIssuedPlace, dateOfBirth, address, avatarCloudinaryPublicId).
+ */
+export const ADMIN_USER_SUMMARY_SELECT = {
+  id: true,
+  fullName: true,
+  email: true,
+  phone: true,
+  role: true,
+  accountStatus: true,
+  avatarUrl: true,
+  hasBadDebt: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.UserSelect;
 
 /**
  * Explicit allow-list for User queries: NEVER includes passwordHash.
@@ -90,7 +108,7 @@ export const AdminRepository = {
 
   async listUsers(
     query: ListAdminUsersQuery,
-  ): Promise<{ rows: AdminUserRow[]; total: number }> {
+  ): Promise<{ rows: AdminUserSummaryRow[]; total: number }> {
     const where: Prisma.UserWhereInput = {};
 
     if (query.role !== undefined) {
@@ -115,7 +133,7 @@ export const AdminRepository = {
     const [rows, total] = await Promise.all([
       prisma.user.findMany({
         where,
-        select: ADMIN_USER_SELECT,
+        select: ADMIN_USER_SUMMARY_SELECT,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: query.limit,

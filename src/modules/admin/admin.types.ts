@@ -8,9 +8,35 @@ export type AdminUserRole = (typeof ADMIN_USER_ROLES)[number];
 export const ADMIN_USER_ACCOUNT_STATUSES = [
   'ACTIVE',
   'LOCKED',
-  'PENDING_VERIFICATION',
+  'INACTIVE',
 ] as const;
 export type AdminUserAccountStatus = (typeof ADMIN_USER_ACCOUNT_STATUSES)[number];
+
+export interface AdminUserSummaryRow {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: string;
+  accountStatus: string;
+  avatarUrl: string | null;
+  hasBadDebt: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface AdminUserSummaryDTO {
+  id: string;
+  email: string;
+  phone: string;
+  fullName: string;
+  role: string;
+  accountStatus: string;
+  hasBadDebt: boolean;
+  avatarUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface AdminUserRow {
   id: string;
@@ -65,7 +91,7 @@ export interface AdminPaginationDTO {
 }
 
 export interface ListAdminUsersResponseDTO {
-  items: AdminUserDTO[];
+  items: AdminUserSummaryDTO[];
   pagination: AdminPaginationDTO;
 }
 

@@ -17,6 +17,8 @@ import type {
   AdminUserDTO,
   AdminUserDetailResponseDTO,
   AdminUserRow,
+  AdminUserSummaryDTO,
+  AdminUserSummaryRow,
   ListAdminAuditLogsQuery,
   ListAdminAuditLogsResponseDTO,
   ListAdminUsersQuery,
@@ -38,6 +40,35 @@ function formatDateOnly(value: Date | null): string | null {
   return value.toISOString().slice(0, 10);
 }
 
+export function maskIdCardNumber(value: string | null): string | null {
+  if (!value) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (trimmed.length <= 4) {
+    return '*'.repeat(trimmed.length);
+  }
+  return `${'*'.repeat(trimmed.length - 4)}${trimmed.slice(-4)}`;
+}
+
+function mapAdminUserSummary(row: AdminUserSummaryRow): AdminUserSummaryDTO {
+  return {
+    id: row.id,
+    email: row.email,
+    phone: row.phone,
+    fullName: row.fullName,
+    role: row.role,
+    accountStatus: row.accountStatus,
+    hasBadDebt: row.hasBadDebt,
+    avatarUrl: row.avatarUrl,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 function mapAdminUser(row: AdminUserRow): AdminUserDTO {
   return {
     id: row.id,
@@ -49,7 +80,7 @@ function mapAdminUser(row: AdminUserRow): AdminUserDTO {
     avatarUrl: row.avatarUrl,
     dateOfBirth: formatDateOnly(row.dateOfBirth),
     address: row.address,
-    idCardNumber: row.idCardNumber,
+    idCardNumber: maskIdCardNumber(row.idCardNumber),
     idCardIssuedDate: formatDateOnly(row.idCardIssuedDate),
     idCardIssuedPlace: row.idCardIssuedPlace,
     hasBadDebt: row.hasBadDebt,
@@ -111,7 +142,7 @@ export const AdminService = {
   async listUsers(query: ListAdminUsersQuery): Promise<ListAdminUsersResponseDTO> {
     const { rows, total } = await AdminRepository.listUsers(query);
     return {
-      items: rows.map(mapAdminUser),
+      items: rows.map(mapAdminUserSummary),
       pagination: {
         page: query.page,
         limit: query.limit,
