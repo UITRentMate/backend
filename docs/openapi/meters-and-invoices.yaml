@@ -153,13 +153,13 @@ paths:
         '404':
           $ref: '#/components/responses/ResourceNotFound'
         '409':
-          description: INVALID_CONTRACT_STATUS, INVOICE_ALREADY_ISSUED, INVOICE_ALREADY_EXISTS hoặc INVALID_ADJUSTMENT_TARGET
+          description: INVALID_CONTRACT_STATUS, INVOICE_ALREADY_ISSUED, INVOICE_ALREADY_EXISTS, INVALID_ADJUSTMENT_TARGET hoặc LIQUIDATION_INVOICE_MANAGED_SEPARATELY
           content:
             application/json:
               schema:
                 $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
         '422':
-          description: INVALID_BILLING_MONTH
+          description: INVALID_BILLING_MONTH hoặc WATER_READING_REQUIRED (khi useWaterEstimate=false mà chưa có chỉ số nước)
           content:
             application/json:
               schema:
