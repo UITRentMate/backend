@@ -39,7 +39,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [ACTIVE, LOCKED, PENDING_VERIFICATION]
+            enum: [ACTIVE, LOCKED, INACTIVE]
         - name: hasBadDebt
           in: query
           schema:
@@ -394,9 +394,49 @@ components:
         totalPages:
           type: integer
 
-    AdminUserDTO:
+    AdminUserSummary:
       type: object
-      description: Thông tin người dùng an toàn (tuyệt đối không có passwordHash)
+      description: Thông tin tóm tắt người dùng cho danh sách (tối giản PII, không có passwordHash, idCardNumber, dateOfBirth, address)
+      required:
+        - id
+        - email
+        - phone
+        - fullName
+        - role
+        - accountStatus
+        - hasBadDebt
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        phone:
+          type: string
+        fullName:
+          type: string
+        role:
+          type: string
+          enum: [TENANT, LANDLORD, ADMIN]
+        accountStatus:
+          type: string
+          enum: [ACTIVE, LOCKED, INACTIVE]
+        hasBadDebt:
+          type: boolean
+        avatarUrl:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AdminUser:
+      type: object
+      description: Thông tin chi tiết người dùng an toàn (tuyệt đối không có passwordHash; idCardNumber được che chỉ giữ 4 số cuối, ví dụ ********1234)
       required:
         - id
         - fullName
@@ -422,7 +462,7 @@ components:
           enum: [TENANT, LANDLORD, ADMIN]
         accountStatus:
           type: string
-          enum: [ACTIVE, LOCKED, PENDING_VERIFICATION]
+          enum: [ACTIVE, LOCKED, INACTIVE]
         avatarUrl:
           type: [string, 'null']
         dateOfBirth:
@@ -431,6 +471,7 @@ components:
           type: [string, 'null']
         idCardNumber:
           type: [string, 'null']
+          description: Số CCCD/CMND đã che chỉ hiển thị tối đa 4 ký tự cuối (ví dụ ********1234)
         idCardIssuedDate:
           type: [string, 'null']
         idCardIssuedPlace:
@@ -471,7 +512,7 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/AdminUserDTO'
+            $ref: '#/components/schemas/AdminUserSummary'
         pagination:
           $ref: '#/components/schemas/PaginationDTO'
 
@@ -480,7 +521,7 @@ components:
       required: [user, stats]
       properties:
         user:
-          $ref: '#/components/schemas/AdminUserDTO'
+          $ref: '#/components/schemas/AdminUser'
         stats:
           $ref: '#/components/schemas/AdminUserOverviewStatsDTO'
 
@@ -505,7 +546,7 @@ components:
       required: [user, revokedSessionsCount]
       properties:
         user:
-          $ref: '#/components/schemas/AdminUserDTO'
+          $ref: '#/components/schemas/AdminUser'
         revokedSessionsCount:
           type: integer
 
@@ -514,7 +555,7 @@ components:
       required: [user]
       properties:
         user:
-          $ref: '#/components/schemas/AdminUserDTO'
+          $ref: '#/components/schemas/AdminUser'
 
     WarnAdminUserBody:
       type: object
