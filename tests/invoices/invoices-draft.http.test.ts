@@ -182,6 +182,29 @@ test('HTTP POST /contracts/:contractId/invoices: 403 TENANT, 400 validation, 422
     });
     assert.equal(alreadyIssued.status, 409);
 
+    // useWaterEstimate: false without water reading -> 422
+    stub(prisma, '$transaction', async (fn: (tx: any) => Promise<any>) =>
+      fn({
+        $queryRaw: async () => [],
+        contract: { findFirst: async () => makeMockContract() },
+        invoice: {
+          findFirst: async () => null,
+          create: async () => ({ id: invoiceId, status: 'DRAFT' }),
+        },
+        meterReading: { findMany: async () => [] },
+      }),
+    );
+    const missingWaterRes = await fetch(`${base}/contracts/${contractId}/invoices`, {
+      method: 'POST',
+      headers: authHeader(landlordId),
+      body: JSON.stringify({
+        invoiceType: 'MONTHLY',
+        billingMonth: '2026-04',
+        useWaterEstimate: false,
+      }),
+    });
+    assert.equal(missingWaterRes.status, 422);
+
     // MONTHLY -> 201
     stub(prisma, '$transaction', async (fn: (tx: any) => Promise<any>) =>
       fn({
@@ -223,6 +246,7 @@ test('HTTP POST /contracts/:contractId/invoices: 403 TENANT, 400 validation, 422
           findFirst: async () => ({
             id: targetInvoiceId,
             contractId,
+            invoiceType: 'MONTHLY',
             status: 'ISSUED',
             billingMonth: new Date('2026-04-01T00:00:00.000Z'),
           }),

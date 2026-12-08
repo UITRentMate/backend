@@ -204,9 +204,33 @@ test(
       assert.equal(monthlyInvoice.isWaterEstimated, true);
       assert.equal(monthlyInvoice.totalAmount, 3000000 + 175000 + 90000 + 150000);
 
-      // Verify RepairTicket is linked
+      // Verify RepairTicket is linked & ZERO fake WATER row in meter_readings
       const linkedTicket = await prisma.repairTicket.findUnique({ where: { id: repairTicketId } });
       assert.equal(linkedTicket?.billedInvoiceId, monthlyInvoice.id);
+      const readingsAfterEstimate = await prisma.meterReading.findMany({
+        where: { invoiceId: monthlyInvoice.id },
+      });
+      assert.equal(readingsAfterEstimate.filter((r) => r.meterType === 'WATER').length, 0);
+
+      // Bonus P1: record real WATER reading on the 5m3 DRAFT -> flips isWaterEstimated to false & replaces WATER_ESTIMATED
+      const waterForm = new FormData();
+      waterForm.set('billingMonth', '2026-04');
+      waterForm.set('meterType', 'WATER');
+      waterForm.set('currentValue', '25');
+      waterForm.set('photo', new Blob([PNG_BYTES], { type: 'image/png' }), 'w.png');
+      const waterRes = await fetch(`${base}/contracts/${contractId}/meter-readings`, {
+        method: 'POST',
+        headers: coResidentAuth,
+        body: waterForm,
+      });
+      assert.equal(waterRes.status, 201);
+      const syncedDraft = await prisma.invoice.findUnique({
+        where: { id: monthlyInvoice.id },
+        include: { items: true },
+      });
+      assert.equal(syncedDraft?.isWaterEstimated, false);
+      assert.ok(syncedDraft?.items.some((i) => i.itemType === 'WATER'));
+      assert.ok(!syncedDraft?.items.some((i) => i.itemType === 'WATER_ESTIMATED'));
 
       // 3. Anti-IDOR: stranger & tenant cannot see DRAFT invoice
       const strangerGet = await fetch(`${base}/invoices/${monthlyInvoice.id}`, {
@@ -218,13 +242,20 @@ test(
       });
       assert.equal(coResDraftGet.status, 404);
 
-      // 4. Issue invoice -> CANCEL invoice -> releases RepairTicket, then create new MONTHLY invoice
+      // 4. Issue invoice -> duplicate MONTHLY throws 409 -> CANCEL invoice -> releases RepairTicket, then create new MONTHLY invoice
       const issueRes = await fetch(`${base}/invoices/${monthlyInvoice.id}/issue`, {
         method: 'PATCH',
         headers: landlordHeaders,
         body: JSON.stringify({}),
       });
       assert.equal(issueRes.status, 200);
+
+      const dupMonthlyRes = await fetch(`${base}/contracts/${contractId}/invoices`, {
+        method: 'POST',
+        headers: landlordHeaders,
+        body: JSON.stringify({ invoiceType: 'MONTHLY', billingMonth: '2026-04' }),
+      });
+      assert.equal(dupMonthlyRes.status, 409);
 
       const cancelRes = await fetch(`${base}/invoices/${monthlyInvoice.id}/cancel`, {
         method: 'PATCH',

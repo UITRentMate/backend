@@ -95,6 +95,7 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
     findInvoiceByIdForContract: async () => ({
       id: targetInvoiceId,
       contractId,
+      invoiceType: INVOICE_TYPE.MONTHLY,
       status: INVOICE_STATUS.ISSUED,
       billingMonth: new Date('2026-04-01T00:00:00.000Z'),
     }),
@@ -121,6 +122,7 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
       meterReadings: [],
       contract: { room: { property: { landlordId } } },
     }),
+    findInvoiceItemsByInvoiceId: async () => [],
     findInvoiceForLifecycle: async () => null,
     findInvoicesForActor: async () => ({ items: [], totalItems: 0 }),
     countBlockingPaymentProofs: async () => 0,
@@ -345,6 +347,7 @@ test('ADJUSTMENT: cho phép tạo cho ISSUED/PARTIALLY_PAID/OVERDUE/PAID; chặn
         findInvoiceByIdForContract: async () => ({
           id: targetInvoiceId,
           contractId,
+          invoiceType: INVOICE_TYPE.MONTHLY,
           status,
           billingMonth: new Date('2026-04-01T00:00:00.000Z'),
         }),
@@ -371,6 +374,7 @@ test('ADJUSTMENT: cho phép tạo cho ISSUED/PARTIALLY_PAID/OVERDUE/PAID; chặn
         findInvoiceByIdForContract: async () => ({
           id: targetInvoiceId,
           contractId,
+          invoiceType: INVOICE_TYPE.MONTHLY,
           status: badStatus,
           billingMonth: new Date('2026-04-01T00:00:00.000Z'),
         }),
@@ -537,4 +541,88 @@ test('Phase 1 review fixes: TENANT room history scoped theo activeContractId và
     limit: 20,
   });
   assert.equal(capturedContractScope, contractId);
+});
+
+test('P2: useWaterEstimate=false thiếu chỉ số nước trả 422 WATER_READING_REQUIRED; có WATER thật ưu tiên WATER thật', async () => {
+  const noWaterService = createInvoiceService(makeDeps());
+
+  await assert.rejects(
+    () =>
+      noWaterService.createInvoice({ id: landlordId, role: 'LANDLORD' }, contractId, {
+        invoiceType: 'MONTHLY',
+        billingMonth: '2026-04',
+        useWaterEstimate: false,
+      }),
+    (err: unknown) =>
+      err instanceof ApiError && err.statusCode === 422 && err.code === 'WATER_READING_REQUIRED',
+  );
+
+  const explicitEstimate = await noWaterService.createInvoice(
+    { id: landlordId, role: 'LANDLORD' },
+    contractId,
+    {
+      invoiceType: 'MONTHLY',
+      billingMonth: '2026-04',
+      useWaterEstimate: true,
+    },
+  );
+  assert.equal(explicitEstimate.isWaterEstimated, true);
+
+  const withWaterService = createInvoiceService(
+    makeDeps({
+      findMeterReadingsOnInvoice: async () => [
+        {
+          id: 'mr-w',
+          invoiceId,
+          recordedById: landlordId,
+          meterType: METER_TYPE.WATER,
+          previousValue: new Prisma.Decimal('20.000'),
+          currentValue: new Prisma.Decimal('23.000'),
+          unitPrice: new Prisma.Decimal('18000.00'),
+          photoUrl: 'https://res.cloudinary.com/demo/w.png',
+          recordedAt: new Date('2026-04-30T10:00:00.000Z'),
+          invoice: { contractId, billingMonth: new Date('2026-04-01T00:00:00.000Z') },
+        },
+      ],
+    }),
+  );
+  const realWater = await withWaterService.createInvoice(
+    { id: landlordId, role: 'LANDLORD' },
+    contractId,
+    {
+      invoiceType: 'MONTHLY',
+      billingMonth: '2026-04',
+      useWaterEstimate: true,
+    },
+  );
+  assert.equal(realWater.isWaterEstimated, false);
+  assert.ok(realWater.items.some((i) => i.itemType === INVOICE_ITEM_TYPE.WATER));
+});
+
+test('P2: ADJUSTMENT nhắm vào hóa đơn LIQUIDATION bị chặn 409 LIQUIDATION_INVOICE_MANAGED_SEPARATELY', async () => {
+  const service = createInvoiceService(
+    makeDeps({
+      findInvoiceByIdForContract: async () => ({
+        id: targetInvoiceId,
+        contractId,
+        invoiceType: INVOICE_TYPE.LIQUIDATION,
+        status: INVOICE_STATUS.ISSUED,
+        billingMonth: null,
+      }),
+    }),
+  );
+
+  await assert.rejects(
+    () =>
+      service.createInvoice({ id: landlordId, role: 'LANDLORD' }, contractId, {
+        invoiceType: 'ADJUSTMENT',
+        adjustsInvoiceId: targetInvoiceId,
+        reason: 'Điều chỉnh thanh lý',
+        items: [{ description: 'Phí', quantity: 1, unitPrice: 10000 }],
+      }),
+    (err: unknown) =>
+      err instanceof ApiError &&
+      err.statusCode === 409 &&
+      err.code === 'LIQUIDATION_INVOICE_MANAGED_SEPARATELY',
+  );
 });

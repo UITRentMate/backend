@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { AUDIT_ACTION, AUDIT_ENTITY_TYPE } from '../../src/common/constants/admin-complaint.constants';
 import {
   BILLING_NOTIFICATION_EVENT_TYPE,
+  INVOICE_ITEM_TYPE,
   INVOICE_STATUS,
   METER_TYPE,
 } from '../../src/common/constants/billing.constants';
@@ -68,6 +69,7 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
     createAdjustmentDraftInvoice: async () => ({ id: invoiceId }),
     findInvoiceByIdForContract: async () => null,
     findInvoiceWithDetailsById: async () => null,
+    findInvoiceItemsByInvoiceId: async () => [],
     findInvoiceForLifecycle: async () => null,
     findInvoicesForActor: async () => ({ items: [], totalItems: 0 }),
     countBlockingPaymentProofs: async () => 0,
@@ -345,4 +347,130 @@ test('listRoomMeterReadings kiểm tra Anti-IDOR 404 và trả phân trang đún
       ),
     (err: unknown) => err instanceof ApiError && err.statusCode === 404,
   );
+});
+
+test('P1: ghi nhận WATER trên DRAFT đã có WATER_ESTIMATED thay bằng WATER thật, isWaterEstimated=false và tính lại totalAmount', async () => {
+  let replacedItems: Array<{ itemType: string; amount: Prisma.Decimal }> = [];
+  let updatedTotals: { baseAmount?: Prisma.Decimal; totalAmount?: Prisma.Decimal; isWaterEstimated?: boolean } = {};
+
+  const service = createInvoiceService(
+    makeDeps({
+      findActiveMonthlyInvoiceForMonth: async () => ({ id: invoiceId, status: INVOICE_STATUS.DRAFT }),
+      findInvoiceItemsByInvoiceId: async () => [
+        {
+          id: 'i1',
+          invoiceId,
+          itemType: INVOICE_ITEM_TYPE.RENT,
+          description: 'Tiền phòng',
+          quantity: new Prisma.Decimal('1.000'),
+          unitPrice: new Prisma.Decimal('3000000.00'),
+          amount: new Prisma.Decimal('3000000.00'),
+          reason: null,
+          evidenceUrl: null,
+        },
+        {
+          id: 'i2',
+          invoiceId,
+          itemType: INVOICE_ITEM_TYPE.WATER_ESTIMATED,
+          description: 'Nước khoán',
+          quantity: new Prisma.Decimal('5.000'),
+          unitPrice: new Prisma.Decimal('18000.00'),
+          amount: new Prisma.Decimal('90000.00'),
+          reason: null,
+          evidenceUrl: null,
+        },
+      ],
+      replaceInvoiceItemsAndUpdateTotals: async (_tx, _id, items, updates) => {
+        replacedItems = items;
+        updatedTotals = updates;
+      },
+    }),
+  );
+
+  // Handover waterW0 = 20, currentValue = 28 -> usage = 8 * 18,000 = 144,000
+  await service.recordMeterReading(
+    { id: landlordId, role: 'LANDLORD' },
+    contractId,
+    { billingMonth: '2026-04', meterType: METER_TYPE.WATER, currentValue: 28 },
+    fakePhoto,
+  );
+
+  assert.deepEqual(
+    replacedItems.map((i) => i.itemType),
+    [INVOICE_ITEM_TYPE.RENT, INVOICE_ITEM_TYPE.WATER],
+  );
+  assert.equal(updatedTotals.isWaterEstimated, false);
+  assert.equal(updatedTotals.baseAmount?.toNumber(), 3_144_000);
+  assert.equal(updatedTotals.totalAmount?.toNumber(), 3_144_000);
+});
+
+test('P1: cập nhật ELECTRICITY trên DRAFT đã có items tính lại tiền điện & totalAmount; DRAFT rỗng không tự tạo items', async () => {
+  let replacedItems: Array<{ itemType: string; amount: Prisma.Decimal }> = [];
+  let updatedTotals: { baseAmount?: Prisma.Decimal; totalAmount?: Prisma.Decimal; isWaterEstimated?: boolean } = {};
+
+  const populatedService = createInvoiceService(
+    makeDeps({
+      findActiveMonthlyInvoiceForMonth: async () => ({ id: invoiceId, status: INVOICE_STATUS.DRAFT }),
+      findInvoiceItemsByInvoiceId: async () => [
+        {
+          id: 'i1',
+          invoiceId,
+          itemType: INVOICE_ITEM_TYPE.RENT,
+          description: 'Tiền phòng',
+          quantity: new Prisma.Decimal('1.000'),
+          unitPrice: new Prisma.Decimal('3000000.00'),
+          amount: new Prisma.Decimal('3000000.00'),
+          reason: null,
+          evidenceUrl: null,
+        },
+        {
+          id: 'i2',
+          invoiceId,
+          itemType: INVOICE_ITEM_TYPE.ELECTRICITY,
+          description: 'Tiền điện cũ',
+          quantity: new Prisma.Decimal('10.000'),
+          unitPrice: new Prisma.Decimal('3500.00'),
+          amount: new Prisma.Decimal('35000.00'),
+          reason: null,
+          evidenceUrl: null,
+        },
+      ],
+      replaceInvoiceItemsAndUpdateTotals: async (_tx, _id, items, updates) => {
+        replacedItems = items;
+        updatedTotals = updates;
+      },
+    }),
+  );
+
+  // Handover electricityE0 = 100, currentValue = 160 -> usage = 60 * 3500 = 210,000
+  await populatedService.recordMeterReading(
+    { id: landlordId, role: 'LANDLORD' },
+    contractId,
+    { billingMonth: '2026-04', meterType: METER_TYPE.ELECTRICITY, currentValue: 160 },
+    fakePhoto,
+  );
+  assert.deepEqual(
+    replacedItems.map((i) => i.itemType),
+    [INVOICE_ITEM_TYPE.RENT, INVOICE_ITEM_TYPE.ELECTRICITY],
+  );
+  assert.equal(updatedTotals.baseAmount?.toNumber(), 3_210_000);
+  assert.equal(updatedTotals.totalAmount?.toNumber(), 3_210_000);
+
+  let replaceCalledForEmpty = false;
+  const emptyDraftService = createInvoiceService(
+    makeDeps({
+      findActiveMonthlyInvoiceForMonth: async () => null,
+      findInvoiceItemsByInvoiceId: async () => [],
+      replaceInvoiceItemsAndUpdateTotals: async () => {
+        replaceCalledForEmpty = true;
+      },
+    }),
+  );
+  await emptyDraftService.recordMeterReading(
+    { id: landlordId, role: 'LANDLORD' },
+    contractId,
+    { billingMonth: '2026-04', meterType: METER_TYPE.ELECTRICITY, currentValue: 160 },
+    fakePhoto,
+  );
+  assert.equal(replaceCalledForEmpty, false);
 });

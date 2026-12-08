@@ -138,6 +138,7 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
     createAdjustmentDraftInvoice: async () => ({ id: invoiceId }),
     findInvoiceByIdForContract: async () => null,
     findInvoiceWithDetailsById: async () => null,
+    findInvoiceItemsByInvoiceId: async () => [],
     findInvoiceForLifecycle: async () => makeLifecycleInvoice(),
     findInvoicesForActor: async () => ({ items: [], totalItems: 0 }),
     countBlockingPaymentProofs: async () => 0,
