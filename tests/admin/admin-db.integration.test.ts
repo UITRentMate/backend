@@ -137,6 +137,7 @@ describe('Admin Operations PostgreSQL Integration Tests', () => {
           passwordHash: 'hashed-secret',
           role: 'TENANT',
           accountStatus: 'ACTIVE',
+          idCardNumber: '079099001234',
         },
         select: { id: true },
       });
@@ -216,6 +217,17 @@ describe('Admin Operations PostgreSQL Integration Tests', () => {
         (err: unknown) =>
           err instanceof ApiError && err.statusCode === 403 && err.code === 'CANNOT_LOCK_ADMIN',
       );
+
+      // 1b. listUsers omits sensitive PII & getUserDetail masks idCardNumber
+      const listedUsers = await AdminService.listUsers({
+        keyword: tenantRow.id ? `Tenant ${suffix}` : undefined,
+        page: 1,
+        limit: 10,
+      });
+      assert.equal(listedUsers.items.length, 1);
+      assert.equal('idCardNumber' in (listedUsers.items[0] as unknown as Record<string, unknown>), false);
+      const userDetail = await AdminService.getUserDetail(tenantRow.id);
+      assert.equal(userDetail.user.idCardNumber, '********1234');
 
       // 2. lockUser revokes sessions, writes AuditLog USER_LOCKED, creates Notification ACCOUNT_LOCKED
       const lockRes = await AdminService.lockUser(

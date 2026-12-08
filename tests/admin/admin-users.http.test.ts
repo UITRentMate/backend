@@ -9,7 +9,10 @@ import { errorHandler } from '../../src/common/middleware/error-handler';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { adminRouter } from '../../src/modules/admin/admin.routes';
 import { AdminService } from '../../src/modules/admin/admin.service';
-import type { AdminUserDTO } from '../../src/modules/admin/admin.types';
+import type {
+  AdminUserDTO,
+  AdminUserSummaryDTO,
+} from '../../src/modules/admin/admin.types';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
@@ -45,6 +48,19 @@ const LANDLORD_ACTIVE = {
 const TARGET_USER_ID = '55555555-5555-4555-8555-555555555555';
 const COMPLAINT_ID = '66666666-6666-4666-8666-666666666666';
 
+const SAMPLE_USER_SUMMARY_DTO: AdminUserSummaryDTO = {
+  id: TARGET_USER_ID,
+  fullName: 'Nguyen Van A',
+  email: 'vana@example.com',
+  phone: '0901234567',
+  role: 'TENANT',
+  accountStatus: 'INACTIVE',
+  avatarUrl: null,
+  hasBadDebt: false,
+  createdAt: '2026-01-01T10:00:00.000Z',
+  updatedAt: '2026-01-01T10:00:00.000Z',
+};
+
 const SAMPLE_USER_DTO: AdminUserDTO = {
   id: TARGET_USER_ID,
   fullName: 'Nguyen Van A',
@@ -55,7 +71,7 @@ const SAMPLE_USER_DTO: AdminUserDTO = {
   avatarUrl: null,
   dateOfBirth: '2000-01-15',
   address: 'TP.HCM',
-  idCardNumber: null,
+  idCardNumber: '********1234',
   idCardIssuedDate: null,
   idCardIssuedPlace: null,
   hasBadDebt: false,
@@ -157,24 +173,45 @@ describe('Admin Users HTTP API Tests', () => {
     });
   });
 
-  test('GET /api/v1/admin/users returns 200 with items and pagination and 400 on invalid query', async () => {
+  test('GET /api/v1/admin/users returns 200 with summary items (no PII), accepts INACTIVE, rejects PENDING_VERIFICATION and invalid limit', async () => {
     stubAuthUsers();
     stub(AdminService, 'listUsers', async () => ({
-      items: [SAMPLE_USER_DTO],
+      items: [SAMPLE_USER_SUMMARY_DTO],
       pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
     }));
 
     await withServer(async (baseUrl) => {
       const okRes = await fetch(
-        `${baseUrl}/api/v1/admin/users?role=TENANT&accountStatus=ACTIVE&hasBadDebt=false&keyword=Nguyen&page=1&limit=20`,
+        `${baseUrl}/api/v1/admin/users?role=TENANT&accountStatus=INACTIVE&hasBadDebt=false&keyword=Nguyen&page=1&limit=20`,
         { headers: bearer(ADMIN_ACTIVE.id) },
       );
       assert.equal(okRes.status, 200);
       const rawText = await okRes.text();
       assertNoPasswordHashInText(rawText);
-      const body = JSON.parse(rawText) as { items: AdminUserDTO[]; pagination: { total: number } };
+      for (const forbiddenKey of [
+        'idCardNumber',
+        'idCardIssuedDate',
+        'idCardIssuedPlace',
+        'dateOfBirth',
+        'address',
+      ]) {
+        assert.equal(rawText.includes(forbiddenKey), false);
+      }
+      const body = JSON.parse(rawText) as {
+        items: AdminUserSummaryDTO[];
+        pagination: { total: number };
+      };
       assert.equal(body.items.length, 1);
+      assert.equal(body.items[0]?.accountStatus, 'INACTIVE');
       assert.equal(body.pagination.total, 1);
+
+      const legacyStatusRes = await fetch(
+        `${baseUrl}/api/v1/admin/users?accountStatus=PENDING_VERIFICATION`,
+        { headers: bearer(ADMIN_ACTIVE.id) },
+      );
+      assert.equal(legacyStatusRes.status, 400);
+      const legacyBody = (await legacyStatusRes.json()) as { code: string };
+      assert.equal(legacyBody.code, 'VALIDATION_ERROR');
 
       const badRes = await fetch(`${baseUrl}/api/v1/admin/users?limit=500`, {
         headers: bearer(ADMIN_ACTIVE.id),
@@ -185,7 +222,7 @@ describe('Admin Users HTTP API Tests', () => {
     });
   });
 
-  test('GET /api/v1/admin/users/:userId returns 200 and maps 404 NOT_FOUND', async () => {
+  test('GET /api/v1/admin/users/:userId returns 200 with masked idCardNumber and maps 404 NOT_FOUND', async () => {
     stubAuthUsers();
     stub(AdminService, 'getUserDetail', async (userId) => {
       if (userId !== TARGET_USER_ID) {
@@ -210,6 +247,8 @@ describe('Admin Users HTTP API Tests', () => {
       assert.equal(okRes.status, 200);
       const rawText = await okRes.text();
       assertNoPasswordHashInText(rawText);
+      const body = JSON.parse(rawText) as { user: AdminUserDTO };
+      assert.equal(body.user.idCardNumber, '********1234');
 
       const notFoundRes = await fetch(
         `${baseUrl}/api/v1/admin/users/77777777-7777-4777-8777-777777777777`,

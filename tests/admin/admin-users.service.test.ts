@@ -9,14 +9,20 @@ import { ApiError } from '../../src/common/errors/api-error';
 import type { CurrentUser } from '../../src/common/middleware/require-role';
 import {
   ADMIN_USER_SELECT,
+  ADMIN_USER_SUMMARY_SELECT,
   AdminRepository,
 } from '../../src/modules/admin/admin.repository';
-import { AdminService } from '../../src/modules/admin/admin.service';
+import {
+  AdminService,
+  maskIdCardNumber,
+} from '../../src/modules/admin/admin.service';
 import type {
   AdminNotificationRow,
   AdminUserOverviewStatsDTO,
   AdminUserRow,
+  AdminUserSummaryRow,
 } from '../../src/modules/admin/admin.types';
+import { validateListAdminUsersQuery } from '../../src/modules/admin/admin.validation';
 
 const ADMIN_ACTOR: CurrentUser = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -50,6 +56,24 @@ function makeUserRow(overrides: Partial<AdminUserRow> = {}): AdminUserRow {
   };
 }
 
+function makeUserSummaryRow(
+  overrides: Partial<AdminUserSummaryRow> = {},
+): AdminUserSummaryRow {
+  return {
+    id: TARGET_USER_ID,
+    fullName: 'Nguyen Van A',
+    email: 'vana@example.com',
+    phone: '0901234567',
+    role: 'TENANT',
+    accountStatus: 'ACTIVE',
+    avatarUrl: null,
+    hasBadDebt: false,
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    updatedAt: new Date('2026-01-02T10:00:00.000Z'),
+    ...overrides,
+  };
+}
+
 function assertNoPasswordHash(obj: unknown): void {
   const serialized = JSON.stringify(obj);
   assert.equal(serialized.includes('passwordHash'), false);
@@ -76,18 +100,47 @@ function stubRepo<K extends keyof typeof AdminRepository>(
 }
 
 describe('AdminService - User Management', () => {
-  test('ADMIN_USER_SELECT never includes passwordHash', () => {
+  test('ADMIN_USER_SELECT and ADMIN_USER_SUMMARY_SELECT never include passwordHash or sensitive list PII', () => {
     assert.equal('passwordHash' in ADMIN_USER_SELECT, false);
+    assert.equal('passwordHash' in ADMIN_USER_SUMMARY_SELECT, false);
+    assert.equal('avatarCloudinaryPublicId' in ADMIN_USER_SUMMARY_SELECT, false);
+    assert.equal('idCardNumber' in ADMIN_USER_SUMMARY_SELECT, false);
+    assert.equal('idCardIssuedDate' in ADMIN_USER_SUMMARY_SELECT, false);
+    assert.equal('idCardIssuedPlace' in ADMIN_USER_SUMMARY_SELECT, false);
+    assert.equal('dateOfBirth' in ADMIN_USER_SUMMARY_SELECT, false);
+    assert.equal('address' in ADMIN_USER_SUMMARY_SELECT, false);
   });
 
-  test('listUsers passes filters and pagination and returns mapped items without passwordHash', async () => {
+  test('maskIdCardNumber masks all characters except last 4', () => {
+    assert.equal(maskIdCardNumber(null), null);
+    assert.equal(maskIdCardNumber('   '), null);
+    assert.equal(maskIdCardNumber('12'), '**');
+    assert.equal(maskIdCardNumber('1234'), '****');
+    assert.equal(maskIdCardNumber('079099001234'), '********1234');
+  });
+
+  test('validateListAdminUsersQuery accepts INACTIVE and rejects PENDING_VERIFICATION', () => {
+    const valid = validateListAdminUsersQuery({ accountStatus: 'INACTIVE' });
+    assert.equal(valid.accountStatus, 'INACTIVE');
+
+    assert.throws(
+      () => validateListAdminUsersQuery({ accountStatus: 'PENDING_VERIFICATION' }),
+      (err: unknown) =>
+        err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
+    );
+  });
+
+  test('listUsers passes filters and pagination and returns summary items without PII or passwordHash', async () => {
     let capturedQuery: unknown = null;
     stubRepo('listUsers', async (query) => {
       capturedQuery = query;
       return {
         rows: [
-          makeUserRow({ hasBadDebt: true }),
-          makeUserRow({ id: '55555555-5555-4555-8555-555555555555', fullName: 'Tran Thi B' }),
+          makeUserSummaryRow({ hasBadDebt: true }),
+          makeUserSummaryRow({
+            id: '55555555-5555-4555-8555-555555555555',
+            fullName: 'Tran Thi B',
+          }),
         ],
         total: 5,
       };
@@ -95,7 +148,7 @@ describe('AdminService - User Management', () => {
 
     const result = await AdminService.listUsers({
       role: 'TENANT',
-      accountStatus: 'ACTIVE',
+      accountStatus: 'INACTIVE',
       hasBadDebt: true,
       keyword: 'Nguyen',
       page: 2,
@@ -104,7 +157,7 @@ describe('AdminService - User Management', () => {
 
     assert.deepEqual(capturedQuery, {
       role: 'TENANT',
-      accountStatus: 'ACTIVE',
+      accountStatus: 'INACTIVE',
       hasBadDebt: true,
       keyword: 'Nguyen',
       page: 2,
@@ -117,11 +170,16 @@ describe('AdminService - User Management', () => {
       total: 5,
       totalPages: 3,
     });
-    assert.equal(result.items[0]?.dateOfBirth, '2000-01-15');
+    const firstItem = result.items[0] as unknown as Record<string, unknown>;
+    assert.equal('idCardNumber' in firstItem, false);
+    assert.equal('idCardIssuedDate' in firstItem, false);
+    assert.equal('idCardIssuedPlace' in firstItem, false);
+    assert.equal('dateOfBirth' in firstItem, false);
+    assert.equal('address' in firstItem, false);
     assertNoPasswordHash(result);
   });
 
-  test('getUserDetail returns user and overview stats without passwordHash', async () => {
+  test('getUserDetail returns user with masked idCardNumber and overview stats without passwordHash', async () => {
     const stats: AdminUserOverviewStatsDTO = {
       propertyCount: 2,
       contractCount: 4,
@@ -135,6 +193,7 @@ describe('AdminService - User Management', () => {
 
     const result = await AdminService.getUserDetail(TARGET_USER_ID);
     assert.equal(result.user.id, TARGET_USER_ID);
+    assert.equal(result.user.idCardNumber, '********1234');
     assert.deepEqual(result.stats, stats);
     assertNoPasswordHash(result);
   });
