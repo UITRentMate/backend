@@ -31,9 +31,74 @@ function buildVerificationFormData(): FormData {
   return formData;
 }
 
+function extractDatabaseName(url?: string): string | null {
+  if (!url) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    const dbName = parsed.pathname.replace(/^\/+/, '').trim();
+    return dbName || null;
+  } catch {
+    return null;
+  }
+}
+
+export function isIsolatedTestDb(
+  databaseUrl = process.env.DATABASE_URL?.trim(),
+  dedicatedTestUrl = (
+    process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL ??
+    process.env.RENTMATE_TEST_DATABASE_URL
+  )?.trim(),
+): boolean {
+  if (!databaseUrl) {
+    return false;
+  }
+  if (dedicatedTestUrl && databaseUrl !== dedicatedTestUrl) {
+    return false;
+  }
+  const dbName = extractDatabaseName(databaseUrl);
+  if (!dbName || /rentmate_dev/i.test(dbName)) {
+    return false;
+  }
+  return /_test$/i.test(dbName);
+}
+
+test('DB guard blocks rentmate_dev, non-*_test DBs, and mismatched test DB URL', () => {
+  assert.equal(isIsolatedTestDb(undefined), false);
+  assert.equal(isIsolatedTestDb('postgresql://postgres:pass@localhost:5432/rentmate_dev'), false);
+  assert.equal(
+    isIsolatedTestDb('postgresql://postgres:pass@localhost:5432/rentmate_dev?schema=public'),
+    false,
+  );
+  assert.equal(isIsolatedTestDb('postgresql://postgres:pass@localhost:5432/rentmate'), false);
+  assert.equal(
+    isIsolatedTestDb(
+      'postgresql://postgres:pass@localhost:5432/rentmate_test',
+      'postgresql://postgres:pass@localhost:5432/other_test',
+    ),
+    false,
+  );
+  assert.equal(isIsolatedTestDb('postgresql://postgres:pass@localhost:5432/rentmate_test'), true);
+  assert.equal(
+    isIsolatedTestDb(
+      'postgresql://postgres:pass@localhost:5432/rentmate_test?schema=public',
+      'postgresql://postgres:pass@localhost:5432/rentmate_test?schema=public',
+    ),
+    true,
+  );
+});
+
 async function checkLandlordVerificationSchemaReady(t: {
   skip: (message?: string) => void;
 }): Promise<boolean> {
+  if (!isIsolatedTestDb()) {
+    t.skip(
+      'Isolated *_test DATABASE_URL is required (rentmate_dev and non-*_test databases are blocked)',
+    );
+    return false;
+  }
+
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {
@@ -66,8 +131,37 @@ test('Live DB: concurrent POST /api/v1/landlord-verifications allows only 1 PEND
   const uploadedPublicIds: string[] = [];
   const deletedPublicIds: string[] = [];
 
+  let frontUploadCount = 0;
+  let proofUploadCount = 0;
+  let releaseFirstBarrier!: () => void;
+  const firstBarrier = new Promise<void>((resolve) => {
+    releaseFirstBarrier = resolve;
+  });
+  let releaseFinalBarrier!: () => void;
+  const finalBarrier = new Promise<void>((resolve) => {
+    releaseFinalBarrier = resolve;
+  });
+  const firstTimeout = setTimeout(releaseFirstBarrier, 5000);
+  const finalTimeout = setTimeout(releaseFinalBarrier, 5000);
+
   mediaService.uploadStream = async (_buffer: Buffer, options) => {
     const publicId = options.publicId ?? `rentmate/verifications/fallback_${Date.now()}`;
+    if (publicId.includes('cccd_front')) {
+      frontUploadCount += 1;
+      if (frontUploadCount >= 2) {
+        releaseFirstBarrier();
+      } else {
+        await firstBarrier;
+      }
+    } else if (publicId.includes('ownership_proof')) {
+      proofUploadCount += 1;
+      if (proofUploadCount >= 2) {
+        releaseFinalBarrier();
+      } else {
+        await finalBarrier;
+      }
+    }
+
     uploadedPublicIds.push(publicId);
     return {
       secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${publicId}.webp`,
@@ -133,6 +227,8 @@ test('Live DB: concurrent POST /api/v1/landlord-verifications allows only 1 PEND
     assert.equal(uploadedPublicIds.length, 6);
     assert.equal(deletedPublicIds.length, 3);
   } finally {
+    clearTimeout(firstTimeout);
+    clearTimeout(finalTimeout);
     mediaService.uploadStream = originalUploadStream;
     mediaService.deleteResource = originalDeleteResource;
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -329,7 +425,7 @@ test('Live DB: concurrent 2-Admin approve/reject race allows only 1 winner and r
         .deleteMany({ where: { recipientId: { in: userIds } } })
         .catch(() => {});
       await prisma.auditLog
-        .deleteMany({ where: { actorId: { in: userIds } } })
+        .deleteMany({ where: { actorId: { in: userIds }, entityType: 'LandlordApplication' } })
         .catch(() => {});
       await prisma.landlordApplication
         .deleteMany({ where: { userId: { in: userIds } } })
@@ -457,7 +553,7 @@ test('Live DB E2E: TENANT submits -> ADMIN approves -> user creates property (20
         .deleteMany({ where: { recipientId: { in: userIds } } })
         .catch(() => {});
       await prisma.auditLog
-        .deleteMany({ where: { actorId: { in: userIds } } })
+        .deleteMany({ where: { actorId: { in: userIds }, entityType: 'LandlordApplication' } })
         .catch(() => {});
       await prisma.landlordApplication
         .deleteMany({ where: { userId: { in: userIds } } })
@@ -578,7 +674,7 @@ test('Live DB E2E: ADMIN rejects -> TENANT resubmits new PENDING (201) -> GET /m
         .deleteMany({ where: { recipientId: { in: userIds } } })
         .catch(() => {});
       await prisma.auditLog
-        .deleteMany({ where: { actorId: { in: userIds } } })
+        .deleteMany({ where: { actorId: { in: userIds }, entityType: 'LandlordApplication' } })
         .catch(() => {});
       await prisma.landlordApplication
         .deleteMany({ where: { userId: { in: userIds } } })
