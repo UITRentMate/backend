@@ -71,14 +71,26 @@ export function isIsolatedTestDb(): boolean {
 test('DB guard blocks rentmate_dev, non-*_test DBs, and mismatched test DB URL', () => {
   const originalDatabaseUrl = process.env.DATABASE_URL;
   const originalTestDatabaseUrl = process.env.RENTMATE_TEST_DATABASE_URL;
+  const originalVerificationTestDatabaseUrl =
+    process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL;
 
   try {
+    delete process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL;
     process.env.DATABASE_URL = 'postgresql://postgres:pass@localhost:5432/rentmate_test';
     process.env.RENTMATE_TEST_DATABASE_URL =
       'postgresql://postgres:pass@localhost:5432/rentmate_test';
 
     assert.equal(isIsolatedTestDbUrl(undefined), false);
     assert.equal(isIsolatedTestDb(), true);
+
+    process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL =
+      'postgresql://postgres:pass@localhost:5432/rentmate_test';
+    assert.equal(isIsolatedTestDb(), true);
+
+    process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL =
+      'postgresql://postgres:pass@localhost:5432/other_test';
+    assert.equal(isIsolatedTestDb(), false);
+
     assert.equal(
       isIsolatedTestDbUrl('postgresql://postgres:pass@localhost:5432/rentmate_dev'),
       false,
@@ -117,6 +129,13 @@ test('DB guard blocks rentmate_dev, non-*_test DBs, and mismatched test DB URL',
       delete process.env.RENTMATE_TEST_DATABASE_URL;
     } else {
       process.env.RENTMATE_TEST_DATABASE_URL = originalTestDatabaseUrl;
+    }
+
+    if (originalVerificationTestDatabaseUrl === undefined) {
+      delete process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL;
+    } else {
+      process.env.RENTMATE_LANDLORD_VERIFICATION_TEST_DATABASE_URL =
+        originalVerificationTestDatabaseUrl;
     }
   }
 });
