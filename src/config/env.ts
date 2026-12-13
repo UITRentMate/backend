@@ -35,3 +35,29 @@ export function getFrontendResetPasswordUrl(env: NodeJS.ProcessEnv = process.env
 
   return raw;
 }
+
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_AI_TIMEOUT_MS = 8000;
+
+export interface AiConfig {
+  apiKey: string;
+  model: string;
+  timeoutMs: number;
+}
+
+/**
+ * Đọc cấu hình Gemini AI từ biến môi trường một cách an toàn; không làm sập server khi thiếu GEMINI_API_KEY.
+ */
+export function getAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
+  const apiKey = env.GEMINI_API_KEY?.trim() || '';
+  const model = env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const parsedTimeout = Number(env.AI_TIMEOUT_MS);
+  const timeoutMs =
+    Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? Math.floor(parsedTimeout) : DEFAULT_AI_TIMEOUT_MS;
+
+  return {
+    apiKey,
+    model,
+    timeoutMs,
+  };
+}
