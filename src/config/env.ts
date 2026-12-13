@@ -1,3 +1,5 @@
+import { AI_LIMITS, DEFAULT_GEMINI_MODEL } from '../common/constants/ai.constants';
+
 // Nạp biến môi trường an toàn từ file .env nếu có, không gây lỗi nếu file chưa tồn tại
 try {
   process.loadEnvFile();
@@ -36,9 +38,6 @@ export function getFrontendResetPasswordUrl(env: NodeJS.ProcessEnv = process.env
   return raw;
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-const DEFAULT_AI_TIMEOUT_MS = 8000;
-
 export interface AiConfig {
   apiKey: string;
   model: string;
@@ -53,7 +52,9 @@ export function getAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
   const model = env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
   const parsedTimeout = Number(env.AI_TIMEOUT_MS);
   const timeoutMs =
-    Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? Math.floor(parsedTimeout) : DEFAULT_AI_TIMEOUT_MS;
+    Number.isFinite(parsedTimeout) && parsedTimeout > 0
+      ? Math.floor(parsedTimeout)
+      : AI_LIMITS.DEFAULT_TIMEOUT_MS;
 
   return {
     apiKey,
