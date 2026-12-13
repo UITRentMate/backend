@@ -34,6 +34,7 @@ import {
   SLEEP_SCHEDULE,
 } from '../src/common/constants/roommate.constants';
 import { getAiConfig } from '../src/config/env';
+import { AiServiceUnavailableError, GeminiAiClient } from '../src/infrastructure/ai/gemini.client';
 
 describe('Phase 5 AI Env Configuration (BE-P5-00)', () => {
   test('getAiConfig returns safe defaults when GEMINI_API_KEY is missing without crashing', () => {
@@ -159,5 +160,176 @@ describe('Phase 5 Domain Constants (Kiểu B) & PostgreSQL VARCHAR compatibility
     for (const eventType of roommateEvents) {
       assert.ok(mappedEvents.includes(eventType));
     }
+  });
+});
+
+describe('GeminiAiClient (BE-P5-00)', () => {
+  test('gửi API key qua header x-goog-api-key (không lộ trên URL), hỗ trợ systemInstruction và parse text', async () => {
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
+
+    const client = new GeminiAiClient({
+      apiKey: 'secret-gemini-key-xyz',
+      model: 'gemini-2.5-flash',
+      timeoutMs: 2000,
+      fetchImpl: async (input, init) => {
+        capturedUrl = String(input);
+        capturedInit = init;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'Xin chào từ RentMate' }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    const text = await client.generateText({
+      systemInstruction: 'Chỉ trả lời ngắn gọn.',
+      prompt: 'Chào bạn',
+      temperature: 0.2,
+    });
+
+    assert.equal(text, 'Xin chào từ RentMate');
+    assert.equal(
+      capturedUrl,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+    );
+    assert.equal(capturedUrl.includes('secret-gemini-key-xyz'), false);
+
+    const headers = capturedInit?.headers as Record<string, string>;
+    assert.equal(headers['x-goog-api-key'], 'secret-gemini-key-xyz');
+
+    const body = JSON.parse(String(capturedInit?.body));
+    assert.deepEqual(body.systemInstruction, { parts: [{ text: 'Chỉ trả lời ngắn gọn.' }] });
+    assert.equal(body.generationConfig.temperature, 0.2);
+  });
+
+  test('generateJson bật responseMimeType application/json và bóc được markdown JSON fence', async () => {
+    let sentMimeType = '';
+
+    const client = new GeminiAiClient({
+      apiKey: 'secret-key',
+      fetchImpl: async (_input, init) => {
+        const body = JSON.parse(String(init?.body));
+        sentMimeType = body.generationConfig?.responseMimeType;
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: '```json\n{"maxPrice": 3500000, "locationKeyword": "Thu Duc"}\n```' }],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    const result = await client.generateJson<{ maxPrice: number; locationKeyword: string }>({
+      prompt: 'Tìm phòng dưới 3tr5 Thủ Đức',
+    });
+
+    assert.equal(sentMimeType, 'application/json');
+    assert.deepEqual(result, { maxPrice: 3500000, locationKeyword: 'Thu Duc' });
+  });
+
+  test('ném AiServiceUnavailableError (MISSING_API_KEY) khi thiếu key mà không gọi fetch', async () => {
+    let fetchCalled = false;
+    const client = new GeminiAiClient({
+      apiKey: '   ',
+      fetchImpl: async () => {
+        fetchCalled = true;
+        throw new Error('Should not call fetch');
+      },
+    });
+
+    await assert.rejects(
+      () => client.generateText({ prompt: 'Hello' }),
+      (err: unknown) =>
+        err instanceof AiServiceUnavailableError && err.reason === 'MISSING_API_KEY',
+    );
+    assert.equal(fetchCalled, false);
+  });
+
+  test('ném AiServiceUnavailableError đúng reason khi gặp HTTP 429/503 và không rò rỉ apiKey', async () => {
+    const apiKey = 'super-secret-api-key-999';
+    const rateLimitClient = new GeminiAiClient({
+      apiKey,
+      fetchImpl: async () => new Response('Quota exceeded', { status: 429 }),
+    });
+
+    await assert.rejects(
+      () => rateLimitClient.generateText({ prompt: 'test' }),
+      (err: unknown) =>
+        err instanceof AiServiceUnavailableError &&
+        err.reason === 'RATE_LIMITED' &&
+        err.statusCode === 429 &&
+        !err.message.includes(apiKey),
+    );
+
+    const upstreamClient = new GeminiAiClient({
+      apiKey,
+      fetchImpl: async () => new Response('Service unavailable', { status: 503 }),
+    });
+
+    await assert.rejects(
+      () => upstreamClient.generateText({ prompt: 'test' }),
+      (err: unknown) =>
+        err instanceof AiServiceUnavailableError &&
+        err.reason === 'UPSTREAM_ERROR' &&
+        err.statusCode === 503 &&
+        !err.message.includes(apiKey),
+    );
+  });
+
+  test('hủy request qua AbortController khi vượt timeoutMs và ném reason TIMEOUT', async () => {
+    const client = new GeminiAiClient({
+      apiKey: 'secret-key',
+      timeoutMs: 25,
+      fetchImpl: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('The operation was aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        }),
+    });
+
+    await assert.rejects(
+      () => client.generateText({ prompt: 'slow request' }),
+      (err: unknown) => err instanceof AiServiceUnavailableError && err.reason === 'TIMEOUT',
+    );
+  });
+
+  test('ném AiServiceUnavailableError khi candidates rỗng hoặc JSON không parse được', async () => {
+    const emptyClient = new GeminiAiClient({
+      apiKey: 'secret-key',
+      fetchImpl: async () => new Response(JSON.stringify({ candidates: [] }), { status: 200 }),
+    });
+
+    await assert.rejects(
+      () => emptyClient.generateText({ prompt: 'empty' }),
+      (err: unknown) => err instanceof AiServiceUnavailableError && err.reason === 'EMPTY_RESPONSE',
+    );
+
+    const badJsonClient = new GeminiAiClient({
+      apiKey: 'secret-key',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{invalid json' }] } }],
+          }),
+          { status: 200 },
+        ),
+    });
+
+    await assert.rejects(
+      () => badJsonClient.generateJson({ prompt: 'bad json' }),
+      (err: unknown) => err instanceof AiServiceUnavailableError && err.reason === 'INVALID_JSON',
+    );
   });
 });
