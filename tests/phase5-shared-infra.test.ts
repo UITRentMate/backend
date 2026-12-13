@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { afterEach, describe, test } from 'node:test';
 
 import {
   AI_DEGRADED_STATUS,
@@ -35,6 +35,8 @@ import {
 } from '../src/common/constants/roommate.constants';
 import { getAiConfig } from '../src/config/env';
 import { AiServiceUnavailableError, GeminiAiClient } from '../src/infrastructure/ai/gemini.client';
+import { prisma } from '../src/infrastructure/database/prisma';
+import { NotificationRepository } from '../src/modules/notifications/notification.repository';
 
 describe('Phase 5 AI Env Configuration (BE-P5-00)', () => {
   test('getAiConfig returns safe defaults when GEMINI_API_KEY is missing without crashing', () => {
@@ -331,5 +333,116 @@ describe('GeminiAiClient (BE-P5-00)', () => {
       () => badJsonClient.generateJson({ prompt: 'bad json' }),
       (err: unknown) => err instanceof AiServiceUnavailableError && err.reason === 'INVALID_JSON',
     );
+  });
+
+  test('chặn finishReason/promptFeedback bị safety block ngay cả khi có text một phần và chịu JSON null an toàn', async () => {
+    const blockedFinishClient = new GeminiAiClient({
+      apiKey: 'secret-key',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: 'SAFETY', content: { parts: [{ text: 'partial text' }] } }],
+          }),
+          { status: 200 },
+        ),
+    });
+
+    await assert.rejects(
+      () => blockedFinishClient.generateText({ prompt: 'blocked finishReason' }),
+      (err: unknown) => err instanceof AiServiceUnavailableError && err.reason === 'EMPTY_RESPONSE',
+    );
+
+    const blockedPromptClient = new GeminiAiClient({
+      apiKey: 'secret-key',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            promptFeedback: { blockReason: 'PROHIBITED_CONTENT' },
+            candidates: [{ content: { parts: [{ text: 'partial text' }] } }],
+          }),
+          { status: 200 },
+        ),
+    });
+
+    await assert.rejects(
+      () => blockedPromptClient.generateText({ prompt: 'blocked prompt' }),
+      (err: unknown) => err instanceof AiServiceUnavailableError && err.reason === 'EMPTY_RESPONSE',
+    );
+
+    const nullJsonClient = new GeminiAiClient({
+      apiKey: 'secret-key',
+      fetchImpl: async () => new Response('null', { status: 200 }),
+    });
+
+    await assert.rejects(
+      () => nullJsonClient.generateText({ prompt: 'null body' }),
+      (err: unknown) => err instanceof AiServiceUnavailableError && err.reason === 'EMPTY_RESPONSE',
+    );
+  });
+
+  test('giữ timeout AbortController cho tới khi đọc xong response.json() và ném TIMEOUT nếu treo body', { timeout: 500 }, async () => {
+    const client = new GeminiAiClient({
+      apiKey: 'secret-key',
+      timeoutMs: 25,
+      fetchImpl: async (_input, init) =>
+        ({
+          ok: true,
+          status: 200,
+          json: () =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                const abortErr = new Error('Body read aborted');
+                abortErr.name = 'AbortError';
+                reject(abortErr);
+              });
+            }),
+        }) as unknown as Response,
+    });
+
+    await assert.rejects(
+      () => client.generateText({ prompt: 'hanging body' }),
+      (err: unknown) => err instanceof AiServiceUnavailableError && err.reason === 'TIMEOUT',
+    );
+  });
+});
+
+describe('NotificationRepository SYSTEM filter regression (BE-P5-00)', () => {
+  const undo: Array<() => void> = [];
+
+  afterEach(() => {
+    while (undo.length > 0) {
+      undo.pop()!();
+    }
+  });
+
+  test('lọc category=SYSTEM loại trừ toàn bộ ROOMMATE_* notification events', async () => {
+    let capturedWhere: any;
+    const originalFindMany = prisma.notification.findMany;
+    const originalCount = prisma.notification.count;
+    undo.push(() => {
+      prisma.notification.findMany = originalFindMany;
+      prisma.notification.count = originalCount;
+    });
+
+    prisma.notification.findMany = (async (args: any) => {
+      capturedWhere = args?.where;
+      return [];
+    }) as typeof prisma.notification.findMany;
+    prisma.notification.count = (async () => 0) as typeof prisma.notification.count;
+
+    await NotificationRepository.findNotificationsList('550e8400-e29b-41d4-a716-446655440010', {
+      page: 1,
+      limit: 20,
+      category: NOTIFICATION_CATEGORY.SYSTEM,
+    });
+
+    const excluded = capturedWhere?.eventType?.notIn as string[];
+    assert.ok(Array.isArray(excluded));
+    for (const roommateEvent of Object.values(ROOMMATE_NOTIFICATION_EVENT_TYPE)) {
+      assert.ok(
+        excluded.includes(roommateEvent),
+        `SYSTEM filter phải loại trừ event ${roommateEvent} thuộc category ROOMMATE`,
+      );
+    }
   });
 });

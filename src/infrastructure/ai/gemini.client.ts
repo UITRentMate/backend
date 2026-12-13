@@ -44,13 +44,25 @@ export interface GeminiAiClientDependencies {
 
 interface GeminiResponsePayload {
   candidates?: Array<{
+    finishReason?: string;
     content?: {
       parts?: Array<{
         text?: string;
       }>;
     };
   }>;
+  promptFeedback?: {
+    blockReason?: string;
+  };
 }
+
+const BLOCKED_FINISH_REASONS = new Set([
+  'SAFETY',
+  'RECITATION',
+  'PROHIBITED_CONTENT',
+  'BLOCKLIST',
+  'SPII',
+]);
 
 function stripMarkdownJsonFence(raw: string): string {
   const trimmed = raw.trim();
@@ -149,58 +161,81 @@ export class GeminiAiClient implements AiClient {
       payload.generationConfig = generationConfig;
     }
 
-    let response: Response;
+    let body: GeminiResponsePayload | null;
     try {
-      response = await this.fetchImpl(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': this.apiKey,
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-    } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
+      let response: Response;
+      try {
+        response = await this.fetchImpl(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': this.apiKey,
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw new AiServiceUnavailableError(
+            'TIMEOUT',
+            `Yêu cầu Gemini AI vượt quá giới hạn ${timeoutMs}ms`,
+          );
+        }
         throw new AiServiceUnavailableError(
-          'TIMEOUT',
-          `Yêu cầu Gemini AI vượt quá giới hạn ${timeoutMs}ms`,
+          'UPSTREAM_ERROR',
+          'Không thể kết nối tới dịch vụ Gemini AI',
         );
       }
-      throw new AiServiceUnavailableError(
-        'UPSTREAM_ERROR',
-        'Không thể kết nối tới dịch vụ Gemini AI',
-      );
+
+      if (!response.ok) {
+        if (response.status === 429) {
+          throw new AiServiceUnavailableError(
+            'RATE_LIMITED',
+            'Dịch vụ Gemini AI tạm thời vượt giới hạn lượt gọi (429)',
+            429,
+          );
+        }
+        throw new AiServiceUnavailableError(
+          'UPSTREAM_ERROR',
+          `Dịch vụ Gemini AI trả về mã lỗi HTTP ${response.status}`,
+          response.status,
+        );
+      }
+
+      try {
+        body = (await response.json()) as GeminiResponsePayload | null;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw new AiServiceUnavailableError(
+            'TIMEOUT',
+            `Yêu cầu Gemini AI vượt quá giới hạn ${timeoutMs}ms khi đọc phản hồi`,
+          );
+        }
+        throw new AiServiceUnavailableError(
+          'EMPTY_RESPONSE',
+          'Không thể đọc phản hồi JSON từ dịch vụ Gemini AI',
+        );
+      }
     } finally {
       clearTimeout(timer);
     }
 
-    if (!response.ok) {
-      if (response.status === 429) {
-        throw new AiServiceUnavailableError(
-          'RATE_LIMITED',
-          'Dịch vụ Gemini AI tạm thời vượt giới hạn lượt gọi (429)',
-          429,
-        );
-      }
-      throw new AiServiceUnavailableError(
-        'UPSTREAM_ERROR',
-        `Dịch vụ Gemini AI trả về mã lỗi HTTP ${response.status}`,
-        response.status,
-      );
-    }
-
-    let body: GeminiResponsePayload;
-    try {
-      body = (await response.json()) as GeminiResponsePayload;
-    } catch {
+    if (!body || typeof body !== 'object' || body.promptFeedback?.blockReason) {
       throw new AiServiceUnavailableError(
         'EMPTY_RESPONSE',
-        'Không thể đọc phản hồi JSON từ dịch vụ Gemini AI',
+        'Phản hồi Gemini AI bị chặn hoặc không có dữ liệu hợp lệ',
       );
     }
 
-    const parts = body.candidates?.[0]?.content?.parts;
+    const candidate = body.candidates?.[0];
+    if (candidate?.finishReason && BLOCKED_FINISH_REASONS.has(candidate.finishReason)) {
+      throw new AiServiceUnavailableError(
+        'EMPTY_RESPONSE',
+        `Phản hồi Gemini AI bị chặn do chính sách nội dung (${candidate.finishReason})`,
+      );
+    }
+
+    const parts = candidate?.content?.parts;
     const text = Array.isArray(parts)
       ? parts
           .map((part) => (typeof part.text === 'string' ? part.text : ''))
