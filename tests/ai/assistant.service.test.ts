@@ -470,4 +470,135 @@ describe('assistant.service.ts — Intent Classification, Multi-intent Budget, P
     assert.equal(/<\/?context_records>/i.test(innerContext), false);
     assert.ok(innerContext.includes('[TAG_STRIPPED]'));
   });
+
+  test('ADMIN: câu hỏi gộp "Hiện có hồ sơ chủ trọ hoặc khiếu nại nào đang mở?" kích hoạt cả COMPLAINT_AUDIT và LANDLORD_APPROVAL', async () => {
+    const classified = classifyAssistantIntents(
+      'ADMIN',
+      'Hiện có hồ sơ chủ trọ hoặc khiếu nại nào đang mở?',
+    );
+    assert.equal(classified.primary, 'COMPLAINT_AUDIT');
+    assert.deepEqual(classified.secondary, ['LANDLORD_APPROVAL']);
+
+    let capturedPrimary = '';
+    let capturedSecondary: string[] = [];
+    const repo: AssistantRepositoryPort = {
+      ...makeEmptyRepo(),
+      fetchAdminContext: async (intent, _limits, secondaryIntents = []) => {
+        capturedPrimary = intent;
+        capturedSecondary = secondaryIntents;
+        return [
+          {
+            type: 'LANDLORD_APPLICATION',
+            id: '11111111-1111-4111-8111-111111111112',
+            label: 'Đơn đăng ký chủ trọ Nguyễn Văn A',
+            data: { status: 'PENDING' },
+          },
+          {
+            type: 'COMPLAINT',
+            id: '11111111-1111-4111-8111-111111111113',
+            label: 'Khiếu nại tiếng ồn',
+            data: { status: 'OPEN' },
+          },
+        ];
+      },
+    };
+    const aiClient: AiClient = {
+      generateText: async () => '',
+      generateJson: async <T>() =>
+        ({
+          answer: 'Hiện có 1 hồ sơ chủ trọ chờ duyệt và 1 khiếu nại đang mở.',
+          foundRelevantData: true,
+          references: [
+            { type: 'LANDLORD_APPLICATION', id: '11111111-1111-4111-8111-111111111112', label: 'x' },
+            { type: 'COMPLAINT', id: '11111111-1111-4111-8111-111111111113', label: 'y' },
+          ],
+        }) as T,
+    };
+
+    const service = new AssistantService({ aiClient, repository: repo });
+    const res = await service.query(ADMIN_USER, {
+      question: 'Hiện có hồ sơ chủ trọ hoặc khiếu nại nào đang mở?',
+    });
+
+    assert.equal(capturedPrimary, 'COMPLAINT_AUDIT');
+    assert.deepEqual(capturedSecondary, ['LANDLORD_APPROVAL']);
+    assert.equal(res.references.length, 2);
+  });
+
+  test('Mở rộng nhận diện GREETING_OR_HELP cho câu chào hỏi/cảm ơn/hỏi đáp tự nhiên nhưng không nuốt câu hỏi dữ liệu', () => {
+    const greetingCases = [
+      'Xin chào, bạn có thể giúp gì cho tôi?',
+      'Chào buổi sáng',
+      'Cảm ơn bạn',
+      'Cảm ơn bạn nhé',
+      'Bạn hỗ trợ gì được?',
+      'Alo',
+      'Hey bạn',
+    ];
+
+    for (const q of greetingCases) {
+      assert.deepEqual(
+        classifyAssistantIntents('TENANT', q),
+        { primary: 'GREETING_OR_HELP', secondary: [] },
+        `Kỳ vọng GREETING_OR_HELP cho: "${q}"`,
+      );
+    }
+
+    assert.deepEqual(
+      classifyAssistantIntents('TENANT', 'Chào bạn, tình hình hiện tại của tôi thế nào?'),
+      { primary: 'GENERAL', secondary: [] },
+    );
+    assert.deepEqual(
+      classifyAssistantIntents('TENANT', 'Chào bạn, kiểm tra phòng giúp tôi'),
+      { primary: 'GENERAL', secondary: [] },
+    );
+    assert.deepEqual(
+      classifyAssistantIntents('TENANT', 'Alo, tình hình hiện tại của tôi thế nào?'),
+      { primary: 'GENERAL', secondary: [] },
+    );
+  });
+
+  test('isGreeting=true: systemInstruction và prompt truyền vào AiClient không ép đọc <CONTEXT_RECORDS> rỗng', async () => {
+    let aiCallCount = 0;
+    let capturedSystem = '';
+    let capturedPrompt = '';
+
+    const aiClient: AiClient = {
+      generateText: async () => '',
+      generateJson: async <T>(opts: AiGenerateOptions) => {
+        aiCallCount += 1;
+        capturedSystem = opts.systemInstruction ?? '';
+        capturedPrompt = opts.prompt;
+        return {
+          answer: 'Xin chào! Tôi có thể giúp bạn tra cứu hợp đồng, hóa đơn và phòng trọ.',
+          foundRelevantData: false,
+          references: [],
+        } as T;
+      },
+    };
+
+    const service = new AssistantService({ aiClient, repository: makeEmptyRepo() });
+    const res = await service.query(TENANT_USER, {
+      question: 'Xin chào, bạn có thể giúp gì cho tôi?',
+    });
+
+    assert.equal(aiCallCount, 1);
+    assert.equal(res.aiStatus, 'OK');
+    assert.equal(res.foundRelevantData, false);
+    assert.notEqual(res.answer, NO_RELEVANT_DATA_MESSAGE);
+    assert.deepEqual(res.references, []);
+    assert.equal(capturedSystem.includes('<CONTEXT_RECORDS>'), false);
+    assert.equal(capturedSystem.includes('TUYỆT ĐỐI chỉ dựa vào dữ liệu'), false);
+    assert.equal(capturedPrompt.includes('<CONTEXT_RECORDS>'), false);
+
+    const thanksRes = await service.query(TENANT_USER, {
+      question: 'Cảm ơn bạn nhé',
+    });
+    assert.equal(aiCallCount, 2);
+    assert.equal(thanksRes.aiStatus, 'OK');
+    assert.equal(thanksRes.foundRelevantData, false);
+    assert.notEqual(thanksRes.answer, NO_RELEVANT_DATA_MESSAGE);
+    assert.equal(capturedSystem.includes('<CONTEXT_RECORDS>'), false);
+    assert.equal(capturedPrompt.includes('<CONTEXT_RECORDS>'), false);
+  });
 });
