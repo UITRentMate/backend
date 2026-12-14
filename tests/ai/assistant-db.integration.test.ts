@@ -125,7 +125,9 @@ describe('AI Assistant Live PostgreSQL 3-Role Isolation Integration Tests', () =
     contractA1: randomUUID(),
     contractA2: randomUUID(),
     contractTerm: randomUUID(),
+    contractDraftHold: randomUUID(),
     invoiceA1: randomUUID(),
+    invoiceA1Draft: randomUUID(),
     invoiceA2: randomUUID(),
     ticketRoomA1: randomUUID(),
     ticketCommonA: randomUUID(),
@@ -156,13 +158,21 @@ describe('AI Assistant Live PostgreSQL 3-Role Isolation Integration Tests', () =
       },
     });
     await prisma.invoice.deleteMany({
-      where: { id: { in: [ids.invoiceA1, ids.invoiceA2] } },
+      where: { id: { in: [ids.invoiceA1, ids.invoiceA1Draft, ids.invoiceA2] } },
     });
     await prisma.contractResident.deleteMany({
-      where: { contractId: { in: [ids.contractA1, ids.contractA2, ids.contractTerm] } },
+      where: {
+        contractId: {
+          in: [ids.contractA1, ids.contractA2, ids.contractTerm, ids.contractDraftHold],
+        },
+      },
     });
     await prisma.contract.deleteMany({
-      where: { id: { in: [ids.contractA1, ids.contractA2, ids.contractTerm] } },
+      where: {
+        id: {
+          in: [ids.contractA1, ids.contractA2, ids.contractTerm, ids.contractDraftHold],
+        },
+      },
     });
     await prisma.room.deleteMany({
       where: { id: { in: [ids.roomA1, ids.roomA2, ids.roomB1, ids.roomTerm] } },
@@ -393,6 +403,19 @@ describe('AI Assistant Live PostgreSQL 3-Role Isolation Integration Tests', () =
           waterRate: 15000,
           activatedAt: new Date('2024-01-01T00:00:00.000Z'),
         },
+        {
+          id: ids.contractDraftHold,
+          roomId: ids.roomB1,
+          tenantId: ids.tenantPrimary,
+          startDate: new Date('2027-01-01'),
+          endDate: new Date('2027-12-31'),
+          status: CONTRACT_STATUS.DRAFT,
+          rentSnapshot: 4000000,
+          depositSnapshot: 4000000,
+          electricityRate: 3500,
+          waterRate: 15000,
+          activatedAt: null,
+        },
       ],
     });
 
@@ -421,6 +444,15 @@ describe('AI Assistant Live PostgreSQL 3-Role Isolation Integration Tests', () =
           status: INVOICE_STATUS.ISSUED,
           baseAmount: 3500000,
           totalAmount: 3800000,
+        },
+        {
+          id: ids.invoiceA1Draft,
+          contractId: ids.contractA1,
+          invoiceType: INVOICE_TYPE.MONTHLY,
+          billingMonth: new Date('2027-01-01'),
+          status: INVOICE_STATUS.DRAFT,
+          baseAmount: 3500000,
+          totalAmount: 3500000,
         },
         {
           id: ids.invoiceA2,
@@ -588,7 +620,10 @@ describe('AI Assistant Live PostgreSQL 3-Role Isolation Integration Tests', () =
 
     assert.ok(primaryContracts.some((r) => r.type === 'CONTRACT' && r.id === ids.contractA1));
     assert.equal(primaryContracts.some((r) => r.id === ids.contractA2), false);
+    const contractRecords = primaryContracts.filter((r) => r.type === 'CONTRACT');
+    assert.equal(contractRecords[0]?.id, ids.contractA1);
     assert.ok(primaryBilling.some((r) => r.type === 'INVOICE' && r.id === ids.invoiceA1));
+    assert.equal(primaryBilling.some((r) => r.id === ids.invoiceA1Draft), false);
     assert.equal(primaryBilling.some((r) => r.id === ids.invoiceA2), false);
     assert.ok(primaryRepairs.some((r) => r.type === 'REPAIR_TICKET' && r.id === ids.ticketRoomA1));
     assert.ok(primaryRepairs.some((r) => r.type === 'REPAIR_TICKET' && r.id === ids.ticketCommonA));

@@ -169,9 +169,9 @@ const ADMIN_INTENT_RULES: readonly IntentRule[] = [
 const GREETING_KEYWORDS: readonly string[] = [
   'xin chao',
   'chao ban',
-  'chao ',
+  'chao',
   'hello',
-  'hi ',
+  'hi',
   'ban la ai',
   'ban lam duoc gi',
   'giup duoc gi',
@@ -206,14 +206,25 @@ function normalizeVietnamese(text: string): string {
     .trim();
 }
 
-function matchesAnyKeyword(normalizedText: string, keywords: readonly string[]): boolean {
-  const padded = ` ${normalizedText} `;
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesAnyKeyword(
+  normalizedText: string,
+  keywords: readonly string[],
+  requireWordBoundary = false,
+): boolean {
   return keywords.some((kw) => {
     const trimmed = kw.trim();
     if (!trimmed) {
       return false;
     }
-    return normalizedText.includes(trimmed) || padded.includes(` ${trimmed} `);
+    if (requireWordBoundary) {
+      const pattern = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(trimmed)}(?:$|[^a-z0-9])`);
+      return pattern.test(normalizedText);
+    }
+    return normalizedText.includes(trimmed);
   });
 }
 
@@ -249,7 +260,7 @@ export function classifyAssistantIntents(
     };
   }
 
-  if (matchesAnyKeyword(normalized, GREETING_KEYWORDS)) {
+  if (matchesAnyKeyword(normalized, GREETING_KEYWORDS, true)) {
     return { primary: 'GREETING_OR_HELP', secondary: [] };
   }
 

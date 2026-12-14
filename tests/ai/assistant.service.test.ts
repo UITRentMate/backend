@@ -47,6 +47,20 @@ describe('assistant.service.ts — Intent Classification, Multi-intent Budget, P
       primary: 'GREETING_OR_HELP',
       secondary: [],
     });
+    assert.equal(classifyAssistantIntents('TENANT', 'Hi bạn').primary, 'GREETING_OR_HELP');
+    assert.equal(classifyAssistantIntents('TENANT', 'Chào').primary, 'GREETING_OR_HELP');
+    assert.equal(
+      classifyAssistantIntents('TENANT', 'Chi phí dịch vụ tháng này là bao nhiêu?').primary,
+      'GENERAL',
+    );
+    assert.equal(
+      classifyAssistantIntents('TENANT', 'Tình hình hiện tại của tôi thế nào?').primary,
+      'GENERAL',
+    );
+    assert.equal(
+      classifyAssistantIntents('ADMIN', 'Khi nào có thông báo mới?').primary,
+      'GENERAL',
+    );
     assert.equal(
       classifyAssistantIntents('TENANT', 'Tháng này tôi còn hóa đơn nào chưa trả?').primary,
       'BILLING_INVOICE',

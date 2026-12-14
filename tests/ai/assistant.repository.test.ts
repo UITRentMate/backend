@@ -9,6 +9,7 @@ import {
   CONTRACT_STATUS,
   LANDLORD_APPLICATION_STATUS,
 } from '../../src/common/constants/phase3-status';
+import { INVOICE_STATUS } from '../../src/common/constants/billing.constants';
 import { createAssistantRepository } from '../../src/modules/ai/assistant.repository';
 import { PUBLIC_ROOM_VISIBILITY_WHERE } from '../../src/modules/rooms/room.repository';
 
@@ -139,7 +140,7 @@ describe('assistant.repository.ts — Scope Isolation, Explicit Select & Schema 
       ],
     });
     assert.deepEqual(contractCall.args.orderBy, [
-      { activatedAt: 'desc' },
+      { activatedAt: { sort: 'desc', nulls: 'last' } },
       { startDate: 'desc' },
     ]);
     assert.equal(JSON.stringify(contractCall.args.orderBy).includes('createdAt'), false);
@@ -303,7 +304,10 @@ describe('assistant.repository.ts — Scope Isolation, Explicit Select & Schema 
     assert.deepEqual(proofCall?.args.where?.invoice?.contract?.room?.property, { landlordId: 'landlord-1' });
     assert.deepEqual(invoiceCall?.args.where, { contract: { room: { property: { landlordId: 'landlord-1' } } } });
     assert.deepEqual(contractCall?.args.where, { room: { property: { landlordId: 'landlord-1' } } });
-    assert.deepEqual(contractCall?.args.orderBy, [{ activatedAt: 'desc' }, { startDate: 'desc' }]);
+    assert.deepEqual(contractCall?.args.orderBy, [
+      { activatedAt: { sort: 'desc', nulls: 'last' } },
+      { startDate: 'desc' },
+    ]);
     assert.deepEqual(repairCall?.args.where, { property: { landlordId: 'landlord-1' } });
     assert.equal(calls.some((c) => c.model === 'auditLog'), false);
   });
@@ -413,5 +417,50 @@ describe('assistant.repository.ts — Scope Isolation, Explicit Select & Schema 
       'totalUsers',
       'vacantRooms',
     ]);
+  });
+
+  test('TENANT Invoice luôn loại trừ hóa đơn DRAFT ở cả BILLING_INVOICE và GENERAL', async () => {
+    const { db, calls } = createMockPrisma({
+      contract: {
+        findMany: () => [
+          {
+            id: 'contract-1',
+            roomId: 'room-1',
+            tenantId: 'tenant-1',
+            startDate: new Date('2026-01-01'),
+            endDate: new Date('2026-12-31'),
+            status: CONTRACT_STATUS.ACTIVE,
+            pendingMoveout: false,
+            rentSnapshot: 3500000,
+            depositSnapshot: 3500000,
+            electricityRate: 3500,
+            waterRate: 15000,
+            depositCarried: 0,
+            holdExpiresAt: null,
+            depositDeadlineAt: null,
+            activatedAt: new Date('2026-01-01'),
+            room: {
+              id: 'room-1',
+              roomCode: 'P101',
+              property: { id: 'prop-1', name: 'Nhà trọ Xanh', address: '123 Thủ Đức' },
+            },
+            contractResidents: [],
+          },
+        ],
+      },
+    });
+
+    const repo = createAssistantRepository(db as any);
+    await repo.fetchTenantContext('tenant-1', 'BILLING_INVOICE', { BILLING_INVOICE: 10 });
+    await repo.fetchTenantContext('tenant-1', 'GENERAL', { GENERAL: 10 });
+
+    const invoiceCalls = calls.filter((c) => c.model === 'invoice' && c.method === 'findMany');
+    assert.equal(invoiceCalls.length, 2);
+    for (const call of invoiceCalls) {
+      assert.deepEqual(call.args.where, {
+        contractId: { in: ['contract-1'] },
+        status: { not: INVOICE_STATUS.DRAFT },
+      });
+    }
   });
 });
