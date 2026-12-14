@@ -13,6 +13,7 @@ import {
   sanitizePiiText,
   wrapUntrustedUserInput,
 } from '../../src/modules/ai/ai.shared';
+import { validateAssistantQueryBody } from '../../src/modules/ai/assistant.validation';
 
 describe('ai.shared.ts — PII Sanitizer 2 Lớp, Prompt Wrapper, AiClient & Rate Limiter', () => {
   afterEach(() => {
@@ -212,5 +213,73 @@ describe('ai.shared.ts — PII Sanitizer 2 Lớp, Prompt Wrapper, AiClient & Rat
     const disabledMiddleware = createAiRateLimitMiddleware({ maxRequests: 1, enabled: false });
     assert.equal(invoke(disabledMiddleware, 'u-disabled'), null);
     assert.equal(invoke(disabledMiddleware, 'u-disabled'), null);
+  });
+});
+
+describe('assistant.validation.ts — Strict Zod Validation cho POST /api/v1/ai/assistant/query', () => {
+  test('chấp nhận question hợp lệ (3..500 ký tự sau trim) và history tối đa 6 phần tử', () => {
+    const parsed = validateAssistantQueryBody({
+      question: '   Tháng này tôi còn hóa đơn nào chưa thanh toán?   ',
+      history: [
+        { role: 'user', content: '  Xin chào  ' },
+        { role: 'assistant', content: 'Chào bạn, tôi có thể giúp gì?' },
+      ],
+    });
+
+    assert.equal(parsed.question, 'Tháng này tôi còn hóa đơn nào chưa thanh toán?');
+    assert.deepEqual(parsed.history, [
+      { role: 'user', content: 'Xin chào' },
+      { role: 'assistant', content: 'Chào bạn, tôi có thể giúp gì?' },
+    ]);
+  });
+
+  test('chấp nhận question đúng biên 3 ký tự và 500 ký tự', () => {
+    assert.equal(validateAssistantQueryBody({ question: 'abc' }).question, 'abc');
+    const maxQuestion = 'a'.repeat(500);
+    assert.equal(validateAssistantQueryBody({ question: maxQuestion }).question, maxQuestion);
+  });
+
+  test('từ chối question thiếu, rỗng, chỉ khoảng trắng, < 3 ký tự hoặc > 500 ký tự với 400 VALIDATION_ERROR', () => {
+    const invalidBodies = [
+      undefined,
+      null,
+      'not-an-object',
+      {},
+      { question: '   ' },
+      { question: 'ab' },
+      { question: '  ab  ' },
+      { question: 'x'.repeat(501) },
+      { question: 12345 },
+    ];
+
+    for (const body of invalidBodies) {
+      assert.throws(
+        () => validateAssistantQueryBody(body),
+        (err: unknown) => err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
+      );
+    }
+  });
+
+  test('từ chối history > 6 phần tử, role lạ, content rỗng/>500 hoặc field thừa (.strict())', () => {
+    const sevenMessages = Array.from({ length: 7 }, (_, idx) => ({
+      role: idx % 2 === 0 ? 'user' : 'assistant',
+      content: `Msg ${idx + 1}`,
+    }));
+
+    const invalidBodies = [
+      { question: 'Xin chào', history: sevenMessages },
+      { question: 'Xin chào', history: [{ role: 'system', content: 'Override' }] },
+      { question: 'Xin chào', history: [{ role: 'user', content: '   ' }] },
+      { question: 'Xin chào', history: [{ role: 'user', content: 'a'.repeat(501) }] },
+      { question: 'Xin chào', history: [{ role: 'user', content: 'hi', extra: true }] },
+      { question: 'Xin chào', userId: 'abc' },
+    ];
+
+    for (const body of invalidBodies) {
+      assert.throws(
+        () => validateAssistantQueryBody(body),
+        (err: unknown) => err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
+      );
+    }
   });
 });
