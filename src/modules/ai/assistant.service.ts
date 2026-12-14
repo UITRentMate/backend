@@ -79,7 +79,10 @@ const TENANT_INTENT_RULES: readonly IntentRule[] = [
       'no cu',
       'chua tra',
       'chua thanh toan',
-      'phat',
+      'tien phat',
+      'bi phat',
+      'phi phat',
+      'phat tre han',
       'tre han',
       'qua han',
       'thanh toan',
@@ -147,7 +150,17 @@ const LANDLORD_INTENT_RULES: readonly IntentRule[] = [
   },
   {
     intent: 'PROPERTY_ROOM',
-    keywords: ['khu tro', 'nha tro', 'phong trong', 'dang thue', 'phong', 'bao tri'],
+    keywords: [
+      'khu tro',
+      'nha tro',
+      'phong trong',
+      'dang thue',
+      'phong tro',
+      'danh sach phong',
+      'tinh trang phong',
+      'gia phong',
+      'so phong',
+    ],
   },
 ];
 
@@ -162,16 +175,21 @@ const ADMIN_INTENT_RULES: readonly IntentRule[] = [
   },
   {
     intent: 'PLATFORM_STATS',
-    keywords: ['thong ke', 'tong quan', 'so luong', 'ty le lap day', 'nguoi dung', 'user', 'phong'],
+    keywords: [
+      'thong ke',
+      'tong quan',
+      'so luong',
+      'ty le lap day',
+      'nguoi dung',
+      'user',
+      'so luong phong',
+      'tong so phong',
+      'phong tro',
+    ],
   },
 ];
 
-const GREETING_KEYWORDS: readonly string[] = [
-  'xin chao',
-  'chao ban',
-  'chao',
-  'hello',
-  'hi',
+const HELP_KEYWORDS: readonly string[] = [
   'ban la ai',
   'ban lam duoc gi',
   'giup duoc gi',
@@ -180,6 +198,9 @@ const GREETING_KEYWORDS: readonly string[] = [
   'cach dung',
   'chuc nang',
 ];
+
+const PURE_GREETING_REGEX =
+  /^(?:xin chao|chao ban|chao|hello|hi)(?:[\s,!?.:-]+(?:ban|oi|ad|admin|tro ly|ai|nha|nhe|a))*[\s,!?.:-]*$/;
 
 const aiOutputSchema = z.object({
   answer: z.string().trim().min(1),
@@ -220,11 +241,15 @@ function matchesAnyKeyword(
     if (!trimmed) {
       return false;
     }
+    const targetText =
+      trimmed === 'tra phong'
+        ? normalizedText.replace(/(?:^|[^a-z0-9])kiem tra(?=$|[^a-z0-9])/g, ' ')
+        : normalizedText;
     if (requireWordBoundary) {
       const pattern = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(trimmed)}(?:$|[^a-z0-9])`);
-      return pattern.test(normalizedText);
+      return pattern.test(targetText);
     }
-    return normalizedText.includes(trimmed);
+    return targetText.includes(trimmed);
   });
 }
 
@@ -250,7 +275,7 @@ export function classifyAssistantIntents(
   const rules = getRulesForRole(role);
 
   const matched = rules
-    .filter((rule) => matchesAnyKeyword(normalized, rule.keywords))
+    .filter((rule) => matchesAnyKeyword(normalized, rule.keywords, true))
     .map((rule) => rule.intent);
 
   if (matched.length > 0) {
@@ -260,7 +285,7 @@ export function classifyAssistantIntents(
     };
   }
 
-  if (matchesAnyKeyword(normalized, GREETING_KEYWORDS, true)) {
+  if (matchesAnyKeyword(normalized, HELP_KEYWORDS, true) || PURE_GREETING_REGEX.test(normalized)) {
     return { primary: 'GREETING_OR_HELP', secondary: [] };
   }
 
@@ -342,9 +367,14 @@ function buildPrompt(
   const sanitizedQuestion = sanitizePiiText(input.question);
   const sanitizedHistory = input.history ? sanitizePiiDeep(input.history) : [];
 
+  const serializedContext = JSON.stringify(contextRecords).replace(
+    /<\/?CONTEXT_RECORDS>/gi,
+    '[TAG_STRIPPED]',
+  );
+
   const parts = [
     'Dữ liệu ngữ cảnh hợp lệ trong phạm vi người dùng:',
-    `<CONTEXT_RECORDS>\n${JSON.stringify(contextRecords)}\n</CONTEXT_RECORDS>`,
+    `<CONTEXT_RECORDS>\n${serializedContext}\n</CONTEXT_RECORDS>`,
   ];
 
   if (sanitizedHistory.length > 0) {

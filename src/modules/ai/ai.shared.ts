@@ -22,12 +22,16 @@ interface RateLimitBucket {
   resetAt: number;
 }
 
+interface RateLimitState {
+  buckets: Map<string, RateLimitBucket>;
+  lastSweepAt: number;
+}
+
 const DEFAULT_RATE_LIMIT_MAX_REQUESTS = 15;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_SWEEP_INTERVAL_MS = 60_000;
 
-const rateLimitBuckets = new Map<string, RateLimitBucket>();
-let lastRateLimitSweepAt = 0;
+const registeredRateLimiters = new Set<RateLimitState>();
 
 /**
  * Danh sách tên trường nhạy cảm bị loại bỏ đệ quy ở Lớp 2.
@@ -47,6 +51,12 @@ const SENSITIVE_PII_KEY_NAMES = new Set([
   'cccdfronturl',
   'cccdbackurl',
   'ownershipproofurl',
+  'evidenceurl',
+  'extraevidenceurl',
+  'proofurl',
+  'inspectionurl',
+  'refundproofurl',
+  'disputeevidenceurl',
   'dateofbirth',
   'token',
   'accesstoken',
@@ -155,14 +165,14 @@ export function parseAndValidateAiJson<T>(raw: unknown, schema: z.ZodType<T>): T
   return parsed.success ? parsed.data : null;
 }
 
-function sweepExpiredBuckets(now: number): void {
-  if (now - lastRateLimitSweepAt < RATE_LIMIT_SWEEP_INTERVAL_MS && rateLimitBuckets.size < 500) {
+function sweepExpiredBuckets(state: RateLimitState, now: number): void {
+  if (now - state.lastSweepAt < RATE_LIMIT_SWEEP_INTERVAL_MS) {
     return;
   }
-  lastRateLimitSweepAt = now;
-  for (const [key, bucket] of rateLimitBuckets.entries()) {
+  state.lastSweepAt = now;
+  for (const [key, bucket] of state.buckets.entries()) {
     if (bucket.resetAt <= now) {
-      rateLimitBuckets.delete(key);
+      state.buckets.delete(key);
     }
   }
 }
@@ -181,6 +191,12 @@ export function createAiRateLimitMiddleware(options: AiRateLimitOptions = {}): R
       : DEFAULT_RATE_LIMIT_WINDOW_MS;
   const enabled = options.enabled ?? true;
 
+  const state: RateLimitState = {
+    buckets: new Map<string, RateLimitBucket>(),
+    lastSweepAt: 0,
+  };
+  registeredRateLimiters.add(state);
+
   return (req, res, next) => {
     if (!enabled) {
       next();
@@ -188,16 +204,16 @@ export function createAiRateLimitMiddleware(options: AiRateLimitOptions = {}): R
     }
 
     const now = Date.now();
-    sweepExpiredBuckets(now);
+    sweepExpiredBuckets(state, now);
 
     const currentUserId = res.locals?.currentUser?.id;
     const key = currentUserId
       ? `user:${currentUserId}`
       : `ip:${req.ip || req.socket?.remoteAddress || 'unknown'}`;
 
-    const existing = rateLimitBuckets.get(key);
+    const existing = state.buckets.get(key);
     if (!existing || existing.resetAt <= now) {
-      rateLimitBuckets.set(key, {
+      state.buckets.set(key, {
         count: 1,
         resetAt: now + windowMs,
       });
@@ -228,6 +244,8 @@ export function createAiRateLimitMiddleware(options: AiRateLimitOptions = {}): R
  * Xóa toàn bộ state rate limiter trong bộ nhớ phục vụ kiểm thử tự động.
  */
 export function resetAiRateLimiterForTest(): void {
-  rateLimitBuckets.clear();
-  lastRateLimitSweepAt = 0;
+  for (const state of registeredRateLimiters) {
+    state.buckets.clear();
+    state.lastSweepAt = 0;
+  }
 }

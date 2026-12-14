@@ -88,6 +88,55 @@ describe('ai.shared.ts — PII Sanitizer 2 Lớp, Prompt Wrapper, AiClient & Rat
     assert.equal('token' in sanitized.newData.nested, false);
   });
 
+  test('sanitizePiiDeep loại bỏ các key evidence/proof URL ở cả camelCase và snake_case (bao gồm trong AuditLog.oldData)', () => {
+    const payload = {
+      id: '550e8400-e29b-41d4-a716-446655440000',
+      evidenceUrl: 'https://cdn.example.com/ev1.jpg',
+      extraEvidenceUrl: 'https://cdn.example.com/ev2.jpg',
+      proofUrl: 'https://cdn.example.com/proof.jpg',
+      inspectionUrl: 'https://cdn.example.com/insp.jpg',
+      refundProofUrl: 'https://cdn.example.com/refund.jpg',
+      disputeEvidenceUrl: 'https://cdn.example.com/dispute.jpg',
+      oldData: {
+        status: 'OPEN',
+        extraEvidenceUrl: 'https://cdn.example.com/old-extra.jpg',
+        evidence_url: 'https://cdn.example.com/ev1_snake.jpg',
+        extra_evidence_url: 'https://cdn.example.com/ev2_snake.jpg',
+        proof_url: 'https://cdn.example.com/proof_snake.jpg',
+        inspection_url: 'https://cdn.example.com/insp_snake.jpg',
+        refund_proof_url: 'https://cdn.example.com/refund_snake.jpg',
+        dispute_evidence_url: 'https://cdn.example.com/dispute_snake.jpg',
+      },
+    };
+
+    const sanitized = sanitizePiiDeep(payload) as Record<string, any>;
+
+    assert.equal(sanitized.id, '550e8400-e29b-41d4-a716-446655440000');
+    for (const key of [
+      'evidenceUrl',
+      'extraEvidenceUrl',
+      'proofUrl',
+      'inspectionUrl',
+      'refundProofUrl',
+      'disputeEvidenceUrl',
+    ]) {
+      assert.equal(key in sanitized, false, `Expected ${key} to be stripped`);
+    }
+
+    assert.equal(sanitized.oldData.status, 'OPEN');
+    assert.equal('extraEvidenceUrl' in sanitized.oldData, false);
+    for (const key of [
+      'evidence_url',
+      'extra_evidence_url',
+      'proof_url',
+      'inspection_url',
+      'refund_proof_url',
+      'dispute_evidence_url',
+    ]) {
+      assert.equal(key in sanitized.oldData, false, `Expected ${key} in oldData to be stripped`);
+    }
+  });
+
   test('wrapUntrustedUserInput bọc nội dung bằng delimiter an toàn và vô hiệu hóa giả mạo thẻ đóng', () => {
     const wrapped = wrapUntrustedUserInput(
       'USER_QUESTION',
@@ -213,6 +262,95 @@ describe('ai.shared.ts — PII Sanitizer 2 Lớp, Prompt Wrapper, AiClient & Rat
     const disabledMiddleware = createAiRateLimitMiddleware({ maxRequests: 1, enabled: false });
     assert.equal(invoke(disabledMiddleware, 'u-disabled'), null);
     assert.equal(invoke(disabledMiddleware, 'u-disabled'), null);
+  });
+
+  test('2 instance createAiRateLimitMiddleware độc lập không chia sẻ quota và không ghi đè windowMs của nhau', async () => {
+    const mwA = createAiRateLimitMiddleware({ maxRequests: 2, windowMs: 30 });
+    const mwB = createAiRateLimitMiddleware({ maxRequests: 3, windowMs: 60_000 });
+
+    const invoke = (mw: ReturnType<typeof createAiRateLimitMiddleware>, userId: string) => {
+      const headers: Record<string, string> = {};
+      let capturedErr: unknown = null;
+      mw(
+        { ip: '127.0.0.1' } as unknown as Request,
+        {
+          locals: { currentUser: { id: userId } },
+          setHeader: (name: string, value: string) => {
+            headers[name.toLowerCase()] = value;
+          },
+        } as unknown as Response,
+        (err?: unknown) => {
+          capturedErr = err ?? null;
+        },
+      );
+      return { headers, err: capturedErr };
+    };
+
+    // Dùng hết quota trên mwA (maxRequests=2)
+    assert.equal(invoke(mwA, 'shared-user').err, null);
+    assert.equal(invoke(mwA, 'shared-user').err, null);
+    const blockedA = invoke(mwA, 'shared-user');
+    assert.ok(blockedA.err instanceof ApiError);
+    assert.equal(blockedA.err.statusCode, 429);
+
+    // mwB vẫn còn nguyên 3 lượt cho cùng shared-user (không bị đếm chéo từ mwA)
+    assert.equal(invoke(mwB, 'shared-user').err, null);
+    assert.equal(invoke(mwB, 'shared-user').err, null);
+    assert.equal(invoke(mwB, 'shared-user').err, null);
+    const blockedB = invoke(mwB, 'shared-user');
+    assert.ok(blockedB.err instanceof ApiError);
+    assert.equal(blockedB.err.statusCode, 429);
+    const retryAfterB = Number(blockedB.headers['retry-after']);
+    assert.ok(retryAfterB > 1 && retryAfterB <= 60, `Expected mwB Retry-After > 1s, got ${retryAfterB}`);
+
+    // Chờ mwA hết windowMs (30ms): mwA reset, nhưng mwB (60_000ms) vẫn bị khóa
+    await new Promise((resolve) => setTimeout(resolve, 45));
+    assert.equal(invoke(mwA, 'shared-user').err, null);
+    const stillBlockedB = invoke(mwB, 'shared-user');
+    assert.ok(stillBlockedB.err instanceof ApiError);
+    assert.equal(stillBlockedB.err.statusCode, 429);
+
+    // resetAiRateLimiterForTest xóa sạch mọi instance
+    resetAiRateLimiterForTest();
+    assert.equal(invoke(mwB, 'shared-user').err, null);
+  });
+
+  test('createAiRateLimitMiddleware không sweep toàn bộ Map O(N) mỗi request khi có >= 500 bucket còn hạn', () => {
+    const mw = createAiRateLimitMiddleware({ maxRequests: 5, windowMs: 60_000 });
+    const invoke = (userId: string) => {
+      let capturedErr: unknown = null;
+      mw(
+        { ip: '127.0.0.1' } as unknown as Request,
+        {
+          locals: { currentUser: { id: userId } },
+          setHeader: () => undefined,
+        } as unknown as Response,
+        (err?: unknown) => {
+          capturedErr = err ?? null;
+        },
+      );
+      return capturedErr;
+    };
+
+    for (let i = 0; i < 505; i += 1) {
+      assert.equal(invoke(`bulk-user-${i}`), null);
+    }
+
+    const originalEntries = Map.prototype.entries;
+    let entriesCallCount = 0;
+    Map.prototype.entries = function <K, V>(this: Map<K, V>) {
+      entriesCallCount += 1;
+      return originalEntries.call(this);
+    };
+
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        assert.equal(invoke(`extra-user-${i}`), null);
+      }
+      assert.equal(entriesCallCount, 0);
+    } finally {
+      Map.prototype.entries = originalEntries;
+    }
   });
 });
 
