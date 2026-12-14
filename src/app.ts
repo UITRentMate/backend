@@ -20,6 +20,7 @@ import { repairTicketRouter } from './modules/repair-tickets/repair-ticket.route
 import { residenceReportRouter } from './modules/residence-reports/residence-report.routes';
 import { residentRouter } from './modules/residents/resident.routes';
 import { roomRouter } from './modules/rooms/room.routes';
+import { roommateRouter } from './modules/roommates';
 import { usersRoutes } from './modules/users/users.routes';
 import { viewingAppointmentRouter } from './modules/viewing-appointments/viewing-appointment.routes';
 
@@ -96,6 +97,7 @@ app.use(adminRouter);
 
 // Phân hệ Xác minh Chủ trọ (BE-P3-03 / Issue #32)
 app.use(landlordVerificationRouter);
+app.use(roommateRouter);
 
 // Global Error Handler Middleware
 app.use(errorHandler);
