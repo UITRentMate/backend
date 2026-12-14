@@ -14,6 +14,7 @@ import {
   type SleepSchedule,
 } from '../../common/constants/roommate.constants';
 import { ApiError } from '../../common/errors/api-error';
+import { splitDistrictKeywords } from './roommate-compatibility';
 import {
   MAX_ROOMMATE_BUDGET,
   ROOMMATE_PAGINATION,
@@ -45,18 +46,7 @@ const PROFILE_STATUS_VALUES = Object.values(ROOMMATE_PROFILE_STATUS) as [
 ];
 
 function hasValidDistrictToken(raw: string): boolean {
-  return raw
-    .split(',')
-    .map((part) =>
-      part
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[đĐ]/g, 'd')
-        .toLowerCase()
-        .replace(/\s+/g, ' ')
-        .trim(),
-    )
-    .some((token) => token.length >= 2);
+  return splitDistrictKeywords(raw).length > 0;
 }
 
 function parseZod<T>(schema: z.ZodType<T>, data: unknown): T {

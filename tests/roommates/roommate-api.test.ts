@@ -299,3 +299,188 @@ test('Caller with PAUSED profile can list candidates and view detail/compatibili
     assert.equal(((await pausedRes.json()) as any).code, 'ROOMMATE_CANDIDATE_NOT_FOUND');
   });
 });
+
+test('ADMIN receives 403 FORBIDDEN and INACTIVE TENANT receives 403 ACCOUNT_LOCKED', async () => {
+  const adminUser = {
+    id: '550e8400-e29b-41d4-a716-446655440004',
+    fullName: 'Quản Trị Viên',
+    role: 'ADMIN',
+    accountStatus: 'ACTIVE',
+  };
+  const inactiveTenantUser = {
+    id: '550e8400-e29b-41d4-a716-446655440005',
+    fullName: 'Người Thuê Chưa Kích Hoạt',
+    role: 'TENANT',
+    accountStatus: 'INACTIVE',
+  };
+
+  await withApi(async (baseUrl) => {
+    stub(prisma.user, 'findUnique', async ({ where }: any) => {
+      if (where.id === adminUser.id) return adminUser;
+      if (where.id === inactiveTenantUser.id) return inactiveTenantUser;
+      return null;
+    });
+
+    const adminRes = await fetch(`${baseUrl}/api/v1/roommate-profiles/me`, {
+      headers: auth(adminUser.id),
+    });
+    const adminBody = (await adminRes.json()) as Record<string, unknown>;
+    assert.equal(adminRes.status, 403);
+    assert.equal(adminBody.code, 'FORBIDDEN');
+
+    const inactiveRes = await fetch(`${baseUrl}/api/v1/roommate-matches/candidates`, {
+      headers: auth(inactiveTenantUser.id),
+    });
+    const inactiveBody = (await inactiveRes.json()) as Record<string, unknown>;
+    assert.equal(inactiveRes.status, 403);
+    assert.equal(inactiveBody.code, 'ACCOUNT_LOCKED');
+  });
+});
+
+test('GET /candidates supports page > 1 pagination and tie-breaks by updatedAt DESC then id ASC', async () => {
+  await withApi(async (baseUrl) => {
+    const myProfile = makeProfileRecord();
+    const candNewer = makeProfileRecord({
+      id: '550e8400-e29b-41d4-a716-446655440203',
+      userId: '550e8400-e29b-41d4-a716-446655440023',
+      updatedAt: new Date('2026-12-14T03:00:00.000Z'),
+      user: {
+        id: '550e8400-e29b-41d4-a716-446655440023',
+        fullName: 'Ứng Viên Mới Nhất',
+        phone: '0904444441',
+        avatarUrl: null,
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    const candTieLowId = makeProfileRecord({
+      id: '550e8400-e29b-41d4-a716-446655440201',
+      userId: '550e8400-e29b-41d4-a716-446655440021',
+      updatedAt: new Date('2026-12-14T02:00:00.000Z'),
+      user: {
+        id: '550e8400-e29b-41d4-a716-446655440021',
+        fullName: 'Ứng Viên Tie ID Nhỏ',
+        phone: '0904444442',
+        avatarUrl: null,
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    const candTieHighId = makeProfileRecord({
+      id: '550e8400-e29b-41d4-a716-446655440202',
+      userId: '550e8400-e29b-41d4-a716-446655440022',
+      updatedAt: new Date('2026-12-14T02:00:00.000Z'),
+      user: {
+        id: '550e8400-e29b-41d4-a716-446655440022',
+        fullName: 'Ứng Viên Tie ID Lớn',
+        phone: '0904444443',
+        avatarUrl: null,
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+
+    stub(prisma.user, 'findUnique', async () => tenantUser);
+    stub(prisma.roommateProfile, 'findUnique', async () => myProfile);
+    stub(prisma.roommateProfile, 'findMany', async () => [candTieHighId, candTieLowId, candNewer]);
+
+    const page1Res = await fetch(`${baseUrl}/api/v1/roommate-matches/candidates?page=1&pageSize=2`, {
+      headers: auth(tenantUser.id),
+    });
+    assert.equal(page1Res.status, 200);
+    const page1Body = (await page1Res.json()) as any;
+    assert.equal(page1Body.page, 1);
+    assert.equal(page1Body.pageSize, 2);
+    assert.equal(page1Body.totalItems, 3);
+    assert.equal(page1Body.totalPages, 2);
+    assert.deepEqual(
+      page1Body.items.map((item: any) => item.id),
+      [candNewer.id, candTieLowId.id],
+    );
+
+    const page2Res = await fetch(`${baseUrl}/api/v1/roommate-matches/candidates?page=2&pageSize=2`, {
+      headers: auth(tenantUser.id),
+    });
+    assert.equal(page2Res.status, 200);
+    const page2Body = (await page2Res.json()) as any;
+    assert.equal(page2Body.page, 2);
+    assert.equal(page2Body.pageSize, 2);
+    assert.equal(page2Body.totalItems, 3);
+    assert.equal(page2Body.totalPages, 2);
+    assert.deepEqual(
+      page2Body.items.map((item: any) => item.id),
+      [candTieHighId.id],
+    );
+  });
+});
+
+test('GET /{profileId}/compatibility returns 404 ROOMMATE_CANDIDATE_NOT_FOUND for missing, self, and paused unconnected targets', async () => {
+  await withApi(async (baseUrl) => {
+    const myProfile = makeProfileRecord();
+    const missingProfileId = '550e8400-e29b-41d4-a716-446655440999';
+    const pausedTarget = makeProfileRecord({
+      id: '550e8400-e29b-41d4-a716-446655440104',
+      userId: '550e8400-e29b-41d4-a716-446655440014',
+      status: 'PAUSED',
+      user: {
+        id: '550e8400-e29b-41d4-a716-446655440014',
+        fullName: 'Ứng Viên Tạm Ẩn',
+        phone: '0905555555',
+        avatarUrl: null,
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+
+    stub(prisma.user, 'findUnique', async () => tenantUser);
+    stub(prisma.roommateProfile, 'findUnique', async ({ where }: any) => {
+      if (where.userId === tenantUser.id) return myProfile;
+      if (where.id === myProfileId) return myProfile;
+      if (where.id === pausedTarget.id) return pausedTarget;
+      return null;
+    });
+    stub(prisma.roommateConnection, 'findFirst', async () => null);
+    stub(prisma.roommateGroupMember, 'findFirst', async () => null);
+
+    for (const id of [missingProfileId, myProfileId, pausedTarget.id]) {
+      const res = await fetch(`${baseUrl}/api/v1/roommate-matches/${id}/compatibility`, {
+        headers: auth(tenantUser.id),
+      });
+      assert.equal(res.status, 404, `Expected 404 for ${id}`);
+      assert.equal(((await res.json()) as any).code, 'ROOMMATE_CANDIDATE_NOT_FOUND');
+    }
+  });
+});
+
+test('GET /candidates?university= with only Unicode combining marks matches no candidates', async () => {
+  await withApi(async (baseUrl) => {
+    const myProfile = makeProfileRecord();
+    const candidateWithUniversity = makeProfileRecord({
+      id: targetProfileId,
+      userId: targetUserId,
+      university: 'Đại học Bách Khoa TP.HCM',
+      user: {
+        id: targetUserId,
+        fullName: 'Trần Minh Quân',
+        phone: '0902222222',
+        avatarUrl: null,
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+
+    stub(prisma.user, 'findUnique', async () => tenantUser);
+    stub(prisma.roommateProfile, 'findUnique', async () => myProfile);
+    stub(prisma.roommateProfile, 'findMany', async () => [candidateWithUniversity]);
+
+    const res = await fetch(
+      `${baseUrl}/api/v1/roommate-matches/candidates?university=${encodeURIComponent('\u0301')}`,
+      { headers: auth(tenantUser.id) },
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.deepEqual(body.items, []);
+    assert.equal(body.totalItems, 0);
+    assert.equal(body.totalPages, 0);
+  });
+});

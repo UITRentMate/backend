@@ -139,7 +139,7 @@ export class RoommateService {
           return false;
         }
         if (normalizedUniversityQuery !== undefined) {
-          if (candidate.university === null) {
+          if (normalizedUniversityQuery.length === 0 || candidate.university === null) {
             return false;
           }
           if (!normalizeVietnameseText(candidate.university).includes(normalizedUniversityQuery)) {
