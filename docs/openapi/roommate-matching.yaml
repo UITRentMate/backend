@@ -37,6 +37,8 @@ tags:
     description: Tạo, cập nhật, xem và bật/tắt trạng thái hiển thị hồ sơ ở ghép của chính mình (UC-30).
   - name: Roommate Matching
     description: Tìm ứng viên ở ghép, lọc cứng 2 chiều, xem chi tiết hồ sơ và phân rã điểm tương thích (UC-32, BR-20..22).
+  - name: Roommate Connections
+    description: Gửi lời mời kết nối ở ghép 1-1, theo dõi danh sách kết nối, chấp nhận/từ chối/hủy và mở khóa SĐT có điều kiện (BE-P5-02, BP-11, BR-22).
 
 paths:
   /api/v1/roommate-profiles/me:
@@ -263,6 +265,189 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/roommate-connections:
+    post:
+      tags:
+        - Roommate Connections
+      summary: Gửi lời mời kết nối ở ghép 1-1 (BP-11, BR-20, BR-22)
+      description: |
+        Người dùng `TENANT` `ACTIVE` có hồ sơ đang `SEARCHING` gửi lời mời kết nối 1-1 tới `receiverProfileId`.
+        - Kiểm tra lọc cứng 2 chiều (`BR-20`) trước khi tạo lời mời.
+        - Chặn gửi trùng lặp 2 chiều (`PENDING` hoặc `ACCEPTED`) nhờ kiểm tra nghiệp vụ và Partial Unique Index `uq_roommate_connections_active_pair`.
+        - Tạo bản ghi `status = 'PENDING'`, lưu snapshot `matchScore`, gửi thông báo `ROOMMATE_CONNECTION_RECEIVED` (ẩn SĐT).
+      operationId: createRoommateConnection
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoommateConnectionRequest'
+      responses:
+        '201':
+          description: Gửi lời mời kết nối thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateConnection'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          $ref: '#/components/responses/CandidateNotFound'
+        '409':
+          $ref: '#/components/responses/ConnectionAlreadyExists'
+        '422':
+          $ref: '#/components/responses/ConnectionCreateUnprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags:
+        - Roommate Connections
+      summary: Lấy danh sách kết nối ở ghép 1-1 đã gửi / đã nhận / đã kết nối
+      description: |
+        Trả về danh sách các bản ghi `RoommateConnection` liên quan đến hồ sơ của người gọi,
+        hỗ trợ lọc theo chiều (`direction`), trạng thái (`status`) và phân trang.
+        - Chỉ mở khóa `counterpart.phone` (`isPhoneUnlocked = true`) khi `status === 'ACCEPTED'` (`BR-22`).
+      operationId: listRoommateConnections
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConnectionDirectionQuery'
+        - $ref: '#/components/parameters/ConnectionStatusQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: Lấy danh sách kết nối thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRoommateConnections'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-connections/{connectionId}/accept:
+    patch:
+      tags:
+        - Roommate Connections
+      summary: Chấp nhận lời mời kết nối ở ghép 1-1 và mở khóa SĐT 2 bên (BR-22)
+      description: |
+        Chỉ người nhận lời mời (`receiver`) được chấp nhận khi kết nối đang ở trạng thái `PENDING`.
+        - Tính lại `matchScore` mới nhất, chuyển `PENDING -> ACCEPTED`, gán `acceptedAt` và `respondedAt`.
+        - Gửi thông báo `ROOMMATE_CONNECTION_ACCEPTED` cho người gửi.
+        - Không tự động thêm vào `RoommateGroup`.
+      operationId: acceptRoommateConnection
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConnectionIdPath'
+      responses:
+        '200':
+          description: Chấp nhận kết nối thành công (SĐT 2 bên đã được mở khóa)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateConnection'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ConnectionForbidden'
+        '404':
+          $ref: '#/components/responses/ConnectionNotFound'
+        '409':
+          $ref: '#/components/responses/ConnectionAcceptConflict'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-connections/{connectionId}/reject:
+    patch:
+      tags:
+        - Roommate Connections
+      summary: Từ chối lời mời kết nối ở ghép 1-1
+      description: |
+        Chỉ người nhận lời mời (`receiver`) được từ chối khi kết nối đang ở trạng thái `PENDING`.
+        - Chuyển `PENDING -> REJECTED`, gán `respondedAt`, gửi thông báo `ROOMMATE_CONNECTION_REJECTED` cho người gửi.
+      operationId: rejectRoommateConnection
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConnectionIdPath'
+      responses:
+        '200':
+          description: Từ chối kết nối thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateConnection'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ConnectionForbidden'
+        '404':
+          $ref: '#/components/responses/ConnectionNotFound'
+        '409':
+          $ref: '#/components/responses/ConnectionInvalidStatus'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-connections/{connectionId}/cancel:
+    patch:
+      tags:
+        - Roommate Connections
+      summary: Hủy lời mời đang chờ hoặc ngắt kết nối 1-1 đã chấp nhận
+      description: |
+        - Khi `PENDING`: chỉ người gửi (`sender`) được hủy (`PENDING -> CANCELLED`).
+        - Khi `ACCEPTED`: cả 2 bên đều được ngắt kết nối (`ACCEPTED -> CANCELLED`), thu hồi quyền mở khóa SĐT ngay lập tức và tự động khóa hội thoại liên quan ở `BE-P5-04`.
+        - Gửi thông báo `ROOMMATE_CONNECTION_CANCELLED` cho bên còn lại.
+      operationId: cancelRoommateConnection
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConnectionIdPath'
+      responses:
+        '200':
+          description: Hủy / ngắt kết nối thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateConnection'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ConnectionForbidden'
+        '404':
+          $ref: '#/components/responses/ConnectionNotFound'
+        '409':
+          $ref: '#/components/responses/ConnectionInvalidStatus'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
   securitySchemes:
     BearerAuth:
@@ -280,6 +465,32 @@ components:
       schema:
         type: string
         format: uuid
+
+    ConnectionIdPath:
+      name: connectionId
+      in: path
+      required: true
+      description: UUID của `RoommateConnection`.
+      schema:
+        type: string
+        format: uuid
+
+    ConnectionDirectionQuery:
+      name: direction
+      in: query
+      required: false
+      description: Chiều lọc kết nối (`SENT`, `RECEIVED`, hoặc `ALL`).
+      schema:
+        $ref: '#/components/schemas/RoommateConnectionDirection'
+        default: ALL
+
+    ConnectionStatusQuery:
+      name: status
+      in: query
+      required: false
+      description: Lọc theo trạng thái kết nối.
+      schema:
+        $ref: '#/components/schemas/RoommateConnectionStatus'
 
     PageQuery:
       name: page
@@ -864,6 +1075,210 @@ components:
           minimum: 0
           example: 3
 
+    RoommateConnectionDirection:
+      type: string
+      enum:
+        - SENT
+        - RECEIVED
+        - ALL
+
+    RoommateConnectionItemDirection:
+      type: string
+      enum:
+        - SENT
+        - RECEIVED
+
+    RoommateConnectionStatus:
+      type: string
+      enum:
+        - PENDING
+        - ACCEPTED
+        - REJECTED
+        - CANCELLED
+
+    CreateRoommateConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - receiverProfileId
+      properties:
+        receiverProfileId:
+          type: string
+          format: uuid
+          description: UUID của `RoommateProfile` ứng viên nhận lời mời.
+        message:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
+          description: Lời nhắn tùy chọn gửi kèm (trim rỗng sẽ chuyển thành `null`).
+
+    RoommateConnectionCounterpart:
+      type: object
+      required:
+        - profileId
+        - userId
+        - displayName
+        - avatarUrl
+        - gender
+        - preferredGender
+        - districtKeyword
+        - maxBudget
+        - sleepSchedule
+        - smoking
+        - hasPets
+        - cookingFrequency
+        - noiseLevel
+        - university
+        - major
+        - hometown
+        - bio
+        - profileStatus
+        - isPhoneUnlocked
+        - phone
+        - email
+      properties:
+        profileId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        avatarUrl:
+          type:
+            - string
+            - 'null'
+        gender:
+          $ref: '#/components/schemas/RoommateGender'
+        preferredGender:
+          $ref: '#/components/schemas/PreferredGender'
+        districtKeyword:
+          type: string
+        maxBudget:
+          type: number
+        sleepSchedule:
+          $ref: '#/components/schemas/SleepSchedule'
+        smoking:
+          type: boolean
+        hasPets:
+          type: boolean
+        cookingFrequency:
+          $ref: '#/components/schemas/CookingFrequency'
+        noiseLevel:
+          $ref: '#/components/schemas/NoiseLevel'
+        university:
+          type:
+            - string
+            - 'null'
+        major:
+          type:
+            - string
+            - 'null'
+        hometown:
+          type:
+            - string
+            - 'null'
+        bio:
+          type:
+            - string
+            - 'null'
+        profileStatus:
+          $ref: '#/components/schemas/RoommateProfileStatus'
+        isPhoneUnlocked:
+          type: boolean
+          description: Chỉ `true` khi `status === 'ACCEPTED'`.
+        phone:
+          type:
+            - string
+            - 'null'
+          description: Số điện thoại thật khi `isPhoneUnlocked = true`, ngược lại `null`.
+        email:
+          type: 'null'
+          description: Luôn giữ `null` theo quy tắc bảo mật BR-22.
+
+    RoommateConnection:
+      type: object
+      required:
+        - id
+        - senderProfileId
+        - receiverProfileId
+        - direction
+        - status
+        - matchScore
+        - message
+        - counterpart
+        - createdAt
+        - respondedAt
+        - acceptedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        senderProfileId:
+          type: string
+          format: uuid
+        receiverProfileId:
+          type: string
+          format: uuid
+        direction:
+          $ref: '#/components/schemas/RoommateConnectionItemDirection'
+        status:
+          $ref: '#/components/schemas/RoommateConnectionStatus'
+        matchScore:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 100
+        message:
+          type:
+            - string
+            - 'null'
+        counterpart:
+          $ref: '#/components/schemas/RoommateConnectionCounterpart'
+        createdAt:
+          type: string
+          format: date-time
+        respondedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        acceptedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+
+    PaginatedRoommateConnections:
+      type: object
+      required:
+        - items
+        - page
+        - pageSize
+        - totalItems
+        - totalPages
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateConnection'
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 50
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
     ApiErrorResponse:
       type: object
       required:
@@ -976,6 +1391,108 @@ components:
             code: "ROOMMATE_CANDIDATE_NOT_FOUND"
             message: "Hồ sơ ứng viên không tồn tại hoặc không khả dụng"
             traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac4"
+
+    ConnectionNotFound:
+      description: Kết nối không tồn tại hoặc người gọi không thuộc cặp kết nối (Anti-IDOR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_CONNECTION_NOT_FOUND"
+            message: "Kết nối ở ghép không tồn tại"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac6"
+
+    ConnectionForbidden:
+      description: Không có quyền TENANT / tài khoản bị khóa hoặc gọi sai vai trò trong cặp kết nối
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            wrongActionRole:
+              summary: Thành viên trong cặp gọi sai hành động (VD sender tự accept/reject hoặc receiver hủy PENDING)
+              value:
+                success: false
+                code: "ROOMMATE_CONNECTION_FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này trên lời mời kết nối"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac7"
+
+    ConnectionAlreadyExists:
+      description: Giữa hai hồ sơ đã tồn tại kết nối ở trạng thái PENDING hoặc ACCEPTED (cả 2 chiều)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "CONNECTION_ALREADY_EXISTS"
+            message: "Giữa hai hồ sơ đã tồn tại lời mời đang chờ hoặc kết nối đang hoạt động"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac8"
+
+    ConnectionInvalidStatus:
+      description: Trạng thái hiện tại của kết nối không hợp lệ cho thao tác yêu cầu
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "CONNECTION_INVALID_STATUS"
+            message: "Trạng thái kết nối hiện tại không cho phép thực hiện thao tác này"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac9"
+
+    ConnectionAcceptConflict:
+      description: Kết nối không còn ở trạng thái PENDING hoặc tài khoản đối phương không còn ACTIVE
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            invalidStatus:
+              summary: Kết nối đã được xử lý trước đó
+              value:
+                success: false
+                code: "CONNECTION_INVALID_STATUS"
+                message: "Lời mời kết nối không còn ở trạng thái chờ phản hồi"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789aca"
+            counterpartInactive:
+              summary: Tài khoản đối phương không còn hoạt động
+              value:
+                success: false
+                code: "ROOMMATE_COUNTERPART_INACTIVE"
+                message: "Tài khoản đối phương hiện không còn hoạt động"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789acb"
+
+    ConnectionCreateUnprocessable:
+      description: Chưa có hồ sơ, hồ sơ đang PAUSED hoặc không vượt qua lọc cứng 2 chiều (BR-20)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            profileRequired:
+              summary: Chưa tạo hồ sơ ở ghép
+              value:
+                success: false
+                code: "ROOMMATE_PROFILE_REQUIRED"
+                message: "Vui lòng tạo hồ sơ ở ghép trước khi gửi lời mời kết nối"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789acc"
+            profilePaused:
+              summary: Hồ sơ đang ở trạng thái PAUSED
+              value:
+                success: false
+                code: "ROOMMATE_PROFILE_PAUSED"
+                message: "Vui lòng bật trạng thái đang tìm bạn (SEARCHING) trước khi gửi lời mời kết nối"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789acd"
+            hardFilterMismatch:
+              summary: Không đạt tiêu chí lọc cứng 2 chiều (BR-20)
+              value:
+                success: false
+                code: "ROOMMATE_HARD_FILTER_MISMATCH"
+                message: "Hồ sơ của bạn và ứng viên không đáp ứng tiêu chí lọc cứng 2 chiều"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ace"
 
     InternalError:
       description: Lỗi hệ thống không mong đợi
