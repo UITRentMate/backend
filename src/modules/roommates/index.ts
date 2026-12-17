@@ -1,4 +1,15 @@
 export { roommateRouter } from './roommate.routes';
+export { connectionRouter } from './connection.routes';
+export type {
+  CreateRoommateConnectionInput,
+  ListRoommateConnectionsQuery,
+  PaginatedRoommateConnectionsDTO,
+  RoommateConnectionCounterpartDTO,
+  RoommateConnectionDirection,
+  RoommateConnectionDTO,
+  RoommateConnectionItemDirection,
+  RoommateConnectionWithProfilesRecord,
+} from './connection.types';
 export {
   calculateRoommateCompatibility,
   matchDistrictKeywords,
