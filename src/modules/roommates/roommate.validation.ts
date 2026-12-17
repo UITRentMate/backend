@@ -201,7 +201,9 @@ const updateRoommateVisibilitySchema = z
 
 const listRoommateCandidatesQuerySchema = z
   .object({
-    page: strictIntQueryField('page', 1).default(ROOMMATE_PAGINATION.DEFAULT_PAGE),
+    page: strictIntQueryField('page', 1, ROOMMATE_PAGINATION.MAX_PAGE).default(
+      ROOMMATE_PAGINATION.DEFAULT_PAGE,
+    ),
     pageSize: strictIntQueryField('pageSize', 1, ROOMMATE_PAGINATION.MAX_PAGE_SIZE).default(
       ROOMMATE_PAGINATION.DEFAULT_PAGE_SIZE,
     ),

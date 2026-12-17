@@ -5,6 +5,7 @@ import {
   matchDistrictKeywords,
   normalizeVietnameseText,
   passesTwoWayHardFilter,
+  splitDistrictKeywords,
 } from './roommate-compatibility';
 import {
   mapToCandidateDetailDTO,
@@ -112,6 +113,19 @@ export class RoommateService {
     input: UpdateRoommateVisibilityInput,
   ): Promise<MyRoommateProfileDTO> {
     const myProfile = await requireCallerProfile(userId);
+    if (
+      input.status === ROOMMATE_PROFILE_STATUS.SEARCHING &&
+      !(
+        Number(myProfile.maxBudget) > 0 &&
+        splitDistrictKeywords(myProfile.districtKeyword).length > 0
+      )
+    ) {
+      throw new ApiError(
+        422,
+        'ROOMMATE_PROFILE_INCOMPLETE',
+        'Hồ sơ ở ghép chưa đủ thông tin tối thiểu (ngân sách và khu vực) để bật tìm kiếm',
+      );
+    }
     const updated = await RoommateRepository.updateProfileStatus(myProfile.id, input.status);
     return mapToMyRoommateProfileDTO(updated);
   }

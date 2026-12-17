@@ -484,3 +484,132 @@ test('GET /candidates?university= with only Unicode combining marks matches no c
     assert.equal(body.totalPages, 0);
   });
 });
+
+test('GET /candidates?district=Quận 1 excludes Quận 10/11/12 and Q10 while matching Quận 1, TP.HCM', async () => {
+  await withApi(async (baseUrl) => {
+    const myProfile = makeProfileRecord({ districtKeyword: 'Quận 1' });
+    const candQ1 = makeProfileRecord({
+      id: '550e8400-e29b-41d4-a716-446655440301',
+      userId: '550e8400-e29b-41d4-a716-446655440031',
+      districtKeyword: 'Quận 1, TP.HCM',
+      user: {
+        id: '550e8400-e29b-41d4-a716-446655440031',
+        fullName: 'Ứng Viên Q1',
+        avatarUrl: null,
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+    const candQ10 = makeProfileRecord({
+      id: '550e8400-e29b-41d4-a716-446655440302',
+      userId: '550e8400-e29b-41d4-a716-446655440032',
+      districtKeyword: 'Quận 10, Quận 11, Quận 12',
+      user: {
+        id: '550e8400-e29b-41d4-a716-446655440032',
+        fullName: 'Ứng Viên Q10',
+        avatarUrl: null,
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+
+    stub(prisma.user, 'findUnique', async () => tenantUser);
+    stub(prisma.roommateProfile, 'findUnique', async () => myProfile);
+    stub(prisma.roommateProfile, 'findMany', async () => [candQ1, candQ10]);
+
+    const res = await fetch(
+      `${baseUrl}/api/v1/roommate-matches/candidates?district=${encodeURIComponent('Quận 1')}`,
+      { headers: auth(tenantUser.id) },
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.deepEqual(
+      body.items.map((item: any) => item.id),
+      [candQ1.id],
+    );
+  });
+});
+
+test('findCandidatePool select excludes user.phone while detail select includes user.phone', async () => {
+  await withApi(async (baseUrl) => {
+    const myProfile = makeProfileRecord();
+    const targetSearching = makeProfileRecord({
+      id: targetProfileId,
+      userId: targetUserId,
+      status: 'SEARCHING',
+      user: {
+        id: targetUserId,
+        fullName: 'Trần Minh Quân',
+        phone: '0902222222',
+        avatarUrl: null,
+        role: 'TENANT',
+        accountStatus: 'ACTIVE',
+      },
+    });
+
+    let findManySelect: any;
+    let findUniqueDetailSelect: any;
+
+    stub(prisma.user, 'findUnique', async () => tenantUser);
+    stub(prisma.roommateProfile, 'findUnique', async ({ where, select }: any) => {
+      if (where.userId === tenantUser.id) return myProfile;
+      if (where.id === targetProfileId) {
+        findUniqueDetailSelect = select;
+        return targetSearching;
+      }
+      return null;
+    });
+    stub(prisma.roommateProfile, 'findMany', async ({ select }: any) => {
+      findManySelect = select;
+      return [targetSearching];
+    });
+    stub(prisma.roommateConnection, 'findFirst', async () => null);
+    stub(prisma.roommateGroupMember, 'findFirst', async () => null);
+
+    const listRes = await fetch(`${baseUrl}/api/v1/roommate-matches/candidates`, {
+      headers: auth(tenantUser.id),
+    });
+    assert.equal(listRes.status, 200);
+    assert.equal('phone' in findManySelect.user.select, false);
+
+    const detailRes = await fetch(`${baseUrl}/api/v1/roommate-matches/${targetProfileId}`, {
+      headers: auth(tenantUser.id),
+    });
+    assert.equal(detailRes.status, 200);
+    assert.equal(findUniqueDetailSelect.user.select.phone, true);
+  });
+});
+
+test('PATCH /me/visibility to SEARCHING returns 422 ROOMMATE_PROFILE_INCOMPLETE when profile has invalid budget or district', async () => {
+  await withApi(async (baseUrl) => {
+    const incompleteBudgetProfile = makeProfileRecord({
+      status: 'PAUSED',
+      maxBudget: new Prisma.Decimal(0),
+    });
+    const incompleteDistrictProfile = makeProfileRecord({
+      status: 'PAUSED',
+      districtKeyword: '   ',
+    });
+
+    let currentProfile = incompleteBudgetProfile;
+    stub(prisma.user, 'findUnique', async () => tenantUser);
+    stub(prisma.roommateProfile, 'findUnique', async () => currentProfile);
+
+    const res1 = await fetch(`${baseUrl}/api/v1/roommate-profiles/me/visibility`, {
+      method: 'PATCH',
+      headers: { ...auth(tenantUser.id), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'SEARCHING' }),
+    });
+    assert.equal(res1.status, 422);
+    assert.equal(((await res1.json()) as Record<string, unknown>).code, 'ROOMMATE_PROFILE_INCOMPLETE');
+
+    currentProfile = incompleteDistrictProfile;
+    const res2 = await fetch(`${baseUrl}/api/v1/roommate-profiles/me/visibility`, {
+      method: 'PATCH',
+      headers: { ...auth(tenantUser.id), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'SEARCHING' }),
+    });
+    assert.equal(res2.status, 422);
+    assert.equal(((await res2.json()) as Record<string, unknown>).code, 'ROOMMATE_PROFILE_INCOMPLETE');
+  });
+});

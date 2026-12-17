@@ -7,6 +7,7 @@ import {
   passesTwoWayHardFilter,
   splitDistrictKeywords,
 } from '../../src/modules/roommates/roommate-compatibility';
+import { computeBudgetHardBounds } from '../../src/modules/roommates/roommate.repository';
 import type { CompatibilityProfileInput } from '../../src/modules/roommates/roommate.types';
 
 function makeProfile(overrides: Partial<CompatibilityProfileInput> = {}): CompatibilityProfileInput {
@@ -41,6 +42,17 @@ test('splitDistrictKeywords and matchDistrictKeywords ignore tokens shorter than
   assert.equal(matchDistrictKeywords('Quận 1', 'Bình Thạnh'), false);
   assert.equal(matchDistrictKeywords('Thủ Đức, q', 'Quận 1'), false);
   assert.equal(matchDistrictKeywords(', , a', 'Quận 1'), false);
+});
+
+test('matchDistrictKeywords enforces alphanumeric boundaries for numbered districts', () => {
+  assert.equal(matchDistrictKeywords('Quận 1', 'Quận 10'), false);
+  assert.equal(matchDistrictKeywords('Quận 1', 'Quận 11'), false);
+  assert.equal(matchDistrictKeywords('Quận 1', 'Quận 12'), false);
+  assert.equal(matchDistrictKeywords('Q1', 'Q10'), false);
+  assert.equal(matchDistrictKeywords('Quận 1', 'Quận 1, TP.HCM'), true);
+  assert.equal(matchDistrictKeywords('Quận 1', 'Quận 1 - TP.HCM'), true);
+  assert.equal(matchDistrictKeywords('Thủ Đức', 'TP. Thủ Đức'), true);
+  assert.equal(matchDistrictKeywords('Q1', 'Q1, TP.HCM'), true);
 });
 
 test('passesTwoWayHardFilter enforces two-way gender and 50% maxBudget ratio including boundary', () => {
@@ -177,4 +189,23 @@ test('calculateRoommateCompatibility matches spec test vectors (100, 65, 0) and 
   assert.ok(budgetFactor);
   assert.equal(budgetFactor.score, 0);
   assert.equal(budgetFactor.matched, false);
+});
+
+test('computeBudgetHardBounds uses (1 - ratio) and rejects invalid ratios', () => {
+  const defaultBounds = computeBudgetHardBounds(4_000_000);
+  assert.equal(defaultBounds.minHardBudget, 2_000_000);
+  assert.equal(defaultBounds.maxHardBudget, 8_000_000);
+
+  const customBounds = computeBudgetHardBounds(4_000_000, 0.3);
+  assert.equal(customBounds.minHardBudget, 2_800_000);
+  assert.ok(Math.abs(customBounds.maxHardBudget - 4_000_000 / 0.7) < 1e-6);
+
+  assert.throws(
+    () => computeBudgetHardBounds(4_000_000, 0),
+    /ROOMMATE_RULES\.MAX_BUDGET_DIFF_RATIO must be strictly between 0 and 1/,
+  );
+  assert.throws(
+    () => computeBudgetHardBounds(4_000_000, 1),
+    /ROOMMATE_RULES\.MAX_BUDGET_DIFF_RATIO must be strictly between 0 and 1/,
+  );
 });

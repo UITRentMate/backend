@@ -44,6 +44,15 @@ export function splitDistrictKeywords(raw: string): string[] {
     .filter((token) => token.length >= 2);
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function tokenMatchesWithBoundary(haystack: string, needle: string): boolean {
+  const pattern = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(needle)}(?:$|[^a-z0-9])`);
+  return pattern.test(haystack);
+}
+
 export function matchDistrictKeywords(keywordA: string, keywordB: string): boolean {
   const tokensA = splitDistrictKeywords(keywordA);
   const tokensB = splitDistrictKeywords(keywordB);
@@ -51,7 +60,9 @@ export function matchDistrictKeywords(keywordA: string, keywordB: string): boole
     return false;
   }
 
-  return tokensA.some((a) => tokensB.some((b) => a.includes(b) || b.includes(a)));
+  return tokensA.some((a) =>
+    tokensB.some((b) => tokenMatchesWithBoundary(a, b) || tokenMatchesWithBoundary(b, a)),
+  );
 }
 
 function genderMatches(preferred: PreferredGender, actual: RoommateGender): boolean {

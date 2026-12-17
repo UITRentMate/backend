@@ -9,11 +9,12 @@ import {
 import { prisma } from '../../infrastructure/database/prisma';
 import type {
   ListRoommateCandidatesQuery,
+  RoommateCandidateListRecord,
   RoommateProfileWithUserRecord,
   UpsertRoommateProfileInput,
 } from './roommate.types';
 
-const ROOMMATE_PROFILE_WITH_USER_SELECT = {
+const ROOMMATE_PROFILE_BASE_SELECT = {
   id: true,
   userId: true,
   gender: true,
@@ -32,17 +33,46 @@ const ROOMMATE_PROFILE_WITH_USER_SELECT = {
   status: true,
   createdAt: true,
   updatedAt: true,
+} as const;
+
+const ROOMMATE_CANDIDATE_USER_SELECT = {
+  id: true,
+  fullName: true,
+  avatarUrl: true,
+  role: true,
+  accountStatus: true,
+} as const;
+
+const ROOMMATE_CANDIDATE_LIST_SELECT = {
+  ...ROOMMATE_PROFILE_BASE_SELECT,
+  user: {
+    select: ROOMMATE_CANDIDATE_USER_SELECT,
+  },
+} as const;
+
+const ROOMMATE_PROFILE_WITH_USER_SELECT = {
+  ...ROOMMATE_PROFILE_BASE_SELECT,
   user: {
     select: {
-      id: true,
-      fullName: true,
+      ...ROOMMATE_CANDIDATE_USER_SELECT,
       phone: true,
-      avatarUrl: true,
-      role: true,
-      accountStatus: true,
     },
   },
 } as const;
+
+export function computeBudgetHardBounds(
+  myBudget: number,
+  maxDiffRatio: number = ROOMMATE_RULES.MAX_BUDGET_DIFF_RATIO,
+): { minHardBudget: number; maxHardBudget: number } {
+  const minRatio = 1 - maxDiffRatio;
+  if (minRatio <= 0 || minRatio >= 1) {
+    throw new Error('ROOMMATE_RULES.MAX_BUDGET_DIFF_RATIO must be strictly between 0 and 1');
+  }
+  return {
+    minHardBudget: myBudget * minRatio,
+    maxHardBudget: myBudget / minRatio,
+  };
+}
 
 export class RoommateRepository {
   public static async findProfileByUserId(
@@ -103,14 +133,13 @@ export class RoommateRepository {
   public static async findCandidatePool(
     myProfile: RoommateProfileWithUserRecord,
     query: ListRoommateCandidatesQuery,
-  ): Promise<RoommateProfileWithUserRecord[]> {
+  ): Promise<RoommateCandidateListRecord[]> {
     const myBudget = Number(myProfile.maxBudget);
     if (!Number.isFinite(myBudget) || myBudget <= 0) {
       return [];
     }
 
-    const minHardBudget = myBudget * ROOMMATE_RULES.MAX_BUDGET_DIFF_RATIO;
-    const maxHardBudget = myBudget / ROOMMATE_RULES.MAX_BUDGET_DIFF_RATIO;
+    const { minHardBudget, maxHardBudget } = computeBudgetHardBounds(myBudget);
     const effectiveMinBudget =
       query.minBudget !== undefined ? Math.max(minHardBudget, query.minBudget) : minHardBudget;
     const effectiveMaxBudget =
@@ -152,7 +181,7 @@ export class RoommateRepository {
         ...(query.hasPets !== undefined ? { hasPets: query.hasPets } : {}),
         ...(query.university !== undefined ? { university: { not: null } } : {}),
       },
-      select: ROOMMATE_PROFILE_WITH_USER_SELECT,
+      select: ROOMMATE_CANDIDATE_LIST_SELECT,
     });
   }
 
