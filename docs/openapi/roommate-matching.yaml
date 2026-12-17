@@ -188,7 +188,7 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenOrLocked'
         '422':
-          $ref: '#/components/responses/VisibilityProfileUnprocessable'
+          $ref: '#/components/responses/ProfileRequired'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -224,7 +224,7 @@ paths:
         '404':
           $ref: '#/components/responses/CandidateNotFound'
         '422':
-          $ref: '#/components/responses/VisibilityProfileUnprocessable'
+          $ref: '#/components/responses/ProfileRequired'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -259,7 +259,7 @@ paths:
         '404':
           $ref: '#/components/responses/CandidateNotFound'
         '422':
-          $ref: '#/components/responses/VisibilityProfileUnprocessable'
+          $ref: '#/components/responses/ProfileRequired'
         '500':
           $ref: '#/components/responses/InternalError'
 
