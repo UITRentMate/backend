@@ -143,6 +143,11 @@ test('validateListRoommateCandidatesQuery applies defaults, parses filters, and 
     () => validateListRoommateCandidatesQuery({ pageSize: '51' }),
     (err: unknown) => err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
   );
+  assert.equal(validateListRoommateCandidatesQuery({ page: '10000' }).page, 10_000);
+  assert.throws(
+    () => validateListRoommateCandidatesQuery({ page: '10001' }),
+    (err: unknown) => err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
+  );
   assert.throws(
     () => validateListRoommateCandidatesQuery({ minBudget: '5000000', maxBudget: '3000000' }),
     (err: unknown) => err instanceof ApiError && err.statusCode === 400 && err.code === 'VALIDATION_ERROR',

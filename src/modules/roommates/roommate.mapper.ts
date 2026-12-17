@@ -11,12 +11,13 @@ import type {
   CompatibilityResult,
   MyRoommateProfileDTO,
   RoommateCandidateDetailDTO,
+  RoommateCandidateListRecord,
   RoommateCandidateSummaryDTO,
   RoommateProfileWithUserRecord,
 } from './roommate.types';
 
 export function toCompatibilityProfileInput(
-  record: RoommateProfileWithUserRecord,
+  record: RoommateCandidateListRecord,
 ): CompatibilityProfileInput {
   return {
     gender: record.gender as RoommateGender,
@@ -59,7 +60,7 @@ export function mapToMyRoommateProfileDTO(
 }
 
 export function mapToCandidateSummaryDTO(
-  record: RoommateProfileWithUserRecord,
+  record: RoommateCandidateListRecord,
   matchScore: number,
 ): RoommateCandidateSummaryDTO {
   return {

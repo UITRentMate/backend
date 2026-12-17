@@ -10,6 +10,7 @@ import type {
 
 export const ROOMMATE_PAGINATION = {
   DEFAULT_PAGE: 1,
+  MAX_PAGE: 10_000,
   DEFAULT_PAGE_SIZE: 10,
   MAX_PAGE_SIZE: 50,
 } as const;
@@ -175,16 +176,19 @@ export interface RoommateCompatibilityResponseDTO {
   factors: CompatibilityFactor[];
 }
 
-export interface RoommateProfileUserSelect {
+export interface RoommateCandidateUserSelect {
   id: string;
   fullName: string;
-  phone: string;
   avatarUrl: string | null;
   role: string;
   accountStatus: string;
 }
 
-export interface RoommateProfileWithUserRecord {
+export interface RoommateProfileUserSelect extends RoommateCandidateUserSelect {
+  phone: string;
+}
+
+export interface RoommateCandidateListRecord {
   id: string;
   userId: string;
   gender: string;
@@ -203,5 +207,9 @@ export interface RoommateProfileWithUserRecord {
   status: string;
   createdAt: Date;
   updatedAt: Date;
+  user: RoommateCandidateUserSelect;
+}
+
+export interface RoommateProfileWithUserRecord extends RoommateCandidateListRecord {
   user: RoommateProfileUserSelect;
 }
