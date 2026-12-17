@@ -4,10 +4,11 @@ info:
   version: 1.0.0
   description: |
     Tài liệu đặc tả API chuẩn **OpenAPI 3.1 (REFINED FINAL — Gate #1 Approved)** cho phân hệ
-    **Hồ sơ Ở ghép (`UC-30`), Lọc cứng 2 chiều & Chấm điểm Tương thích (`UC-32`, `BR-20..22`) — `BE-P5-01` / Issue #107**.
+    **Hồ sơ Ở ghép (`UC-30`), Lọc cứng 2 chiều & Chấm điểm Tương thích (`UC-32`, `BR-20..22`) — `BE-P5-01` / Issue #107**
+    và **Kết nối Ở ghép 1-1 & Mở khóa Liên lạc (`BP-11`, `BR-22`) — `BE-P5-02` / Issue #108**.
 
     ### 1. Phân quyền & Bảo mật (`requireRole('TENANT')`)
-    - Toàn bộ 6 endpoints dành riêng cho Người thuê trọ có `role = 'TENANT'` và `accountStatus = 'ACTIVE'`.
+    - Toàn bộ 11 endpoints (`6` endpoints Hồ sơ/Matching + `5` endpoints Kết nối 1-1) dành riêng cho Người thuê trọ có `role = 'TENANT'` và `accountStatus = 'ACTIVE'`.
     - Thiếu hoặc JWT Access Token không hợp lệ / hết hạn trả `401 UNAUTHORIZED`.
     - Tài khoản bị khóa hoặc chưa kích hoạt (`accountStatus !== 'ACTIVE'`) trả `403 ACCOUNT_LOCKED`.
     - Tài khoản `LANDLORD` hoặc `ADMIN` truy cập trả `403 FORBIDDEN`.
@@ -1418,6 +1419,20 @@ components:
                 code: "ROOMMATE_CONNECTION_FORBIDDEN"
                 message: "Bạn không có quyền thực hiện thao tác này trên lời mời kết nối"
                 traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac7"
+            forbiddenRole:
+              summary: Vai trò không phải TENANT (LANDLORD hoặc ADMIN)
+              value:
+                success: false
+                code: "FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac1"
+            accountLocked:
+              summary: Tài khoản bị khóa hoặc chưa kích hoạt
+              value:
+                success: false
+                code: "ACCOUNT_LOCKED"
+                message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac2"
 
     ConnectionAlreadyExists:
       description: Giữa hai hồ sơ đã tồn tại kết nối ở trạng thái PENDING hoặc ACCEPTED (cả 2 chiều)

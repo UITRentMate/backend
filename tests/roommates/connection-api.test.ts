@@ -584,3 +584,136 @@ test('ConnectionRepository maps P2002 to 409, atomic updateMany count===0 to 409
     OR: [{ senderProfileId }, { receiverProfileId: senderProfileId }],
   });
 });
+
+test('ConnectionRepository.transitionStatusWithNotification enforces requireActiveTenants atomically inside $transaction', async () => {
+  let capturedWhere: any;
+  stub(prisma, '$transaction', async (fn: any) =>
+    fn({
+      roommateConnection: {
+        updateMany: async ({ where }: any) => {
+          capturedWhere = where;
+          return { count: 0 };
+        },
+        findUnique: async () => ({
+          status: 'PENDING',
+          senderProfile: { user: { role: 'TENANT', accountStatus: 'LOCKED' } },
+          receiverProfile: { user: { role: 'TENANT', accountStatus: 'ACTIVE' } },
+        }),
+      },
+      notification: { create: async () => ({}) },
+    }),
+  );
+
+  await assert.rejects(
+    () =>
+      ConnectionRepository.transitionStatusWithNotification({
+        connectionId,
+        expectedStatus: 'PENDING',
+        nextStatus: 'ACCEPTED',
+        respondedAt: new Date(),
+        requireActiveTenants: true,
+        notification: {
+          recipientId: senderUser.id,
+          eventType: 'ROOMMATE_CONNECTION_ACCEPTED',
+          title: 'Test',
+        },
+      }),
+    (err: unknown) =>
+      err instanceof Error &&
+      'statusCode' in err &&
+      (err as any).statusCode === 409 &&
+      (err as any).code === 'ROOMMATE_COUNTERPART_INACTIVE',
+  );
+
+  assert.deepEqual(capturedWhere.senderProfile, {
+    user: { role: 'TENANT', accountStatus: 'ACTIVE' },
+  });
+  assert.deepEqual(capturedWhere.receiverProfile, {
+    user: { role: 'TENANT', accountStatus: 'ACTIVE' },
+  });
+});
+
+test('HTTP edge cases: missing caller profile (422), missing/PAUSED/LOCKED receiver (404), and invalid connectionId UUID (400)', async () => {
+  const senderProfile = makeProfile();
+  let receiverLookup: any = null;
+  let callerHasProfile = false;
+
+  stub(prisma.user, 'findUnique', async ({ where }: any) =>
+    where.id === senderUser.id ? senderUser : null,
+  );
+  stub(RoommateRepository, 'findProfileByUserId', async () =>
+    callerHasProfile ? senderProfile : null,
+  );
+  stub(RoommateRepository, 'findProfileWithUserById', async () => receiverLookup);
+
+  await withApi(async (baseUrl) => {
+    // Caller without profile on POST and PATCH -> 422 ROOMMATE_PROFILE_REQUIRED
+    const postNoProfile = await fetch(`${baseUrl}/api/v1/roommate-connections`, {
+      method: 'POST',
+      headers: { ...auth(senderUser.id), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receiverProfileId }),
+    });
+    assert.equal(postNoProfile.status, 422);
+    assert.equal(((await postNoProfile.json()) as any).code, 'ROOMMATE_PROFILE_REQUIRED');
+
+    for (const action of ['accept', 'reject', 'cancel']) {
+      const patchNoProfile = await fetch(
+        `${baseUrl}/api/v1/roommate-connections/${connectionId}/${action}`,
+        { method: 'PATCH', headers: auth(senderUser.id) },
+      );
+      assert.equal(patchNoProfile.status, 422);
+      assert.equal(((await patchNoProfile.json()) as any).code, 'ROOMMATE_PROFILE_REQUIRED');
+    }
+
+    // Invalid connectionId UUID -> 400 VALIDATION_ERROR
+    callerHasProfile = true;
+    for (const action of ['accept', 'reject', 'cancel']) {
+      const badIdRes = await fetch(
+        `${baseUrl}/api/v1/roommate-connections/not-a-valid-uuid/${action}`,
+        { method: 'PATCH', headers: auth(senderUser.id) },
+      );
+      assert.equal(badIdRes.status, 400);
+      assert.equal(((await badIdRes.json()) as any).code, 'VALIDATION_ERROR');
+    }
+
+    // Receiver missing -> 404 ROOMMATE_CANDIDATE_NOT_FOUND
+    receiverLookup = null;
+    const missingReceiver = await fetch(`${baseUrl}/api/v1/roommate-connections`, {
+      method: 'POST',
+      headers: { ...auth(senderUser.id), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receiverProfileId }),
+    });
+    assert.equal(missingReceiver.status, 404);
+    assert.equal(((await missingReceiver.json()) as any).code, 'ROOMMATE_CANDIDATE_NOT_FOUND');
+
+    // Receiver PAUSED -> 404 ROOMMATE_CANDIDATE_NOT_FOUND
+    receiverLookup = makeProfile({
+      id: receiverProfileId,
+      userId: receiverUser.id,
+      status: 'PAUSED',
+      user: { ...receiverUser, phone: '0902222222', avatarUrl: null },
+    });
+    const pausedReceiver = await fetch(`${baseUrl}/api/v1/roommate-connections`, {
+      method: 'POST',
+      headers: { ...auth(senderUser.id), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receiverProfileId }),
+    });
+    assert.equal(pausedReceiver.status, 404);
+    assert.equal(((await pausedReceiver.json()) as any).code, 'ROOMMATE_CANDIDATE_NOT_FOUND');
+
+    // Receiver LOCKED -> 404 ROOMMATE_CANDIDATE_NOT_FOUND
+    receiverLookup = makeProfile({
+      id: receiverProfileId,
+      userId: receiverUser.id,
+      status: 'SEARCHING',
+      user: { ...receiverUser, phone: '0902222222', avatarUrl: null, accountStatus: 'LOCKED' },
+    });
+    const lockedReceiver = await fetch(`${baseUrl}/api/v1/roommate-connections`, {
+      method: 'POST',
+      headers: { ...auth(senderUser.id), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receiverProfileId }),
+    });
+    assert.equal(lockedReceiver.status, 404);
+    assert.equal(((await lockedReceiver.json()) as any).code, 'ROOMMATE_CANDIDATE_NOT_FOUND');
+  });
+});

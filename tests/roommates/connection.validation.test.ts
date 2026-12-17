@@ -231,4 +231,10 @@ test('mapToRoommateConnectionDTO masks phone for PENDING/REJECTED/CANCELLED and 
   const lockedView = mapToRoommateConnectionDTO(lockedCounterpartRecord, SENDER_PROFILE_ID);
   assert.equal(lockedView.counterpart.isPhoneUnlocked, false);
   assert.equal(lockedView.counterpart.phone, null);
+
+  const nonTenantCounterpartRecord = makeConnectionRecord('ACCEPTED');
+  nonTenantCounterpartRecord.receiverProfile.user.role = 'LANDLORD';
+  const nonTenantView = mapToRoommateConnectionDTO(nonTenantCounterpartRecord, SENDER_PROFILE_ID);
+  assert.equal(nonTenantView.counterpart.isPhoneUnlocked, false);
+  assert.equal(nonTenantView.counterpart.phone, null);
 });

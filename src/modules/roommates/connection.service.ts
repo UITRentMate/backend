@@ -216,6 +216,7 @@ export class ConnectionService {
       matchScore,
       acceptedAt: now,
       respondedAt: now,
+      requireActiveTenants: true,
       notification: {
         recipientId: connection.senderProfile.userId,
         eventType: ROOMMATE_NOTIFICATION_EVENT_TYPE.ROOMMATE_CONNECTION_ACCEPTED,

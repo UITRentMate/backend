@@ -30,6 +30,31 @@ function isIsolatedRoommateTestDb(env: NodeJS.ProcessEnv = process.env): boolean
   return true;
 }
 
+test('Negative guard isIsolatedRoommateTestDb blocks unset env, mismatched URLs, and rentmate_dev', () => {
+  assert.equal(isIsolatedRoommateTestDb({}), false);
+  assert.equal(
+    isIsolatedRoommateTestDb({
+      DATABASE_URL: 'postgresql://u:p@localhost:5432/rentmate_test',
+      RENTMATE_ROOMMATE_TEST_DATABASE_URL: 'postgresql://u:p@localhost:5432/other_test',
+    }),
+    false,
+  );
+  assert.equal(
+    isIsolatedRoommateTestDb({
+      DATABASE_URL: 'postgresql://u:p@localhost:5432/rentmate_dev',
+      RENTMATE_ROOMMATE_TEST_DATABASE_URL: 'postgresql://u:p@localhost:5432/rentmate_dev',
+    }),
+    false,
+  );
+  assert.equal(
+    isIsolatedRoommateTestDb({
+      DATABASE_URL: 'postgresql://u:p@localhost:5432/rentmate_test',
+      RENTMATE_ROOMMATE_TEST_DATABASE_URL: 'postgresql://u:p@localhost:5432/rentmate_test',
+    }),
+    true,
+  );
+});
+
 async function withAppServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
   const { app } = await import('../../src/app');
   const server = http.createServer(app);

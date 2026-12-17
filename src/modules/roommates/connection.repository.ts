@@ -78,6 +78,7 @@ export interface TransitionConnectionStatusRepoInput {
   matchScore?: number;
   acceptedAt?: Date;
   respondedAt: Date;
+  requireActiveTenants?: boolean;
   notification: CreateNotificationInput;
 }
 
@@ -189,6 +190,16 @@ export class ConnectionRepository {
         where: {
           id: input.connectionId,
           status: input.expectedStatus,
+          ...(input.requireActiveTenants
+            ? {
+                senderProfile: {
+                  user: { role: 'TENANT', accountStatus: 'ACTIVE' },
+                },
+                receiverProfile: {
+                  user: { role: 'TENANT', accountStatus: 'ACTIVE' },
+                },
+              }
+            : {}),
         },
         data: {
           status: input.nextStatus,
@@ -199,6 +210,36 @@ export class ConnectionRepository {
       });
 
       if (updatedCount.count === 0) {
+        if (input.requireActiveTenants) {
+          const current = await tx.roommateConnection.findUnique({
+            where: { id: input.connectionId },
+            select: {
+              status: true,
+              senderProfile: {
+                select: { user: { select: { role: true, accountStatus: true } } },
+              },
+              receiverProfile: {
+                select: { user: { select: { role: true, accountStatus: true } } },
+              },
+            },
+          });
+
+          if (
+            current &&
+            current.status === input.expectedStatus &&
+            (current.senderProfile.user.role !== 'TENANT' ||
+              current.senderProfile.user.accountStatus !== 'ACTIVE' ||
+              current.receiverProfile.user.role !== 'TENANT' ||
+              current.receiverProfile.user.accountStatus !== 'ACTIVE')
+          ) {
+            throw new ApiError(
+              409,
+              'ROOMMATE_COUNTERPART_INACTIVE',
+              'Tài khoản đối phương hiện không còn hoạt động',
+            );
+          }
+        }
+
         throw new ApiError(
           409,
           'CONNECTION_INVALID_STATUS',
