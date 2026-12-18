@@ -30,6 +30,7 @@ interface RateLimitState {
 const DEFAULT_RATE_LIMIT_MAX_REQUESTS = 15;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_SWEEP_INTERVAL_MS = 60_000;
+export const MAX_RATE_LIMIT_BUCKETS = 10_000;
 
 const registeredRateLimiters = new Set<RateLimitState>();
 
@@ -65,7 +66,8 @@ const SENSITIVE_PII_KEY_NAMES = new Set([
 ]);
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
-const VN_PHONE_REGEX = /(?<![0-9a-fA-F-])(?:\+84|0)\d{9,10}(?![0-9a-fA-F-])/g;
+const UUID_REGEX = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const VN_PHONE_REGEX = /(?<![0-9a-fA-F])(?:\+84[\s.-]?|0)[1-9](?:[\s.-]?\d){8,9}(?![0-9a-fA-F:])/g;
 const CCCD_12_DIGIT_REGEX = /(?<![0-9a-fA-F-])\d{12}(?![0-9a-fA-F-])/g;
 
 function normalizeKeyName(key: string): string {
@@ -96,10 +98,19 @@ export function resolveAiClient(injected?: AiClient): AiClient {
  * đồng thời giữ nguyên các chuỗi ngày tháng, số tiền và UUID.
  */
 export function sanitizePiiText(input: string): string {
-  return input
+  const uuids: string[] = [];
+  const withUuidTokens = input.replace(UUID_REGEX, (match) => {
+    const token = `__RENTMATE_UUID_${uuids.length}__`;
+    uuids.push(match);
+    return token;
+  });
+
+  const redacted = withUuidTokens
     .replace(EMAIL_REGEX, '[EMAIL_REDACTED]')
     .replace(VN_PHONE_REGEX, '[PHONE_REDACTED]')
     .replace(CCCD_12_DIGIT_REGEX, '[ID_REDACTED]');
+
+  return redacted.replace(/__RENTMATE_UUID_(\d+)__/g, (_, index) => uuids[Number(index)] ?? '');
 }
 
 function sanitizePiiDeepInternal(value: unknown, seen: WeakSet<object>): unknown {
@@ -152,7 +163,7 @@ export function wrapUntrustedUserInput(label: string, content?: string): string 
   const resolvedLabel = content === undefined ? 'USER_INPUT' : label;
   const resolvedContent = content === undefined ? label : content;
   const tagName = `UNTRUSTED_${resolvedLabel.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()}`;
-  const closingTagRegex = new RegExp(`</?${tagName}>`, 'gi');
+  const closingTagRegex = new RegExp(`</?\\s*${tagName}(?:\\s[^>]*)?>`, 'gi');
   const escapedContent = resolvedContent.replace(closingTagRegex, '[TAG_STRIPPED]');
   return `<${tagName}>\n${escapedContent}\n</${tagName}>`;
 }
@@ -206,13 +217,19 @@ export function createAiRateLimitMiddleware(options: AiRateLimitOptions = {}): R
     const now = Date.now();
     sweepExpiredBuckets(state, now);
 
-    const currentUserId = res.locals?.currentUser?.id;
+    const currentUserId = res.locals?.currentUser?.id || res.locals?.userId;
     const key = currentUserId
       ? `user:${currentUserId}`
       : `ip:${req.ip || req.socket?.remoteAddress || 'unknown'}`;
 
     const existing = state.buckets.get(key);
     if (!existing || existing.resetAt <= now) {
+      if (!state.buckets.has(key) && state.buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+        const oldestKey = state.buckets.keys().next().value;
+        if (oldestKey !== undefined) {
+          state.buckets.delete(oldestKey);
+        }
+      }
       state.buckets.set(key, {
         count: 1,
         resetAt: now + windowMs,
