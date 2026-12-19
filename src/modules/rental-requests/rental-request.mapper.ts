@@ -13,6 +13,7 @@ interface RawRentalRequestBase {
   id: string;
   roomId: string;
   tenantId: string;
+  roommateGroupId?: string | null;
   desiredStartDate: Date;
   durationMonths: number | null;
   message: string | null;
@@ -25,6 +26,7 @@ interface RawRentalRequestBase {
 export function mapToRentalRequestCreated(raw: RawRentalRequestBase): RentalRequestCreatedResponse {
   return {
     rentalRequestId: raw.id,
+    roommateGroupId: raw.roommateGroupId ?? null,
     status: 'PENDING',
     desiredMoveInDate: formatDateOnly(raw.desiredStartDate),
     durationMonths: raw.durationMonths,
@@ -53,6 +55,7 @@ export function mapToRentalRequestSummary(raw: RawRentalRequestSummary): RentalR
     id: raw.id,
     rentalRequestId: raw.id,
     roomId: raw.roomId,
+    roommateGroupId: raw.roommateGroupId ?? null,
     status: raw.status as RentalRequestStatus,
     desiredMoveInDate: formatDateOnly(raw.desiredStartDate),
     durationMonths: raw.durationMonths,
@@ -105,6 +108,7 @@ export function mapToRentalRequestDetail(raw: RawRentalRequestDetail): RentalReq
     rentalRequestId: raw.id,
     roomId: raw.roomId,
     tenantId: raw.tenantId,
+    roommateGroupId: raw.roommateGroupId ?? null,
     status: raw.status as RentalRequestStatus,
     desiredMoveInDate: formatDateOnly(raw.desiredStartDate),
     durationMonths: raw.durationMonths,

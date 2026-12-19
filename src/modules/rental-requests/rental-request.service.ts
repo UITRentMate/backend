@@ -83,6 +83,14 @@ export class RentalRequestService {
         if (updated.count === 0) throw invalidStatus;
         const reason = 'Phòng đã được giữ chỗ cho một yêu cầu thuê khác';
         const rejected = await RentalRequestRepository.rejectCompetingRequests(tx, roomId, requestId, now, reason);
+        const affectedGroupIds = new Set(
+          rejected
+            .map((item) => item.roommateGroupId)
+            .filter((groupId): groupId is string => Boolean(groupId)),
+        );
+        for (const groupId of affectedGroupIds) {
+          await RentalRequestRepository.unlockGroupIfNoActiveRentalRequests(tx, groupId);
+        }
         await RentalRequestRepository.holdRoom(tx, roomId);
         const contract = await createDraftContract(tx, {
           roomId,
@@ -172,17 +180,53 @@ export class RentalRequestService {
           );
         }
 
+        // 2b. Kiểm tra nhóm ở ghép (nếu có) — BR-11
+        if (input.roommateGroupId) {
+          const group = await RentalRequestRepository.findGroupForRentalRequest(
+            tx,
+            input.roommateGroupId,
+            tenantId,
+          );
+          if (!group || !group.callerMember) {
+            throw new ApiError(
+              404,
+              'ROOMMATE_GROUP_NOT_FOUND',
+              'Nhóm ở ghép không tồn tại hoặc bạn không phải thành viên của nhóm',
+            );
+          }
+
+          if (group.callerMember.role !== 'LEADER') {
+            throw new ApiError(
+              403,
+              'ROOMMATE_GROUP_FORBIDDEN',
+              'Chỉ trưởng nhóm mới có quyền gửi yêu cầu thuê đại diện nhóm',
+            );
+          }
+
+          if (group.activeMemberCount > eligibleRoom.maxOccupants) {
+            throw new ApiError(
+              422,
+              'EXCEEDS_ROOM_MAX_OCCUPANTS',
+              `Số lượng thành viên nhóm (${group.activeMemberCount}) vượt quá sức chứa tối đa của phòng (${eligibleRoom.maxOccupants})`,
+            );
+          }
+        }
+
         // 3. Tạo yêu cầu thuê
         const request = await RentalRequestRepository.createRentalRequest(
           {
             roomId: input.roomId,
             tenantId,
+            roommateGroupId: input.roommateGroupId ?? null,
             desiredStartDate: new Date(input.desiredMoveInDate),
             durationMonths: input.durationMonths ?? null,
             message: input.message ?? null,
           },
           tx,
         );
+        if (input.roommateGroupId) {
+          await RentalRequestRepository.lockGroupForRentalRequest(tx, input.roommateGroupId);
+        }
         await createNotification(tx, {
           recipientId: eligibleRoom.property.landlordId,
           title: 'Có yêu cầu thuê phòng mới',
@@ -272,6 +316,9 @@ export class RentalRequestService {
   ): Promise<RejectRentalRequestResponse> {
     const result = await withHoldTransaction(async (tx) => {
       const updated = await RentalRequestRepository.rejectPendingRequest(requestId, landlordId, input.reason, tx);
+      if (updated.count > 0 && updated.roommateGroupId) {
+        await RentalRequestRepository.unlockGroupIfNoActiveRentalRequests(tx, updated.roommateGroupId);
+      }
       if (updated.tenantId) {
         await createNotification(tx, {
           recipientId: updated.tenantId,

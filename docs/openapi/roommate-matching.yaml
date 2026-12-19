@@ -40,6 +40,8 @@ tags:
     description: Tìm ứng viên ở ghép, lọc cứng 2 chiều, xem chi tiết hồ sơ và phân rã điểm tương thích (UC-32, BR-20..22).
   - name: Roommate Connections
     description: Gửi lời mời kết nối ở ghép 1-1, theo dõi danh sách kết nối, chấp nhận/từ chối/hủy và mở khóa SĐT có điều kiện (BE-P5-02, BP-11, BR-22).
+  - name: Roommate Groups
+    description: Quản lý nhóm ở ghép, mời & gia nhập bằng mã mời, chuyển quyền trưởng nhóm, rời/gỡ/giải tán nhóm và đồng bộ kênh chat nhóm (BE-P5-03, UC-29, UC-31, BR-11).
 
 paths:
   /api/v1/roommate-profiles/me:
@@ -446,6 +448,487 @@ paths:
           $ref: '#/components/responses/ConnectionInvalidStatus'
         '422':
           $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups:
+    post:
+      tags:
+        - Roommate Groups
+      summary: Tạo nhóm ở ghép mới và mở kênh chat nhóm (UC-29)
+      description: |
+        Tạo nhóm ở ghép cho `TENANT` `ACTIVE` đã có `RoommateProfile` và chưa thuộc nhóm hoạt động nào.
+        Sinh mã mời `groupCode` 8 ký tự in hoa duy nhất, gán vai trò `LEADER` và tự động tạo `Conversation` (`category=ROOMMATE`, `relatedType=ROOMMATE_GROUP`).
+      operationId: createRoommateGroup
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoommateGroupRequest'
+      responses:
+        '201':
+          description: Tạo nhóm ở ghép thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '409':
+          description: Đã tham gia nhóm hoạt động khác (`ALREADY_IN_ACTIVE_GROUP`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/me:
+    get:
+      tags:
+        - Roommate Groups
+      summary: Xem chi tiết nhóm ở ghép đang tham gia
+      operationId: getMyRoommateGroup
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Chi tiết nhóm ở ghép hiện tại kèm danh sách thành viên, `groupCode`, yêu cầu thuê liên kết và `conversationId`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          description: Chưa tham gia nhóm nào (`ROOMMATE_GROUP_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/join-by-code:
+    post:
+      tags:
+        - Roommate Groups
+      summary: Gia nhập nhóm ở ghép bằng mã mời `groupCode` (UC-31)
+      description: Khóa hàng trên `roommate_groups` trong `$transaction`, kiểm tra slot còn trống và chưa ở nhóm khác, thêm vào kênh chat nhóm và gửi thông báo cho trưởng nhóm.
+      operationId: joinRoommateGroupByCode
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinGroupByCodeRequest'
+      responses:
+        '200':
+          description: Gia nhập nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          description: Không tìm thấy nhóm với mã mời (`ROOMMATE_GROUP_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đầy (`GROUP_FULL`), đã ở nhóm khác (`ALREADY_IN_ACTIVE_GROUP`) hoặc nhóm đã khóa (`GROUP_LOCKED_BY_RENTAL_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/invitations:
+    post:
+      tags:
+        - Roommate Groups
+      summary: Mời ứng viên vào nhóm ở ghép (UC-31)
+      operationId: createRoommateGroupInvitation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGroupInvitationRequest'
+      responses:
+        '201':
+          description: Đã gửi lời mời vào nhóm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupInvitationDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Không phải trưởng nhóm (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Nhóm hoặc ứng viên không tồn tại (`ROOMMATE_GROUP_NOT_FOUND` / `ROOMMATE_CANDIDATE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đầy, đang khóa, ứng viên đã ở nhóm khác hoặc đã có lời mời chờ (`GROUP_FULL`, `GROUP_LOCKED_BY_RENTAL_REQUEST`, `ALREADY_IN_ACTIVE_GROUP`, `INVITATION_ALREADY_EXISTS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Chưa có hồ sơ hoặc tự mời chính mình (`ROOMMATE_PROFILE_REQUIRED` / `INVALID_INVITATION_TARGET`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-group-invitations:
+    get:
+      tags:
+        - Roommate Groups
+      summary: Danh sách lời mời vào nhóm đã nhận / đã gửi
+      operationId: listRoommateGroupInvitations
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [RECEIVED, SENT, ALL]
+            default: ALL
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, ACCEPTED, REJECTED, CANCELLED]
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: Danh sách lời mời vào nhóm có phân trang
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGroupInvitationsDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-group-invitations/{invitationId}/respond:
+    patch:
+      tags:
+        - Roommate Groups
+      summary: Phản hồi lời mời vào nhóm (`ACCEPTED | REJECTED | CANCELLED`)
+      operationId: respondRoommateGroupInvitation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RespondGroupInvitationRequest'
+      responses:
+        '200':
+          description: Đã phản hồi lời mời thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespondGroupInvitationResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Không đúng quyền phản hồi (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy lời mời (`INVITATION_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Lời mời không hợp lệ, nhóm đầy, khóa hoặc đã ở nhóm khác (`INVITATION_INVALID_STATUS`, `GROUP_FULL`, `GROUP_LOCKED_BY_RENTAL_REQUEST`, `ALREADY_IN_ACTIVE_GROUP`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/transfer-leader:
+    patch:
+      tags:
+        - Roommate Groups
+      summary: Chuyển quyền trưởng nhóm cho thành viên `MEMBER` khác
+      operationId: transferRoommateGroupLeader
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferGroupLeaderRequest'
+      responses:
+        '200':
+          description: Chuyển quyền trưởng nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Không phải trưởng nhóm hiện tại (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Nhóm hoặc thành viên nhận quyền không tồn tại (`ROOMMATE_GROUP_NOT_FOUND`, `GROUP_MEMBER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Chưa có hồ sơ hoặc tự chuyển cho chính mình (`ROOMMATE_PROFILE_REQUIRED`, `INVALID_TRANSFER_TARGET`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/leave:
+    post:
+      tags:
+        - Roommate Groups
+      summary: Rời khỏi nhóm ở ghép (UC-31)
+      description: |
+        - Bị chặn `409 GROUP_LOCKED_BY_RENTAL_REQUEST` nếu nhóm đang `LOCKED_IN_RENTAL` hoặc có yêu cầu thuê `PENDING`/`APPROVED`.
+        - Nếu người rời là `LEADER` và nhóm còn >1 thành viên -> chặn `422 LEADER_TRANSFER_REQUIRED`.
+        - Nếu chỉ còn 1 mình leader -> tự động giải tán nhóm (`DISSOLVED`).
+      operationId: leaveRoommateGroup
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Đã rời nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaveGroupResultDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          description: Không tìm thấy nhóm hoặc không phải thành viên (`ROOMMATE_GROUP_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đang khóa bởi yêu cầu thuê (`GROUP_LOCKED_BY_RENTAL_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Trưởng nhóm phải chuyển quyền trước khi rời (`LEADER_TRANSFER_REQUIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/members/{memberId}/remove:
+    patch:
+      tags:
+        - Roommate Groups
+      summary: Gỡ thành viên khỏi nhóm ở ghép
+      operationId: removeRoommateGroupMember
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Đã gỡ thành viên khỏi nhóm và kênh chat nhóm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoveGroupMemberResultDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Chỉ trưởng nhóm mới có quyền gỡ thành viên (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Nhóm hoặc thành viên không tồn tại (`ROOMMATE_GROUP_NOT_FOUND`, `GROUP_MEMBER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đang khóa bởi yêu cầu thuê (`GROUP_LOCKED_BY_RENTAL_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Không thể tự gỡ trưởng nhóm (`CANNOT_REMOVE_LEADER`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/dissolve:
+    patch:
+      tags:
+        - Roommate Groups
+      summary: Giải tán nhóm ở ghép
+      description: Chuyển trạng thái nhóm sang `DISSOLVED`, đóng toàn bộ thành viên (`leftAt = now()`), khóa kênh chat nhóm sang chế độ chỉ đọc và gửi thông báo `ROOMMATE_GROUP_DISSOLVED`.
+      operationId: dissolveRoommateGroup
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Giải tán nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Chỉ trưởng nhóm mới có quyền giải tán (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Nhóm không tồn tại (`ROOMMATE_GROUP_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đang khóa bởi yêu cầu thuê (`GROUP_LOCKED_BY_RENTAL_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1307,6 +1790,334 @@ components:
         traceId:
           type: string
           format: uuid
+
+    CreateRoommateGroupRequest:
+      type: object
+      required:
+        - name
+        - districtKeyword
+        - budgetPerPerson
+        - maxMembers
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          type:
+            - string
+            - "null"
+          maxLength: 1000
+        districtKeyword:
+          type: string
+          minLength: 1
+          maxLength: 180
+        budgetPerPerson:
+          type: number
+          exclusiveMinimum: 0
+        maxMembers:
+          type: integer
+          minimum: 2
+          maximum: 6
+
+    CreateGroupInvitationRequest:
+      type: object
+      required:
+        - invitedProfileId
+      properties:
+        invitedProfileId:
+          type: string
+          format: uuid
+        message:
+          type:
+            - string
+            - "null"
+          maxLength: 500
+
+    RespondGroupInvitationRequest:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [ACCEPTED, REJECTED, CANCELLED]
+
+    JoinGroupByCodeRequest:
+      type: object
+      required:
+        - groupCode
+      properties:
+        groupCode:
+          type: string
+          minLength: 8
+          maxLength: 8
+
+    TransferGroupLeaderRequest:
+      type: object
+      required:
+        - targetProfileId
+      properties:
+        targetProfileId:
+          type: string
+          format: uuid
+
+    RoommateGroupMemberDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        profileId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        phone:
+          type: string
+        avatarUrl:
+          type:
+            - string
+            - "null"
+        gender:
+          $ref: '#/components/schemas/RoommateGender'
+        sleepSchedule:
+          $ref: '#/components/schemas/SleepSchedule'
+        smoking:
+          type: boolean
+        hasPets:
+          type: boolean
+        university:
+          type:
+            - string
+            - "null"
+        major:
+          type:
+            - string
+            - "null"
+        hometown:
+          type:
+            - string
+            - "null"
+        role:
+          type: string
+          enum: [LEADER, MEMBER]
+        joinedAt:
+          type: string
+          format: date-time
+
+    RoommateGroupRentalRequestDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        roomCode:
+          type: string
+        maxOccupants:
+          type: integer
+        propertyId:
+          type: string
+          format: uuid
+        propertyName:
+          type: string
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED, CANCELLED]
+        desiredStartDate:
+          type: string
+          format: date
+        durationMonths:
+          type:
+            - integer
+            - "null"
+        createdAt:
+          type: string
+          format: date-time
+
+    RoommateGroupDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type:
+            - string
+            - "null"
+        groupCode:
+          type: string
+        leaderProfileId:
+          type: string
+          format: uuid
+        districtKeyword:
+          type: string
+        budgetPerPerson:
+          type: number
+        maxMembers:
+          type: integer
+          minimum: 2
+          maximum: 6
+        activeMemberCount:
+          type: integer
+        status:
+          type: string
+          enum: [OPEN, FULL, LOCKED_IN_RENTAL, DISSOLVED]
+        conversationId:
+          type:
+            - string
+            - "null"
+          format: uuid
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateGroupMemberDTO'
+        rentalRequests:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateGroupRentalRequestDTO'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    RoommateGroupInvitationDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        groupId:
+          type: string
+          format: uuid
+        groupName:
+          type: string
+        groupCode:
+          type: string
+        districtKeyword:
+          type: string
+        budgetPerPerson:
+          type: number
+        maxMembers:
+          type: integer
+        groupStatus:
+          type: string
+          enum: [OPEN, FULL, LOCKED_IN_RENTAL, DISSOLVED]
+        invitedProfileId:
+          type: string
+          format: uuid
+        invitedByProfileId:
+          type: string
+          format: uuid
+        invitedUser:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            fullName:
+              type: string
+            avatarUrl:
+              type:
+                - string
+                - "null"
+        invitedByUser:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            fullName:
+              type: string
+            avatarUrl:
+              type:
+                - string
+                - "null"
+        message:
+          type:
+            - string
+            - "null"
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, REJECTED, CANCELLED]
+        createdAt:
+          type: string
+          format: date-time
+        respondedAt:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    PaginatedGroupInvitationsDTO:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateGroupInvitationDTO'
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        totalItems:
+          type: integer
+        totalPages:
+          type: integer
+
+    RespondGroupInvitationResponse:
+      type: object
+      required:
+        - invitation
+      properties:
+        invitation:
+          $ref: '#/components/schemas/RoommateGroupInvitationDTO'
+        group:
+          $ref: '#/components/schemas/RoommateGroupDTO'
+
+    LeaveGroupResultDTO:
+      type: object
+      properties:
+        groupId:
+          type: string
+          format: uuid
+        leftAt:
+          type: string
+          format: date-time
+        dissolved:
+          type: boolean
+        groupStatus:
+          type: string
+          enum: [OPEN, FULL, LOCKED_IN_RENTAL, DISSOLVED]
+
+    RemoveGroupMemberResultDTO:
+      type: object
+      properties:
+        groupId:
+          type: string
+          format: uuid
+        memberId:
+          type: string
+          format: uuid
+        removedProfileId:
+          type: string
+          format: uuid
+        leftAt:
+          type: string
+          format: date-time
+        groupStatus:
+          type: string
+          enum: [OPEN, FULL, LOCKED_IN_RENTAL, DISSOLVED]
 
   responses:
     ValidationError:

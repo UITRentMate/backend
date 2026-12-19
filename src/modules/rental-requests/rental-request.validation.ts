@@ -62,6 +62,17 @@ const createRentalRequestSchema = z
         return val;
       }, z.string().max(1000, 'Lời nhắn không được vượt quá 1000 ký tự').nullable().optional())
       .default(null),
+    roommateGroupId: z
+      .union([
+        z
+          .string({ error: 'Mã nhóm ở ghép phải là UUID hợp lệ' })
+          .trim()
+          .regex(UUID_REGEX, 'Mã nhóm ở ghép phải là UUID hợp lệ')
+          .transform((val) => val.toLowerCase()),
+        z.null(),
+      ])
+      .optional()
+      .default(null),
   })
   .strict();
 

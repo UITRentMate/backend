@@ -1,5 +1,27 @@
 export { roommateRouter } from './roommate.routes';
 export { connectionRouter } from './connection.routes';
+export { roommateGroupRouter } from './group.routes';
+export type {
+  CreateGroupInvitationInput,
+  CreateRoommateGroupInput,
+  GroupInvitationDirection,
+  GroupInvitationRespondStatus,
+  JoinGroupByCodeInput,
+  LeaveGroupResultDTO,
+  ListGroupInvitationsQuery,
+  PaginatedGroupInvitationsDTO,
+  RemoveGroupMemberResultDTO,
+  RespondGroupInvitationInput,
+  RoommateGroupDetailRecord,
+  RoommateGroupDTO,
+  RoommateGroupInvitationDTO,
+  RoommateGroupInvitationRecord,
+  RoommateGroupMemberDTO,
+  RoommateGroupMemberRecord,
+  RoommateGroupRentalRequestDTO,
+  RoommateGroupRentalRequestRecord,
+  TransferGroupLeaderInput,
+} from './group.types';
 export type {
   CreateRoommateConnectionInput,
   ListRoommateConnectionsQuery,
