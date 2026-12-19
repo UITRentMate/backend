@@ -40,8 +40,8 @@ tags:
     description: Chatbot trợ lý AI tra cứu dữ liệu nội bộ read-only theo vai trò (UC-33 / AI-02 / BE-P5-08).
   - name: AI Room Search (Reserved - BE-P5-06)
     description: "Khung mở rộng cho tìm phòng bằng ngôn ngữ tự nhiên (AI-01 / Issue #112); dùng chung components AiStatus, ApiErrorResponse và RateLimited (429)."
-  - name: AI Roommate Match (Reserved - BE-P5-07)
-    description: "Khung mở rộng cho giải thích tương hợp ở ghép (MATCH-10 / Issue #113); dùng chung components AiStatus, ApiErrorResponse và RateLimited (429)."
+  - name: AI Roommate Match
+    description: Giải thích kết quả ghép đôi ở ghép bằng Gemini AI (UC-35 / MATCH-10 / BE-P5-07 / Issue #113); chỉ dùng dữ liệu ẩn danh và điểm từ backend, dùng chung AiStatus, ApiErrorResponse và RateLimited (429).
 
 paths:
   /api/v1/ai/assistant/query:
@@ -138,6 +138,135 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/ForbiddenOrLocked'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/ai/roommate-match-explanation:
+    post:
+      tags:
+        - AI Roommate Match
+      summary: Diễn giải điểm tương hợp ghép đôi ở ghép bằng AI (MATCH-10 / UC-35)
+      description: |
+        Tính điểm tương hợp cố định (`0..100`) cùng 7 yếu tố thành phần (`factors[]`) bằng hàm thuần `calculateRoommateCompatibility`
+        từ `BE-P5-01`, sau đó gửi dữ liệu lối sống đã ẩn danh (không chứa `userId`, `phone`, `email`, `fullName`, `bio`)
+        sang Gemini AI để sinh bản diễn giải tiếng Việt (`summary`, `highlights[]`, `considerations[]`).
+        - Dành riêng cho `TENANT` `ACTIVE` đã tạo `RoommateProfile` (`422 ROOMMATE_PROFILE_REQUIRED` nếu chưa có hồ sơ).
+        - Anti-IDOR đồng bộ `BE-P5-01`: trả `404 ROOMMATE_CANDIDATE_NOT_FOUND` nếu là chính mình, user không phải `TENANT` `ACTIVE`,
+          hoặc chưa có kết nối `ACCEPTED`/cùng `RoommateGroup` active mà target `PAUSED` hoặc lệch lọc cứng 2 chiều (`BR-20`).
+        - Điểm `score` luôn do backend tính (`BR-03`, `BR-21`); khi Gemini lỗi/timeout/`429` vẫn trả `200 OK` với
+          `aiStatus: "DEGRADED"`, `fallbackUsed: true`, đủ `score` + `factors[]` và tóm tắt deterministic (`UC-35`).
+      operationId: explainRoommateMatch
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiMatchExplanationRequest'
+            example:
+              candidateProfileId: "550e8400-e29b-41d4-a716-446655440002"
+      responses:
+        '200':
+          description: Diễn giải tương hợp thành công hoặc fallback deterministic khi AI tạm gián đoạn
+          headers:
+            Cache-Control:
+              description: Ngăn cache dữ liệu cá nhân hóa
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiMatchExplanationResponse'
+              examples:
+                successAiExplanation:
+                  summary: Diễn giải thành công từ Gemini AI
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    candidateProfileId: "550e8400-e29b-41d4-a716-446655440002"
+                    score: 85
+                    factors:
+                      - key: "districtKeyword"
+                        label: "Khu vực mong muốn"
+                        score: 20
+                        maxScore: 20
+                        matched: true
+                      - key: "maxBudget"
+                        label: "Ngân sách tối đa"
+                        score: 15
+                        maxScore: 20
+                        matched: true
+                      - key: "smoking"
+                        label: "Thói quen hút thuốc"
+                        score: 15
+                        maxScore: 15
+                        matched: true
+                      - key: "sleepSchedule"
+                        label: "Giờ giấc sinh hoạt"
+                        score: 15
+                        maxScore: 15
+                        matched: true
+                      - key: "hasPets"
+                        label: "Thú cưng"
+                        score: 10
+                        maxScore: 10
+                        matched: true
+                      - key: "cookingFrequency"
+                        label: "Tần suất nấu ăn"
+                        score: 5
+                        maxScore: 10
+                        matched: true
+                      - key: "noiseLevel"
+                        label: "Mức độ ồn ào"
+                        score: 5
+                        maxScore: 10
+                        matched: true
+                    summary: "Hai bạn đạt mức hòa hợp cao (85/100), cùng mong muốn khu vực Thủ Đức, ngân sách gần tương đồng và đồng điệu về thói quen không hút thuốc, giờ giấc sinh hoạt."
+                    highlights:
+                      - "Cùng khu vực mong muốn và ngân sách gần nhau"
+                      - "Đồng điệu về thói quen không hút thuốc, giờ ngủ và thú cưng"
+                    considerations:
+                      - "Tần suất nấu ăn và mức độ ồn ào lệch nhẹ 1 bậc, nên thống nhất khung giờ sinh hoạt chung trước khi dọn vào"
+                degradedFallback:
+                  summary: Gemini AI tạm gián đoạn, trả bảng điểm thô kèm tóm tắt deterministic (DEGRADED)
+                  value:
+                    aiStatus: "DEGRADED"
+                    fallbackUsed: true
+                    fallbackNotice: "Dịch vụ diễn giải AI đang tạm gián đoạn. Hệ thống hiển thị điểm tương thích và bảng đối chiếu chi tiết theo từng tiêu chí."
+                    candidateProfileId: "550e8400-e29b-41d4-a716-446655440002"
+                    score: 85
+                    factors:
+                      - key: "districtKeyword"
+                        label: "Khu vực mong muốn"
+                        score: 20
+                        maxScore: 20
+                        matched: true
+                    summary: "Mức độ tương thích giữa hai hồ sơ ở mức cao (85/100). Điểm mạnh nổi bật: Khu vực mong muốn, Ngân sách tối đa, Thói quen hút thuốc."
+                    highlights:
+                      - "Khu vực mong muốn: đạt tối đa 20/20 điểm"
+                    considerations:
+                      - "Tần suất nấu ăn: đạt 5/10 điểm — nên trao đổi thêm để thống nhất thói quen"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          $ref: '#/components/responses/MatchCandidateNotFound'
+        '422':
+          $ref: '#/components/responses/RoommateProfileRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -276,6 +405,98 @@ components:
             $ref: '#/components/schemas/SuggestedLink'
           description: Danh sách đường dẫn gợi ý theo vai trò (chỉ xuất hiện khi `aiStatus = "DEGRADED"`).
 
+    AiMatchExplanationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - candidateProfileId
+      properties:
+        candidateProfileId:
+          type: string
+          format: uuid
+          description: UUID của `RoommateProfile` ứng viên cần giải thích mức độ hòa hợp.
+
+    AiMatchCompatibilityFactor:
+      type: object
+      additionalProperties: false
+      required:
+        - key
+        - label
+        - score
+        - maxScore
+        - matched
+      properties:
+        key:
+          type: string
+          enum:
+            - districtKeyword
+            - maxBudget
+            - smoking
+            - sleepSchedule
+            - hasPets
+            - cookingFrequency
+            - noiseLevel
+        label:
+          type: string
+        score:
+          type: integer
+          minimum: 0
+          maximum: 20
+        maxScore:
+          type: integer
+          minimum: 10
+          maximum: 20
+        matched:
+          type: boolean
+
+    AiMatchExplanationResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - aiStatus
+        - fallbackUsed
+        - candidateProfileId
+        - score
+        - factors
+        - summary
+        - highlights
+        - considerations
+      properties:
+        aiStatus:
+          $ref: '#/components/schemas/AiStatus'
+        fallbackUsed:
+          type: boolean
+          description: "`true` khi Gemini không khả dụng và backend trả diễn giải deterministic kèm bảng điểm gốc."
+        fallbackNotice:
+          type: string
+          description: Thông báo chế độ dự phòng (chỉ xuất hiện khi `fallbackUsed = true`).
+        candidateProfileId:
+          type: string
+          format: uuid
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Tổng điểm tương thích 0..100 do backend tính bằng `calculateRoommateCompatibility` (BR-03, BR-21).
+        factors:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiMatchCompatibilityFactor'
+          description: Bảng phân rã 7 tiêu chí điểm tương thích từ backend.
+        summary:
+          type: string
+          description: Đoạn tóm tắt mức độ hòa hợp tiếng Việt.
+        highlights:
+          type: array
+          items:
+            type: string
+          description: Các điểm hòa hợp nổi bật giữa hai hồ sơ.
+        considerations:
+          type: array
+          items:
+            type: string
+          description: Các điểm khác biệt cần trao đổi thêm trước khi ở ghép.
+
     ApiErrorResponse:
       type: object
       additionalProperties: false
@@ -335,7 +556,7 @@ components:
             traceId: "9a2b4c70-4e32-4f8b-8c9c-3e8c2b234567"
 
     ForbiddenOrLocked:
-      description: Tài khoản bị khóa hoặc chưa kích hoạt (403 ACCOUNT_LOCKED)
+      description: Tài khoản bị khóa, chưa kích hoạt (`ACCOUNT_LOCKED`) hoặc vai trò không phải `TENANT` (`FORBIDDEN`)
       content:
         application/json:
           schema:
@@ -345,6 +566,30 @@ components:
             code: "ACCOUNT_LOCKED"
             message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
             traceId: "7c3d5e80-5f43-4a9c-9d0d-4f9d3c345678"
+
+    MatchCandidateNotFound:
+      description: Hồ sơ ứng viên không tồn tại, đang PAUSED, bị khóa, là chính mình hoặc lệch lọc cứng 2 chiều (Anti-IDOR 404)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_CANDIDATE_NOT_FOUND"
+            message: "Hồ sơ ứng viên không tồn tại hoặc không khả dụng"
+            traceId: "4c3d5e80-5f43-4a9c-9d0d-4f9d3c345611"
+
+    RoommateProfileRequired:
+      description: Người dùng chưa tạo hồ sơ ở ghép (422 ROOMMATE_PROFILE_REQUIRED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_PROFILE_REQUIRED"
+            message: "Vui lòng tạo hồ sơ ở ghép trước khi sử dụng tính năng giải thích ghép đôi"
+            traceId: "3c3d5e80-5f43-4a9c-9d0d-4f9d3c345622"
 
     RateLimited:
       description: Vượt quá giới hạn tần suất gọi API AI (429 RATE_LIMITED, dùng chung cho #114, #112, #113)
