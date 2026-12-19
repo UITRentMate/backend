@@ -9,6 +9,7 @@ export interface CreateRentalRequestInput {
   desiredMoveInDate: string;
   durationMonths?: number | null;
   message?: string | null;
+  roommateGroupId?: string | null;
 }
 
 export interface RejectRentalRequestInput {
@@ -24,6 +25,7 @@ export interface RentalRequestFilterQuery {
 
 export interface RentalRequestCreatedResponse {
   rentalRequestId: string;
+  roommateGroupId?: string | null;
   status: 'PENDING';
   desiredMoveInDate: string;
   durationMonths: number | null;
@@ -49,6 +51,7 @@ export interface RentalRequestSummaryDTO {
   id: string;
   rentalRequestId: string;
   roomId: string;
+  roommateGroupId?: string | null;
   status: RentalRequestStatus;
   desiredMoveInDate: string;
   durationMonths: number | null;
@@ -76,6 +79,7 @@ export interface RentalRequestDetailDTO {
   rentalRequestId: string;
   roomId: string;
   tenantId: string;
+  roommateGroupId?: string | null;
   status: RentalRequestStatus;
   desiredMoveInDate: string;
   durationMonths: number | null;

@@ -19,7 +19,7 @@ info:
     - Mọi `references[]` do AI sinh ra đều được backend xác minh chéo với tập bản ghi đã truy vấn hợp lệ; hỗ trợ phân bổ multi-intent với tổng số bản ghi nạp vào prompt tối đa `15` (`AI_LIMITS.MAX_CONTEXT_RECORDS`).
 
     ### 3. Graceful Degradation (`HTTP 200 OK`)
-    - Khi dịch vụ Gemini AI gián đoạn (thiếu key, timeout 8000ms, `429`, `5xx`, invalid JSON), API vẫn trả `200 OK` với `aiStatus: "DEGRADED"`, `fallbackUsed: true`, `foundRelevantData: false`, `references: []`, kèm `suggestedLinks` điều hướng trực tiếp theo vai trò.
+    - Khi dịch vụ Gemini AI gián đoạn (thiếu key, timeout theo `AI_TIMEOUT_MS` — mặc định `8000ms`, `.env.example` đặt `12000ms`, `429`, `5xx`, invalid JSON), API vẫn trả `200 OK` với `aiStatus: "DEGRADED"`, `fallbackUsed: true`, `foundRelevantData: false`, `references: []`, kèm `suggestedLinks` điều hướng trực tiếp theo vai trò.
 
     ### 4. Rate Limiting Nội bộ Dùng chung (`HTTP 429 RATE_LIMITED`)
     - Áp dụng bộ giới hạn tần suất in-memory dùng chung (`createAiRateLimitMiddleware`) cho `#114`, `#112` và `#113` (mặc định `15` requests / `60_000` ms theo `user:<id>` hoặc fallback `ip:<ip>` cho route guest/`optionalAuth` như `#112`).

@@ -1,4 +1,7 @@
 import { Prisma } from '@prisma/client';
+import {
+  ROOMMATE_GROUP_STATUS,
+} from '../../common/constants/roommate.constants';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { RentalRequestFilterQuery } from './rental-request.types';
 
@@ -41,7 +44,104 @@ export class RentalRequestRepository {
     return tx.rentalRequest.updateManyAndReturn({
       where: { roomId, id: { not: approvedId }, status: 'PENDING' },
       data: { status: 'REJECTED', reviewedAt, rejectionReason },
-      select: { id: true, tenantId: true },
+      select: { id: true, tenantId: true, roommateGroupId: true },
+    });
+  }
+
+  public static async findGroupForRentalRequest(
+    tx: Prisma.TransactionClient,
+    groupId: string,
+    callerUserId: string,
+  ) {
+    const locked = await tx.$queryRaw<
+      Array<{
+        id: string;
+        status: string;
+        maxMembers: number;
+        leaderProfileId: string;
+      }>
+    >`
+      SELECT
+        id,
+        status,
+        max_members AS "maxMembers",
+        leader_profile_id AS "leaderProfileId"
+      FROM roommate_groups
+      WHERE id = ${groupId}::uuid
+      FOR UPDATE
+    `;
+    const group = locked[0];
+    if (!group || group.status === ROOMMATE_GROUP_STATUS.DISSOLVED) {
+      return null;
+    }
+
+    const activeMembers = await tx.roommateGroupMember.findMany({
+      where: { groupId, leftAt: null },
+      select: {
+        role: true,
+        profileId: true,
+        profile: { select: { userId: true } },
+      },
+    });
+
+    const callerMember = activeMembers.find((member) => member.profile.userId === callerUserId);
+
+    return {
+      ...group,
+      activeMemberCount: activeMembers.length,
+      callerMember: callerMember ?? null,
+    };
+  }
+
+  public static lockGroupForRentalRequest(tx: Prisma.TransactionClient, groupId: string) {
+    return tx.roommateGroup.update({
+      where: { id: groupId },
+      data: { status: ROOMMATE_GROUP_STATUS.LOCKED_IN_RENTAL },
+    });
+  }
+
+  public static async unlockGroupIfNoActiveRentalRequests(
+    tx: Prisma.TransactionClient,
+    groupId: string,
+  ): Promise<void> {
+    const locked = await tx.$queryRaw<
+      Array<{ id: string; status: string; maxMembers: number }>
+    >`
+      SELECT
+        id,
+        status,
+        max_members AS "maxMembers"
+      FROM roommate_groups
+      WHERE id = ${groupId}::uuid
+      FOR UPDATE
+    `;
+    const group = locked[0];
+    if (!group || group.status !== ROOMMATE_GROUP_STATUS.LOCKED_IN_RENTAL) {
+      return;
+    }
+
+    const activeRequestCount = await tx.rentalRequest.count({
+      where: {
+        roommateGroupId: groupId,
+        status: { in: ['PENDING', 'APPROVED'] },
+      },
+    });
+    if (activeRequestCount > 0) {
+      return;
+    }
+
+    const activeMemberCount = await tx.roommateGroupMember.count({
+      where: { groupId, leftAt: null },
+    });
+
+    const nextStatus =
+      activeMemberCount >= group.maxMembers
+        ? ROOMMATE_GROUP_STATUS.FULL
+        : ROOMMATE_GROUP_STATUS.OPEN;
+
+    await tx.roommateGroup.update({
+      where: { id: groupId },
+      data: { status: nextStatus },
     });
   }
 
@@ -73,6 +173,7 @@ export class RentalRequestRepository {
       select: {
         id: true,
         roomCode: true,
+        maxOccupants: true,
         property: { select: { name: true, landlordId: true } },
       },
     });
@@ -105,6 +206,7 @@ export class RentalRequestRepository {
     data: {
       roomId: string;
       tenantId: string;
+      roommateGroupId?: string | null;
       desiredStartDate: Date;
       durationMonths?: number | null;
       message?: string | null;
@@ -115,6 +217,7 @@ export class RentalRequestRepository {
       data: {
         roomId: data.roomId,
         tenantId: data.tenantId,
+        roommateGroupId: data.roommateGroupId ?? null,
         desiredStartDate: data.desiredStartDate,
         durationMonths: data.durationMonths ?? null,
         message: data.message ?? null,
@@ -143,6 +246,7 @@ export class RentalRequestRepository {
           id: true,
           roomId: true,
           tenantId: true,
+          roommateGroupId: true,
           desiredStartDate: true,
           durationMonths: true,
           message: true,
@@ -203,6 +307,7 @@ export class RentalRequestRepository {
           id: true,
           roomId: true,
           tenantId: true,
+          roommateGroupId: true,
           desiredStartDate: true,
           durationMonths: true,
           message: true,
@@ -257,6 +362,7 @@ export class RentalRequestRepository {
         id: true,
         roomId: true,
         tenantId: true,
+        roommateGroupId: true,
         desiredStartDate: true,
         durationMonths: true,
         message: true,
@@ -338,9 +444,14 @@ export class RentalRequestRepository {
         rejectionReason: reason,
         reviewedAt: now,
       },
-      select: { tenantId: true },
+      select: { tenantId: true, roommateGroupId: true },
     });
 
-    return { count: result.length, tenantId: result[0]?.tenantId, reviewedAt: now };
+    return {
+      count: result.length,
+      tenantId: result[0]?.tenantId,
+      roommateGroupId: result[0]?.roommateGroupId ?? null,
+      reviewedAt: now,
+    };
   }
 }
