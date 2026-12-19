@@ -389,7 +389,7 @@ function buildPrompt(
 
   if (!isGreeting) {
     const serializedContext = JSON.stringify(contextRecords).replace(
-      /<\/?CONTEXT_RECORDS>/gi,
+      /<\/?\s*CONTEXT_RECORDS(?:\s[^>]*)?>/gi,
       '[TAG_STRIPPED]',
     );
     parts.push(
@@ -467,16 +467,9 @@ export class AssistantService {
     const isGreeting = primary === 'GREETING_OR_HELP';
     const limits = allocateContextLimits(primary, secondary);
 
-    let rawRecords: AssistantContextRecord[] = [];
-    if (!isGreeting) {
-      if (role === 'TENANT') {
-        rawRecords = await this.repository.fetchTenantContext(user.id, primary, limits, secondary);
-      } else if (role === 'LANDLORD') {
-        rawRecords = await this.repository.fetchLandlordContext(user.id, primary, limits, secondary);
-      } else {
-        rawRecords = await this.repository.fetchAdminContext(primary, limits, secondary);
-      }
-    }
+    const rawRecords = isGreeting
+      ? []
+      : await this.fetchContextByRole(role, user.id, primary, limits, secondary);
 
     const contextRecords = deduplicateAndCapContext(rawRecords);
 
@@ -490,6 +483,37 @@ export class AssistantService {
       };
     }
 
+    return this.executeAssistantInference({
+      role,
+      input,
+      contextRecords,
+      isGreeting,
+    });
+  }
+
+  private async fetchContextByRole(
+    role: UserRole,
+    userId: string,
+    primary: AssistantIntent,
+    limits: Record<string, number>,
+    secondary: AssistantIntent[],
+  ): Promise<AssistantContextRecord[]> {
+    if (role === 'TENANT') {
+      return this.repository.fetchTenantContext(userId, primary, limits, secondary);
+    }
+    if (role === 'LANDLORD') {
+      return this.repository.fetchLandlordContext(userId, primary, limits, secondary);
+    }
+    return this.repository.fetchAdminContext(primary, limits, secondary);
+  }
+
+  private async executeAssistantInference(params: {
+    role: UserRole;
+    input: AssistantQueryInput;
+    contextRecords: AssistantContextRecord[];
+    isGreeting: boolean;
+  }): Promise<AssistantQueryResponseDTO> {
+    const { role, input, contextRecords, isGreeting } = params;
     const validMap = new Map<string, AssistantContextRecord>(
       contextRecords.map((record) => [`${record.type}:${record.id}`, record]),
     );
@@ -501,7 +525,6 @@ export class AssistantService {
         systemInstruction: buildSystemInstruction(role, isGreeting),
         prompt: buildPrompt(input, contextRecords, isGreeting),
         temperature: 0.2,
-        timeoutMs: AI_LIMITS.DEFAULT_TIMEOUT_MS,
       });
 
       const parsed = parseAndValidateAiJson(rawAiResponse, aiOutputSchema);

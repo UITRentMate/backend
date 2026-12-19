@@ -9,6 +9,7 @@ import { authRoutes } from './modules/auth/auth.routes';
 import { complaintRouter } from './modules/complaints/complaint.routes';
 import { contractRouter } from './modules/contracts/contract.routes';
 import { contractRenewalRouter } from './modules/contract-renewals/contract-renewal.routes';
+import { conversationRouter } from './modules/conversations';
 import { depositRouter } from './modules/deposits/deposit.routes';
 import { invoiceRouter } from './modules/invoices/invoice.routes';
 import { invoicePaymentRouter } from './modules/invoice-payments/invoice-payment.routes';
@@ -99,6 +100,7 @@ app.use(adminRouter);
 // Phân hệ Xác minh Chủ trọ (BE-P3-03 / Issue #32)
 app.use(landlordVerificationRouter);
 app.use(roommateRouter);
+app.use(conversationRouter);
 app.use('/api/v1/ai', aiRouter);
 
 // Global Error Handler Middleware
