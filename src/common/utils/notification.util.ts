@@ -1,6 +1,8 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
-import type { NotificationEventType } from '../constants/phase3-status';
+import { SOCKET_EVENTS } from '../constants/chat.constants';
+import { getNotificationCategory, type NotificationEventType } from '../constants/phase3-status';
+import { emitToUser } from '../../infrastructure/socket/socket.server';
 
 export type NotificationDbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -152,21 +154,54 @@ function buildNotificationData(input: CreateNotificationInput): Prisma.Notificat
   };
 }
 
+function isRootPrismaClient(db: NotificationDbClient): boolean {
+  return typeof (db as PrismaClient).$transaction === 'function';
+}
+
+function emitNotificationBestEffort(
+  recipientId: string,
+  payload: Record<string, unknown>,
+): void {
+  try {
+    emitToUser(recipientId, SOCKET_EVENTS.NOTIFICATION_NEW, payload);
+  } catch (error) {
+    console.warn('[notification] failed to emit notification:new:', error);
+  }
+}
+
 /**
  * Tạo một thông báo In-App cho người dùng.
  * Nhận được cả PrismaClient lẫn Prisma.TransactionClient.
+ * Chỉ phát sự kiện Socket.IO khi gọi trên PrismaClient gốc (ngoài transaction)
+ * để tránh đẩy thông báo trước khi transaction commit.
  */
 export async function createNotification(
   db: NotificationDbClient,
   input: CreateNotificationInput,
 ) {
-  return db.notification.create({
+  const created = await db.notification.create({
     data: buildNotificationData(input),
   });
+
+  if (isRootPrismaClient(db)) {
+    emitNotificationBestEffort(created.recipientId, {
+      id: created.id,
+      recipientId: created.recipientId,
+      title: created.title,
+      eventType: created.eventType,
+      category: getNotificationCategory(created.eventType),
+      payload: created.payload,
+      isRead: created.isRead,
+      createdAt: created.createdAt,
+    });
+  }
+
+  return created;
 }
 
 /**
  * Tạo hàng loạt thông báo In-App (ví dụ khi tự động từ chối nhiều yêu cầu thuê cạnh tranh).
+ * Chỉ phát sự kiện Socket.IO best-effort khi gọi trên PrismaClient gốc (ngoài transaction).
  */
 export async function createNotificationsBatch(
   db: NotificationDbClient,
@@ -176,7 +211,23 @@ export async function createNotificationsBatch(
     return { count: 0 };
   }
 
-  return db.notification.createMany({
-    data: inputs.map(buildNotificationData),
+  const normalized = inputs.map(buildNotificationData);
+  const result = await db.notification.createMany({
+    data: normalized,
   });
+
+  if (isRootPrismaClient(db)) {
+    for (const item of normalized) {
+      emitNotificationBestEffort(item.recipientId, {
+        recipientId: item.recipientId,
+        title: item.title,
+        eventType: item.eventType,
+        category: getNotificationCategory(item.eventType),
+        payload: item.payload ?? null,
+        isRead: false,
+      });
+    }
+  }
+
+  return result;
 }
