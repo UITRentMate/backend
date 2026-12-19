@@ -40,22 +40,46 @@ const CAPACITY_REGEX = /(?:cho\s+|o\s+)?\b(\d{1,2})\s*(?:nguoi|ban|sinh vien|sv)
 const PET_POSITIVE_REGEX =
   /\b(?:thu cung|nuoi meo|nuoi cho|nuoi pet|cho nuoi|pet friendly|pet-friendly)\b/i;
 const PET_NEGATIVE_REGEX =
-  /\b(?:khong|cam|ko|k)\s+(?:duoc\s+)?(?:nuoi\s+)?(?:thu cung|cho meo|cho|meo|pet)\b/i;
+  /\b(?:khong|cam|ko|k)\s+(?:cho\s+)?(?:duoc\s+)?(?:nuoi\s+)?(?:thu cung|cho meo|cho|meo|pet)\b/i;
 
-const PRICE_RANGE_REGEX =
-  /\b(\d+(?:[.,]\d+)?)(?:\s*(tr|trieu|k|nghin|ngan)(\d{1,2})?)?\s*(?:-|–|den|toi)\s*(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,2})?\b/i;
-const PRICE_MAX_REGEX =
-  /(?:duoi|toi da|khong qua|nho hon|<=|<|tam|khoang)\s+(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,2})?\b/i;
-const PRICE_MIN_REGEX =
-  /(?:tren|tu|toi thieu|it nhat|lon hon|>=|>)\s+(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,2})?\b/i;
-const PRICE_STANDALONE_REGEX = /\b(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,2})?\b/i;
+const UNIT_PRICE_RANGE_REGEX =
+  /\b(\d+(?:[.,]\d+)?)(?:\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?)?\s*(?:-|–|den|toi)\s*(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
+const VND_PRICE_RANGE_REGEX =
+  /\b(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\s*(?:-|–|den|toi)\s*(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\b/i;
+
+const UNIT_PRICE_MAX_REGEX =
+  /(?:duoi|toi da|khong qua|nho hon|<=|<|tam|khoang|gia)\s+(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
+const VND_PRICE_MAX_REGEX =
+  /(?:duoi|toi da|khong qua|nho hon|<=|<|tam|khoang|gia)\s+(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\b/i;
+
+const UNIT_PRICE_MIN_REGEX =
+  /(?:tren|tu|toi thieu|it nhat|lon hon|>=|>)\s+(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
+const VND_PRICE_MIN_REGEX =
+  /(?:tren|tu|toi thieu|it nhat|lon hon|>=|>)\s+(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\b/i;
+
+const UNIT_PRICE_STANDALONE_REGEX = /\b(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
+const VND_PRICE_STANDALONE_REGEX = /\b(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\b/i;
 
 const INVALID_LOCATION_START_REGEX =
-  /^(?:duoi|tren|tu|toi da|khong qua|khoang|tam|gia|co|cho|ghep|o ghep|dien tich|\d)/i;
-const LOCATION_STOP_WORDS_REGEX =
-  /\b(?:duoi|tren|tu|toi da|khong qua|khoang|tam|gia|co|cho|dien tich|\d+\s*(?:tr|trieu|k|nghin|ngan|m2|nguoi))\b/i;
+  /^(?:duoi\s+\d|tren\s+\d|tu\s+\d|toi da\s+\d|khong qua\s+\d|khoang\s+\d|tam\s+\d|gia\s+\d|gia re\b|co\s+(?:may|wifi|wi-fi|gac|ban cong|tu lanh|cho de xe|bai|dieu hoa|noi that)\b|cho\s+\d|cho\s+nuoi\b|ghep\b|o ghep\b|dien tich\b|khong\s+(?:nuoi|thu cung)\b|\d)/i;
 
-function parsePriceToken(
+const LOCATION_CLAUSE_BOUNDARIES: RegExp[] = [
+  /\s+(?:dưới|duoi|trên|tren|từ|tu|tối đa|toi da|không quá|khong qua|khoảng|khoang|tầm|tam|giá|gia|<=|<|>=|>)\s+\d/i,
+  /\s+(?:giá rẻ|gia re|diện tích|dien tich|không nuôi|khong nuoi|không thú|khong thu)\b/i,
+  /\s+(?:có|co)\s+(?:máy|may|wifi|wi-fi|gác|gac|ban công|ban cong|tủ|tu|chỗ để xe|cho de xe|bãi|bai|điều hòa|dieu hoa|nội thất|noi that)/i,
+  /\s+(?:cho)\s+(?:\d+\s*(?:người|nguoi|bạn|ban|sinh viên|sv)|nuôi|nuoi)/i,
+  /\s+\d+(?:[.,]\d+)?\s*(?:tr|triệu|trieu|k|nghìn|nghin|ngàn|ngan|đ|d|đồng|dong|vnd|m2|m\u00b2|người|nguoi)\b/i,
+  /\s+(?:\d{1,3}(?:[.,]\d{3})+|\d{6,9})\b/i,
+];
+
+function clampReasonablePrice(value: number | null): number | null {
+  if (value === null || !Number.isFinite(value) || value < 0 || value > MAX_REASONABLE_PRICE) {
+    return null;
+  }
+  return value;
+}
+
+function parseUnitPriceToken(
   rawNumber: string,
   unitRaw?: string,
   shorthandDecimal?: string,
@@ -65,44 +89,55 @@ function parsePriceToken(
     return null;
   }
 
-  let value: number | null = null;
   if (unit === 'tr' || unit === 'trieu') {
     const combined = shorthandDecimal
       ? Number(`${rawNumber.replace(',', '.')}.${shorthandDecimal}`)
       : Number(rawNumber.replace(',', '.'));
-    value = Number.isFinite(combined) ? Math.round(combined * 1_000_000) : null;
-  } else if (unit === 'k' || unit === 'nghin' || unit === 'ngan') {
+    return clampReasonablePrice(Number.isFinite(combined) ? Math.round(combined * 1_000_000) : null);
+  }
+
+  if (unit === 'k' || unit === 'nghin' || unit === 'ngan') {
     if (shorthandDecimal) {
       return null;
     }
     const cleaned = rawNumber.replace(/[.,](?=\d{3}\b)/g, '').replace(',', '.');
     const parsed = Number(cleaned);
-    value = Number.isFinite(parsed) ? Math.round(parsed * 1_000) : null;
+    return clampReasonablePrice(Number.isFinite(parsed) ? Math.round(parsed * 1_000) : null);
   }
 
-  if (value === null || !Number.isFinite(value) || value < 0 || value > MAX_REASONABLE_PRICE) {
+  return null;
+}
+
+function parseFullVndToken(rawNumber: string): number | null {
+  const digitsOnly = rawNumber.replace(/[.,]/g, '');
+  const parsed = Number(digitsOnly);
+  if (!Number.isFinite(parsed) || parsed < 100_000) {
     return null;
   }
-  return value;
+  return clampReasonablePrice(Math.round(parsed));
 }
 
 function extractPriceRange(queryWithoutAreas: string): { minPrice: number; maxPrice: number } | null {
-  const match = PRICE_RANGE_REGEX.exec(queryWithoutAreas);
-  if (!match) {
-    return null;
+  const unitMatch = UNIT_PRICE_RANGE_REGEX.exec(queryWithoutAreas);
+  if (unitMatch) {
+    const leftUnit = unitMatch[2] || unitMatch[5];
+    const leftVal = parseUnitPriceToken(unitMatch[1], leftUnit, unitMatch[3]);
+    const rightVal = parseUnitPriceToken(unitMatch[4], unitMatch[5], unitMatch[6]);
+    if (leftVal !== null && rightVal !== null) {
+      return { minPrice: Math.min(leftVal, rightVal), maxPrice: Math.max(leftVal, rightVal) };
+    }
   }
 
-  const leftUnit = match[2] || match[5];
-  const leftVal = parsePriceToken(match[1], leftUnit, match[3]);
-  const rightVal = parsePriceToken(match[4], match[5], match[6]);
-  if (leftVal === null || rightVal === null) {
-    return null;
+  const vndMatch = VND_PRICE_RANGE_REGEX.exec(queryWithoutAreas);
+  if (vndMatch) {
+    const leftVal = parseFullVndToken(vndMatch[1]);
+    const rightVal = parseFullVndToken(vndMatch[2]);
+    if (leftVal !== null && rightVal !== null) {
+      return { minPrice: Math.min(leftVal, rightVal), maxPrice: Math.max(leftVal, rightVal) };
+    }
   }
 
-  return {
-    minPrice: Math.min(leftVal, rightVal),
-    maxPrice: Math.max(leftVal, rightVal),
-  };
+  return null;
 }
 
 function extractPrices(normalizedQuery: string): { minPrice: number | null; maxPrice: number | null } {
@@ -117,20 +152,35 @@ function extractPrices(normalizedQuery: string): { minPrice: number | null; maxP
   let maxPrice: number | null = null;
   let minPrice: number | null = null;
 
-  const maxMatch = PRICE_MAX_REGEX.exec(queryWithoutAreas);
-  if (maxMatch) {
-    maxPrice = parsePriceToken(maxMatch[1], maxMatch[2], maxMatch[3]);
+  const maxUnit = UNIT_PRICE_MAX_REGEX.exec(queryWithoutAreas);
+  if (maxUnit) {
+    maxPrice = parseUnitPriceToken(maxUnit[1], maxUnit[2], maxUnit[3]);
+  } else {
+    const maxVnd = VND_PRICE_MAX_REGEX.exec(queryWithoutAreas);
+    if (maxVnd) {
+      maxPrice = parseFullVndToken(maxVnd[1]);
+    }
   }
 
-  const minMatch = PRICE_MIN_REGEX.exec(queryWithoutAreas);
-  if (minMatch) {
-    minPrice = parsePriceToken(minMatch[1], minMatch[2], minMatch[3]);
+  const minUnit = UNIT_PRICE_MIN_REGEX.exec(queryWithoutAreas);
+  if (minUnit) {
+    minPrice = parseUnitPriceToken(minUnit[1], minUnit[2], minUnit[3]);
+  } else {
+    const minVnd = VND_PRICE_MIN_REGEX.exec(queryWithoutAreas);
+    if (minVnd) {
+      minPrice = parseFullVndToken(minVnd[1]);
+    }
   }
 
   if (minPrice === null && maxPrice === null) {
-    const standaloneMatch = PRICE_STANDALONE_REGEX.exec(queryWithoutAreas);
-    if (standaloneMatch) {
-      maxPrice = parsePriceToken(standaloneMatch[1], standaloneMatch[2], standaloneMatch[3]);
+    const standaloneUnit = UNIT_PRICE_STANDALONE_REGEX.exec(queryWithoutAreas);
+    if (standaloneUnit) {
+      maxPrice = parseUnitPriceToken(standaloneUnit[1], standaloneUnit[2], standaloneUnit[3]);
+    } else {
+      const standaloneVnd = VND_PRICE_STANDALONE_REGEX.exec(queryWithoutAreas);
+      if (standaloneVnd) {
+        maxPrice = parseFullVndToken(standaloneVnd[1]);
+      }
     }
   }
 
@@ -185,19 +235,33 @@ function extractAmenities(normalizedQuery: string, catalog: AmenityCatalogItem[]
   return Array.from(matched);
 }
 
-function extractLocationByPreposition(normalizedQuery: string): string | null {
-  const prepRegex = /\b(?:khu vuc|gan|tai|o)\s+/gi;
+function trimLocationClause(clause: string): string {
+  let cutIndex = clause.length;
+  for (const boundary of LOCATION_CLAUSE_BOUNDARIES) {
+    const match = boundary.exec(clause);
+    if (match && match.index < cutIndex) {
+      cutIndex = match.index;
+    }
+  }
+  return clause.slice(0, cutIndex).trim();
+}
+
+function extractLocationByPreposition(originalQuery: string): string | null {
+  const cleanedOriginal = originalQuery
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const prepRegex = /(?:^|[\s,.;!?])(?:khu vực|khu vuc|gần|gan|tại|tai|ở|o)\s+/gi;
   let match: RegExpExecArray | null;
 
-  while ((match = prepRegex.exec(normalizedQuery)) !== null) {
-    const tail = normalizedQuery.slice(match.index + match[0].length);
+  while ((match = prepRegex.exec(cleanedOriginal)) !== null) {
+    const tail = cleanedOriginal.slice(match.index + match[0].length);
     const clause = tail.split(/[,.;!?]/)[0]?.trim() ?? '';
-    if (!clause || INVALID_LOCATION_START_REGEX.test(clause)) {
+    if (!clause || INVALID_LOCATION_START_REGEX.test(normalizeVietnameseText(clause))) {
       continue;
     }
 
-    const stopMatch = LOCATION_STOP_WORDS_REGEX.exec(clause);
-    const rawLocation = (stopMatch ? clause.slice(0, stopMatch.index) : clause).trim();
+    const rawLocation = trimLocationClause(clause);
     const sanitized = sanitizeLocationKeyword(rawLocation);
     if (sanitized && sanitized.length >= 2) {
       return sanitized;
@@ -207,7 +271,7 @@ function extractLocationByPreposition(normalizedQuery: string): string | null {
   return null;
 }
 
-function extractLocationKeyword(normalizedQuery: string): string | null {
+function extractLocationKeyword(originalQuery: string, normalizedQuery: string): string | null {
   for (const entry of KNOWN_LOCATION_PATTERNS) {
     const match = entry.pattern.exec(normalizedQuery);
     if (match) {
@@ -220,7 +284,7 @@ function extractLocationKeyword(normalizedQuery: string): string | null {
     }
   }
 
-  return extractLocationByPreposition(normalizedQuery);
+  return extractLocationByPreposition(originalQuery);
 }
 
 /**
@@ -236,7 +300,7 @@ export function parseRoomSearchFallback(
   const minArea = extractMinArea(normalizedQuery);
   const capacity = extractCapacity(normalizedQuery);
   const amenities = extractAmenities(normalizedQuery, catalog);
-  const locationKeyword = extractLocationKeyword(normalizedQuery);
+  const locationKeyword = extractLocationKeyword(boundedQuery, normalizedQuery);
   const petFriendlyHint =
     PET_POSITIVE_REGEX.test(normalizedQuery) && !PET_NEGATIVE_REGEX.test(normalizedQuery);
 

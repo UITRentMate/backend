@@ -236,10 +236,70 @@ describe('BE-P5-06 parseRoomSearchFallback (Deterministic Vietnamese Regex/Keywo
       'Tim phong o Binh Duong duoi 3tr',
       SAMPLE_AMENITIES,
     );
-    assert.equal(unaccented.locationKeyword, 'binh duong');
+    assert.equal(unaccented.locationKeyword, 'Binh Duong');
     assert.equal(unaccented.maxPrice, 3_000_000);
 
     const hugePrice = parseRoomSearchFallback(`Phòng dưới ${'9'.repeat(50)}tr`, SAMPLE_AMENITIES);
     assert.equal(hugePrice.maxPrice, null);
+  });
+
+  it('giữ nguyên dấu tiếng Việt cho địa danh ngoài danh mục và không cắt nhầm Chợ / Ngã Tư / Gia Định / Cô Giang', () => {
+    assert.equal(
+      parseRoomSearchFallback('Tìm phòng gần Võ Văn Ngân dưới 3tr5', SAMPLE_AMENITIES).locationKeyword,
+      'Võ Văn Ngân',
+    );
+    assert.equal(
+      parseRoomSearchFallback('Tìm phòng ở Bình Dương dưới 3tr', SAMPLE_AMENITIES).locationKeyword,
+      'Bình Dương',
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng gần ĐH Bách Khoa có máy lạnh', SAMPLE_AMENITIES).locationKeyword,
+      'ĐH Bách Khoa',
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng gần Chợ Bến Thành dưới 4tr', SAMPLE_AMENITIES).locationKeyword,
+      'Chợ Bến Thành',
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng gần Ngã Tư Hàng Xanh cho 2 người', SAMPLE_AMENITIES).locationKeyword,
+      'Ngã Tư Hàng Xanh',
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng ở Gia Định giá 3.500.000đ', SAMPLE_AMENITIES).locationKeyword,
+      'Gia Định',
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng tại Cô Giang có wifi', SAMPLE_AMENITIES).locationKeyword,
+      'Cô Giang',
+    );
+  });
+
+  it('nhận diện đầy đủ số tiền VNĐ (3.500.000, 3.500.000đ, 3,500,000 vnd, 3500000) và 3tr500', () => {
+    assert.equal(
+      parseRoomSearchFallback('Tìm phòng dưới 3.500.000 ở Thủ Đức', SAMPLE_AMENITIES).maxPrice,
+      3_500_000,
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng giá 3.500.000đ tại Bình Thạnh', SAMPLE_AMENITIES).maxPrice,
+      3_500_000,
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng 3,500,000 vnd có máy lạnh', SAMPLE_AMENITIES).maxPrice,
+      3_500_000,
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng 3500000 ở Quận 7', SAMPLE_AMENITIES).maxPrice,
+      3_500_000,
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng dưới 3tr500 có wifi', SAMPLE_AMENITIES).maxPrice,
+      3_500_000,
+    );
+    const vndRange = parseRoomSearchFallback(
+      'Phòng 2.500.000 - 3.500.000đ tại Thủ Đức',
+      SAMPLE_AMENITIES,
+    );
+    assert.equal(vndRange.minPrice, 2_500_000);
+    assert.equal(vndRange.maxPrice, 3_500_000);
   });
 });

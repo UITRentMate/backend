@@ -118,10 +118,22 @@ describe('POST /api/v1/ai/room-search — HTTP API, Soft Auth, Validation, Rate 
     assert.equal(res.body.matchType, 'EXACT');
   });
 
-  test('400 VALIDATION_ERROR khi query quá ngắn hoặc pageSize vượt quá 30', async () => {
+  test('400 VALIDATION_ERROR khi thiếu body, page=0, thừa trường (.strict) hoặc pageSize > 30', async () => {
+    const emptyBody = await postRoomSearch({});
+    assert.equal(emptyBody.status, 400);
+    assert.equal(emptyBody.body.code, 'VALIDATION_ERROR');
+
     const shortRes = await postRoomSearch({ query: 'ab' });
     assert.equal(shortRes.status, 400);
     assert.equal(shortRes.body.code, 'VALIDATION_ERROR');
+
+    const zeroPage = await postRoomSearch({ query: 'Tìm phòng Thủ Đức', page: 0 });
+    assert.equal(zeroPage.status, 400);
+    assert.equal(zeroPage.body.code, 'VALIDATION_ERROR');
+
+    const extraField = await postRoomSearch({ query: 'Tìm phòng Thủ Đức', extra: true });
+    assert.equal(extraField.status, 400);
+    assert.equal(extraField.body.code, 'VALIDATION_ERROR');
 
     const badPageSize = await postRoomSearch({
       query: 'Tìm phòng Thủ Đức',

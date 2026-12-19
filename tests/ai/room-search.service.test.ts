@@ -282,9 +282,11 @@ describe('BE-P5-06 RoomSearchService', () => {
     assert.equal(capturedQueries[1].maxPrice, 3_600_000);
     // Bậc 2a giữ locationKeyword
     assert.equal(capturedQueries[2].locationKeyword, 'Thủ Đức');
-    // Bậc 2b giữ giá nới bỏ locationKeyword
+    // Bậc 2b giữ giá nới bỏ locationKeyword và mô tả đủ cả minPrice & maxPrice
     assert.equal(capturedQueries[3].locationKeyword, undefined);
+    assert.equal(capturedQueries[3].minPrice, 1_600_000);
     assert.equal(capturedQueries[3].maxPrice, 3_600_000);
+    assert.match(result.rooms[0].matchExplanation, /từ 1,6 triệu đến 3,6 triệu/);
   });
 
   it('fallback sang DEGRADED khi Gemini trả JSON sai khóa schema ({ budget, district })', async () => {
@@ -314,7 +316,39 @@ describe('BE-P5-06 RoomSearchService', () => {
     assert.equal(result.parsedCriteria.maxPrice, 3_500_000);
   });
 
-  it('buildAiRoomSearchWhere luôn áp dụng PUBLIC_ROOM_VISIBILITY_WHERE và lọc mềm petFriendlyHint', () => {
+  it('hỗ trợ phân trang page > 1 và page > totalPages khi totalItems > 0 mà không nhảy sang SIMILAR', async () => {
+    let repoCalls = 0;
+    const mockAi = createMockAiClient({
+      async generateJson() {
+        return { locationKeyword: 'Thủ Đức', maxPrice: 3_500_000 };
+      },
+    });
+    const mockRepo: RoomSearchRepository = {
+      async findAllAmenities() {
+        return CATALOG;
+      },
+      async searchPublicRooms() {
+        repoCalls += 1;
+        return { records: [], totalItems: 2 };
+      },
+    };
+
+    const service = new RoomSearchService({ aiClient: mockAi, repository: mockRepo });
+    const result = await service.search({
+      query: 'Phòng Thủ Đức dưới 3tr5',
+      page: 3,
+      pageSize: 10,
+    });
+
+    assert.equal(result.matchType, 'EXACT');
+    assert.deepEqual(result.rooms, []);
+    assert.equal(result.pagination.page, 3);
+    assert.equal(result.pagination.totalItems, 2);
+    assert.equal(result.pagination.totalPages, 1);
+    assert.equal(repoCalls, 1);
+  });
+
+  it('buildAiRoomSearchWhere luôn áp dụng PUBLIC_ROOM_VISIBILITY_WHERE (không lồng trùng) và lọc mềm petFriendlyHint mở rộng', () => {
     const whereWithPet = buildAiRoomSearchWhere({
       locationKeyword: 'Thủ Đức',
       maxPrice: 3_500_000,
@@ -322,9 +356,12 @@ describe('BE-P5-06 RoomSearchService', () => {
     });
 
     assert.ok(Array.isArray(whereWithPet.AND));
-    assert.equal(whereWithPet.AND.length, 3);
-    assert.equal((whereWithPet.AND[0] as any).occupancyStatus, 'VACANT');
-    assert.equal((whereWithPet.AND[0] as any).adminLocked, false);
+    assert.equal(whereWithPet.AND.length, 2);
+    const baseAnd = (whereWithPet.AND[0] as any).AND;
+    assert.equal(baseAnd[0].occupancyStatus, 'VACANT');
+    assert.equal(baseAnd[0].adminLocked, false);
+    const petClauses = (whereWithPet.AND[1] as any).property.OR[1].AND;
+    assert.ok(petClauses.length >= 10);
 
     const whereNoPet = buildAiRoomSearchWhere({
       locationKeyword: 'Thủ Đức',

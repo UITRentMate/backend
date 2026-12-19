@@ -234,10 +234,20 @@ function buildTraditionalFilterLinks(criteria: ParsedRoomCriteria): SuggestedLin
   ];
 }
 
+function sanitizeAmenityPromptName(name: string): string {
+  return name.replace(/[\r\n<>`]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function buildExtractionPrompt(query: string, catalog: AmenityCatalogItem[]): string {
   const sanitizedQuery = sanitizePiiText(query);
+  const safeAmenityNames = catalog
+    .slice(0, 100)
+    .map((item) => sanitizeAmenityPromptName(item.name))
+    .filter(Boolean);
   const amenityList =
-    catalog.length > 0 ? catalog.map((item) => `- ${item.name}`).join('\n') : '(Chưa có tiện ích)';
+    safeAmenityNames.length > 0
+      ? safeAmenityNames.map((name) => `- ${name}`).join('\n')
+      : '(Chưa có tiện ích)';
 
   return [
     'Danh sách tên tiện ích hợp lệ trong hệ thống RentMate (chỉ được chọn trong danh sách này):',
@@ -292,9 +302,11 @@ function buildRelaxationCandidates(criteria: ParsedRoomCriteria): RelaxationCand
   // Bậc 2b: Giữ tầm giá đã nới, mở rộng sang khu vực khác
   if (relaxedMaxPrice !== null || relaxedMinPrice !== null) {
     const priceLabel =
-      relaxedMaxPrice !== null
-        ? `dưới ${formatVndMillion(relaxedMaxPrice)}`
-        : `từ ${formatVndMillion(relaxedMinPrice!)}`;
+      relaxedMinPrice !== null && relaxedMaxPrice !== null
+        ? `từ ${formatVndMillion(relaxedMinPrice)} đến ${formatVndMillion(relaxedMaxPrice)}`
+        : relaxedMaxPrice !== null
+          ? `dưới ${formatVndMillion(relaxedMaxPrice)}`
+          : `từ ${formatVndMillion(relaxedMinPrice!)}`;
     candidates.push({
       criteria: { minPrice: relaxedMinPrice, maxPrice: relaxedMaxPrice },
       reason: `trong tầm giá nới ${priceLabel} ở các khu vực khác`,

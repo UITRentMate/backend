@@ -1,12 +1,13 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../infrastructure/database/prisma';
 import {
-  PUBLIC_ROOM_VISIBILITY_WHERE,
   ROOM_CARD_SELECT,
   RoomRepository,
   type PrismaRoomCardRecord,
 } from '../rooms/room.repository';
 import type { AmenityCatalogItem } from './room-search.types';
+
+export const MAX_PROMPT_AMENITIES = 100;
 
 export interface RoomSearchRepositoryCriteria {
   locationKeyword?: string | null;
@@ -31,16 +32,28 @@ export interface RoomSearchRepository {
   ): Promise<RoomSearchRepositoryPageResult>;
 }
 
-const PET_FORBIDDEN_PHRASES = [
+export const PET_FORBIDDEN_PHRASES = [
   'không thú cưng',
+  'khong thu cung',
   'cấm thú cưng',
+  'cam thu cung',
   'không nuôi thú cưng',
+  'khong nuoi thu cung',
+  'không cho nuôi thú cưng',
+  'khong cho nuoi thu cung',
+  'cấm nuôi thú cưng',
+  'cam nuoi thu cung',
   'không nuôi chó mèo',
+  'khong nuoi cho meo',
+  'không cho nuôi chó mèo',
+  'khong cho nuoi cho meo',
   'no pets',
+  'no pet',
 ] as const;
 
 /**
- * Xây dựng Prisma RoomWhereInput luôn khóa chặt 6 điều kiện công khai PUBLIC_ROOM_VISIBILITY_WHERE (BR-05).
+ * Xây dựng Prisma RoomWhereInput luôn khóa chặt 6 điều kiện công khai PUBLIC_ROOM_VISIBILITY_WHERE (BR-05)
+ * thông qua RoomRepository.buildSearchWhere (không lồng trùng PUBLIC_ROOM_VISIBILITY_WHERE).
  */
 export function buildAiRoomSearchWhere(
   criteria: RoomSearchRepositoryCriteria,
@@ -77,7 +90,7 @@ export function buildAiRoomSearchWhere(
   };
 
   return {
-    AND: [PUBLIC_ROOM_VISIBILITY_WHERE, baseWhere, petSoftFilter],
+    AND: [baseWhere, petSoftFilter],
   };
 }
 
@@ -91,6 +104,7 @@ export class PrismaRoomSearchRepository implements RoomSearchRepository {
       orderBy: {
         name: 'asc',
       },
+      take: MAX_PROMPT_AMENITIES,
     });
   }
 
