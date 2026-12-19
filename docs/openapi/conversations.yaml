@@ -1,0 +1,710 @@
+openapi: 3.1.0
+info:
+  title: RentMate Conversations REST API (API-15)
+  version: 1.0.0
+  description: |
+    Đặc tả OpenAPI 3.1 cho phân hệ Kênh Trò chuyện nội bộ (BE-P5-04 / Issue #110).
+    Hỗ trợ mở/lấy hội thoại theo ngữ cảnh hợp lệ (chống spam), lịch sử tin nhắn,
+    đính kèm 1 ảnh (JPEG/PNG/WEBP ≤ 5MB), đánh dấu đã đọc, khóa chỉ đọc khi ngữ cảnh đóng
+    và xóa vĩnh viễn hội thoại đã khóa.
+servers:
+  - url: /
+    description: API Server
+security:
+  - BearerAuth: []
+tags:
+  - name: Conversations
+    description: Quản lý kênh trò chuyện nội bộ giữa các bên có ngữ cảnh hợp lệ
+
+paths:
+  /api/v1/conversations:
+    get:
+      tags: [Conversations]
+      summary: Danh sách hội thoại của người dùng hiện tại
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ConversationCategory'
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 120
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Danh sách hội thoại kèm tổng số chưa đọc và đếm theo danh mục
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ConversationListData'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AccountLocked'
+    post:
+      tags: [Conversations]
+      summary: Tạo mới hoặc lấy hội thoại có sẵn theo ngữ cảnh hợp lệ
+      description: |
+        Backend tự suy danh sách người tham gia từ `(relatedType, relatedId)`.
+        Không chấp nhận truyền `participantIds` tùy ý.
+        Trả về `201 Created` nếu tạo mới, `200 OK` nếu hội thoại đã tồn tại (`uq_conversations_related_context`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenConversationRequest'
+      responses:
+        '200':
+          description: Hội thoại đã tồn tại (idempotent)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ConversationSummary'
+        '201':
+          description: Đã tạo hội thoại mới
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ConversationSummary'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AccountLocked'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: Trạng thái ngữ cảnh chưa đủ điều kiện mở hội thoại (`CONVERSATION_CONTEXT_NOT_ELIGIBLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /api/v1/conversations/{conversationId}:
+    get:
+      tags: [Conversations]
+      summary: Chi tiết hội thoại kèm metadata và lịch sử tin nhắn
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/BeforeCursor'
+        - $ref: '#/components/parameters/MessageLimit'
+        - $ref: '#/components/parameters/MessageDirection'
+        - $ref: '#/components/parameters/HasAttachment'
+      responses:
+        '200':
+          description: Chi tiết hội thoại và lịch sử tin nhắn
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ConversationDetail'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AccountLocked'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Conversations]
+      summary: Xóa vĩnh viễn hội thoại đã bị khóa
+      description: |
+        Chỉ cho phép khi `isLocked === true` (ngữ cảnh đã kết thúc/hủy/từ chối/giải tán).
+        Nếu hội thoại vẫn đang hoạt động trả về `409 CONVERSATION_STILL_ACTIVE`.
+        Xóa bản ghi `Conversation` (cascade xóa `ConversationParticipant` và `Message`) và dọn ảnh Cloudinary best-effort.
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Đã xóa vĩnh viễn cuộc trò chuyện
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/DeleteConversationData'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AccountLocked'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Hội thoại vẫn đang hoạt động (`CONVERSATION_STILL_ACTIVE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /api/v1/conversations/{conversationId}/messages:
+    get:
+      tags: [Conversations]
+      summary: Phân trang lịch sử tin nhắn của hội thoại
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/BeforeCursor'
+        - $ref: '#/components/parameters/MessageLimit'
+        - $ref: '#/components/parameters/MessageDirection'
+        - $ref: '#/components/parameters/HasAttachment'
+      responses:
+        '200':
+          description: Lịch sử tin nhắn (mới nhất trước)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/MessageHistoryData'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AccountLocked'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Conversations]
+      summary: Gửi tin nhắn văn bản hoặc kèm 1 ảnh đính kèm
+      description: |
+        Hỗ trợ `application/json` (chỉ text) hoặc `multipart/form-data` (`content`/`text` + `file` tùy chọn JPEG/PNG/WEBP ≤ 5MB).
+        Bắt buộc có ít nhất văn bản không rỗng (≤ 2000 ký tự) hoặc 1 ảnh.
+        Từ chối `409 CONVERSATION_LOCKED` nếu hội thoại đã bị khóa.
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageJsonRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SendMessageMultipartRequest'
+      responses:
+        '201':
+          description: Đã gửi tin nhắn thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AccountLocked'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Hội thoại đã bị khóa chỉ đọc (`CONVERSATION_LOCKED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '413':
+          description: Ảnh vượt quá 5MB (`FILE_TOO_LARGE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '415':
+          description: Định dạng ảnh không được hỗ trợ (`UNSUPPORTED_MEDIA_TYPE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '502':
+          description: Lỗi tải ảnh lên Cloudinary (`CLOUDINARY_UPLOAD_FAILED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /api/v1/conversations/{conversationId}/read:
+    patch:
+      tags: [Conversations]
+      summary: Đánh dấu đã đọc toàn bộ tin nhắn trong hội thoại
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Cập nhật `lastReadAt = now()` và reset `unreadCount = 0`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/MarkReadData'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AccountLocked'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ConversationId:
+      name: conversationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    BeforeCursor:
+      name: before
+      in: query
+      required: false
+      description: UUID tin nhắn hoặc chuỗi ISO datetime để lấy các tin cũ hơn
+      schema:
+        type: string
+    MessageLimit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 30
+    MessageDirection:
+      name: direction
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [incoming, outgoing]
+    HasAttachment:
+      name: attachment
+      in: query
+      required: false
+      schema:
+        type: boolean
+
+  responses:
+    ValidationError:
+      description: Dữ liệu đầu vào không hợp lệ (`VALIDATION_ERROR` / `INVALID_FILE_UPLOAD`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    Unauthorized:
+      description: Thiếu hoặc sai access token (`UNAUTHORIZED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    AccountLocked:
+      description: Tài khoản bị khóa hoặc chưa kích hoạt (`ACCOUNT_LOCKED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    NotFound:
+      description: Không tìm thấy tài nguyên hoặc ngoài phạm vi sở hữu (`NOT_FOUND`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+
+  schemas:
+    ConversationCategory:
+      type: string
+      enum: [ROOM_TOUR, ROOM_RENTAL, ROOMMATE]
+
+    ConversationRelatedType:
+      type: string
+      enum:
+        - VIEWING_APPOINTMENT
+        - RENTAL_REQUEST
+        - CONTRACT
+        - REPAIR_TICKET
+        - ROOMMATE_CONNECTION
+        - ROOMMATE_GROUP
+
+    OpenConversationRequest:
+      type: object
+      additionalProperties: false
+      required: [relatedType, relatedId]
+      properties:
+        relatedType:
+          $ref: '#/components/schemas/ConversationRelatedType'
+        relatedId:
+          type: string
+          format: uuid
+
+    SendMessageJsonRequest:
+      type: object
+      properties:
+        content:
+          type: string
+          maxLength: 2000
+        text:
+          type: string
+          maxLength: 2000
+
+    SendMessageMultipartRequest:
+      type: object
+      properties:
+        content:
+          type: string
+          maxLength: 2000
+        text:
+          type: string
+          maxLength: 2000
+        file:
+          type: string
+          format: binary
+
+    ParticipantSummary:
+      type: object
+      required: [userId, fullName, role, avatarUrl, lastReadAt]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        role:
+          type: string
+        avatarUrl:
+          type: [string, 'null']
+        lastReadAt:
+          type: [string, 'null']
+          format: date-time
+
+    ConversationMetadata:
+      type: object
+      required: [roomId, roomCode, propertyName, roommateGroupId, roommateGroupName, relatedStatus]
+      properties:
+        roomId:
+          type: [string, 'null']
+          format: uuid
+        roomCode:
+          type: [string, 'null']
+        propertyName:
+          type: [string, 'null']
+        roommateGroupId:
+          type: [string, 'null']
+          format: uuid
+        roommateGroupName:
+          type: [string, 'null']
+        relatedStatus:
+          type: [string, 'null']
+
+    ConversationSummary:
+      type: object
+      required:
+        - id
+        - category
+        - relatedType
+        - relatedId
+        - roomId
+        - roommateGroupId
+        - title
+        - lastMessagePreview
+        - lastMessageAt
+        - unreadCount
+        - isLocked
+        - canSend
+        - canDelete
+        - lockReason
+        - participants
+        - metadata
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        category:
+          $ref: '#/components/schemas/ConversationCategory'
+        relatedType:
+          $ref: '#/components/schemas/ConversationRelatedType'
+        relatedId:
+          type: string
+          format: uuid
+        roomId:
+          type: [string, 'null']
+          format: uuid
+        roommateGroupId:
+          type: [string, 'null']
+          format: uuid
+        title:
+          type: [string, 'null']
+        lastMessagePreview:
+          type: [string, 'null']
+        lastMessageAt:
+          type: [string, 'null']
+          format: date-time
+        unreadCount:
+          type: integer
+          minimum: 0
+        isLocked:
+          type: boolean
+        canSend:
+          type: boolean
+        canDelete:
+          type: boolean
+        lockReason:
+          type: [string, 'null']
+        participants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParticipantSummary'
+        metadata:
+          $ref: '#/components/schemas/ConversationMetadata'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    MessageAttachment:
+      type: object
+      required: [url, name]
+      properties:
+        url:
+          type: string
+          format: uri
+        name:
+          type: [string, 'null']
+
+    Message:
+      type: object
+      required:
+        - id
+        - conversationId
+        - senderId
+        - senderName
+        - senderAvatarUrl
+        - content
+        - direction
+        - attachment
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        conversationId:
+          type: string
+          format: uuid
+        senderId:
+          type: string
+          format: uuid
+        senderName:
+          type: string
+        senderAvatarUrl:
+          type: [string, 'null']
+        content:
+          type: string
+        direction:
+          type: string
+          enum: [incoming, outgoing]
+        attachment:
+          oneOf:
+            - $ref: '#/components/schemas/MessageAttachment'
+            - type: 'null'
+        createdAt:
+          type: string
+          format: date-time
+
+    ConversationDetail:
+      allOf:
+        - $ref: '#/components/schemas/ConversationSummary'
+        - type: object
+          required: [messages, nextBefore, hasMore]
+          properties:
+            messages:
+              type: array
+              items:
+                $ref: '#/components/schemas/Message'
+            nextBefore:
+              type: [string, 'null']
+            hasMore:
+              type: boolean
+
+    CategoryCounts:
+      type: object
+      required: [ROOM_TOUR, ROOM_RENTAL, ROOMMATE]
+      properties:
+        ROOM_TOUR:
+          type: integer
+          minimum: 0
+        ROOM_RENTAL:
+          type: integer
+          minimum: 0
+        ROOMMATE:
+          type: integer
+          minimum: 0
+
+    Pagination:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+        totalPages:
+          type: integer
+
+    ConversationListData:
+      type: object
+      required: [items, totalUnreadCount, categoryCounts, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConversationSummary'
+        totalUnreadCount:
+          type: integer
+          minimum: 0
+        categoryCounts:
+          $ref: '#/components/schemas/CategoryCounts'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    MessageHistoryData:
+      type: object
+      required: [items, nextBefore, hasMore]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        nextBefore:
+          type: [string, 'null']
+        hasMore:
+          type: boolean
+
+    MarkReadData:
+      type: object
+      required: [conversationId, lastReadAt, unreadCount]
+      properties:
+        conversationId:
+          type: string
+          format: uuid
+        lastReadAt:
+          type: string
+          format: date-time
+        unreadCount:
+          type: integer
+          const: 0
+
+    DeleteConversationData:
+      type: object
+      required: [conversationId, deleted]
+      properties:
+        conversationId:
+          type: string
+          format: uuid
+        deleted:
+          type: boolean
+          const: true
+
+    ApiErrorResponse:
+      type: object
+      required: [success, code, message, traceId]
+      properties:
+        success:
+          type: boolean
+          const: false
+        code:
+          type: string
+        message:
+          type: string
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        traceId:
+          type: string
