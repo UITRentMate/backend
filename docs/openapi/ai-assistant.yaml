@@ -38,8 +38,8 @@ servers:
 tags:
   - name: AI Assistant
     description: Chatbot trợ lý AI tra cứu dữ liệu nội bộ read-only theo vai trò (UC-33 / AI-02 / BE-P5-08).
-  - name: AI Room Search (Reserved - BE-P5-06)
-    description: "Khung mở rộng cho tìm phòng bằng ngôn ngữ tự nhiên (AI-01 / Issue #112); dùng chung components AiStatus, ApiErrorResponse và RateLimited (429)."
+  - name: AI Room Search
+    description: Tìm phòng bằng ngôn ngữ tự nhiên AI NLP (UC-34 / AI-01 / BE-P5-06 / Issue #112); dùng chung components AiStatus, SuggestedLink, ApiErrorResponse và RateLimited (429).
   - name: AI Roommate Match
     description: Giải thích kết quả ghép đôi ở ghép bằng Gemini AI (UC-35 / MATCH-10 / BE-P5-07 / Issue #113); chỉ dùng dữ liệu ẩn danh và điểm từ backend, dùng chung AiStatus, ApiErrorResponse và RateLimited (429).
 
@@ -138,6 +138,171 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/ForbiddenOrLocked'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/ai/room-search:
+    post:
+      tags:
+        - AI Room Search
+      summary: Tìm phòng bằng ngôn ngữ tự nhiên AI NLP (AI-01 / UC-34)
+      description: |
+        Phân tích câu mô tả nhu cầu tìm phòng tiếng Việt tự nhiên (`3..300` ký tự) bằng Gemini AI để trích xuất
+        bộ tiêu chí JSON (`parsedCriteria`), sau đó truy vấn dữ liệu thật trên `PUBLIC_ROOM_VISIBILITY_WHERE`
+        (đủ 6 điều kiện công khai `BR-05`).
+        - Hỗ trợ cả khách (guest) lẫn người dùng đã đăng nhập (`optionalAuth` mềm — token hợp lệ sẽ rate-limit theo `user:<id>`, không có hoặc token lỗi sẽ rate-limit theo `ip:<ip>`).
+        - Khi không có phòng khớp 100% (`EXACT`), hệ thống tự động nới lỏng tiêu chí theo 3 bậc (tối đa `6` phòng `SIMILAR`) kèm `suggestedAdjustments`.
+        - Khi Gemini AI lỗi/timeout/`429`/invalid JSON (`BR-20`), API không trả `500` mà tự chuyển sang bộ phân tích dự phòng deterministic (Regex/Keyword) và trả `200 OK` với `aiStatus: "DEGRADED"`, `fallbackUsed: true`, kèm `fallbackNotice` và `suggestedLinks`.
+      operationId: aiRoomSearch
+      security:
+        - {}
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiRoomSearchRequest'
+            examples:
+              naturalVietnameseQuery:
+                summary: Câu tìm phòng tiếng Việt tự nhiên
+                value:
+                  query: "Tìm phòng gần Thủ Đức dưới 3tr5 có máy lạnh cho 2 người"
+                  page: 1
+                  pageSize: 10
+      responses:
+        '200':
+          description: Kết quả tìm phòng (`EXACT`, `SIMILAR`, `NONE`) hoặc fallback graceful degradation khi AI gián đoạn
+          headers:
+            Cache-Control:
+              description: Ngăn cache phản hồi động
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiRoomSearchResponse'
+              examples:
+                exactMatch:
+                  summary: Khớp toàn bộ tiêu chí (EXACT)
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    matchType: "EXACT"
+                    parsedCriteria:
+                      minPrice: null
+                      maxPrice: 3500000
+                      minArea: null
+                      capacity: 2
+                      locationKeyword: "Thủ Đức"
+                      amenities:
+                        - "Máy lạnh"
+                      petFriendlyHint: false
+                    rooms:
+                      - roomId: "550e8400-e29b-41d4-a716-446655440001"
+                        roomCode: "P101"
+                        title: "Nhà trọ Ánh Dương - Phòng P101"
+                        monthlyRent: 3200000
+                        areaM2: 22
+                        maxOccupants: 2
+                        occupancyStatus: "VACANT"
+                        coverImageUrl: "https://res.cloudinary.com/demo/room101.jpg"
+                        address: "123 Võ Văn Ngân, Thủ Đức, TP.HCM"
+                        propertyId: "550e8400-e29b-41d4-a716-446655440010"
+                        propertyName: "Nhà trọ Ánh Dương"
+                        amenities:
+                          - "Máy lạnh"
+                          - "Wi-Fi"
+                        matchExplanation: "Trong tầm giá dưới 3,5 triệu tại Thủ Đức, đủ cho 2 người, có Máy lạnh"
+                    pagination:
+                      page: 1
+                      pageSize: 10
+                      totalItems: 1
+                      totalPages: 1
+                    suggestedAdjustments: []
+                    suggestedLinks:
+                      - label: "Mở bộ lọc phòng truyền thống"
+                        path: "/rooms?keyword=Th%E1%BB%A7+%C4%90%E1%BB%A9c&maxPrice=3500000&capacity=2"
+                similarMatch:
+                  summary: Không có phòng khớp 100%, gợi ý phòng tương đồng (SIMILAR)
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    matchType: "SIMILAR"
+                    parsedCriteria:
+                      minPrice: null
+                      maxPrice: 3000000
+                      minArea: 25
+                      capacity: 2
+                      locationKeyword: "Thủ Đức"
+                      amenities:
+                        - "Máy lạnh"
+                      petFriendlyHint: false
+                    rooms:
+                      - roomId: "550e8400-e29b-41d4-a716-446655440002"
+                        roomCode: "P204"
+                        title: "Khu trọ Xanh - Phòng P204"
+                        monthlyRent: 3400000
+                        areaM2: 20
+                        maxOccupants: 2
+                        occupancyStatus: "VACANT"
+                        coverImageUrl: null
+                        address: "45 Linh Trung, Thủ Đức, TP.HCM"
+                        propertyId: "550e8400-e29b-41d4-a716-446655440020"
+                        propertyName: "Khu trọ Xanh"
+                        amenities:
+                          - "Wi-Fi"
+                        matchExplanation: "Gợi ý tương đồng gần khu vực Thủ Đức, mức giá nới lên dưới 3,6 triệu"
+                    pagination:
+                      page: 1
+                      pageSize: 6
+                      totalItems: 1
+                      totalPages: 1
+                    suggestedAdjustments:
+                      - "Tăng ngân sách tối đa thêm khoảng 20% (lên 3.600.000đ)"
+                      - "Giảm bớt yêu cầu diện tích hoặc tiện ích không bắt buộc"
+                    suggestedLinks:
+                      - label: "Mở bộ lọc phòng truyền thống"
+                        path: "/rooms?keyword=Th%E1%BB%A7+%C4%90%E1%BB%A9c&maxPrice=3000000&minArea=25&capacity=2"
+                degradedFallback:
+                  summary: Gemini AI tạm gián đoạn, chuyển sang phân tích từ khóa dự phòng (DEGRADED)
+                  value:
+                    aiStatus: "DEGRADED"
+                    fallbackUsed: true
+                    fallbackNotice: "Dịch vụ phân tích AI đang tạm gián đoạn. Hệ thống đã chuyển sang tìm kiếm theo từ khóa và bạn có thể tinh chỉnh thêm bằng bộ lọc phòng truyền thống."
+                    matchType: "NONE"
+                    parsedCriteria:
+                      minPrice: null
+                      maxPrice: 3500000
+                      minArea: null
+                      capacity: 2
+                      locationKeyword: "Thủ Đức"
+                      amenities:
+                        - "Máy lạnh"
+                      petFriendlyHint: false
+                    rooms: []
+                    pagination:
+                      page: 1
+                      pageSize: 10
+                      totalItems: 0
+                      totalPages: 0
+                    suggestedAdjustments:
+                      - "Tăng ngân sách tối đa thêm khoảng 20% (lên 4.200.000đ)"
+                    suggestedLinks:
+                      - label: "Mở bộ lọc phòng truyền thống"
+                        path: "/rooms?keyword=Th%E1%BB%A7+%C4%90%E1%BB%A9c&maxPrice=3500000&capacity=2"
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -404,6 +569,207 @@ components:
           items:
             $ref: '#/components/schemas/SuggestedLink'
           description: Danh sách đường dẫn gợi ý theo vai trò (chỉ xuất hiện khi `aiStatus = "DEGRADED"`).
+
+    AiRoomSearchRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - query
+      properties:
+        query:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: Câu mô tả nhu cầu tìm phòng bằng ngôn ngữ tự nhiên (đã trim, 3..300 ký tự).
+        page:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 1
+          description: Trang kết quả hiện tại (mặc định 1, tối đa 1000).
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 10
+          description: Số phòng mỗi trang (mặc định 10, tối đa 30).
+
+    AiRoomSearchMatchType:
+      type: string
+      enum:
+        - EXACT
+        - SIMILAR
+        - NONE
+      description: "`EXACT` khi có phòng khớp đủ tiêu chí, `SIMILAR` khi nới lỏng tiêu chí gợi ý tối đa 6 phòng tương đồng, `NONE` khi không tìm thấy phòng phù hợp kể cả sau nới lỏng."
+
+    AiParsedRoomCriteria:
+      type: object
+      additionalProperties: false
+      required:
+        - minPrice
+        - maxPrice
+        - minArea
+        - capacity
+        - locationKeyword
+        - amenities
+        - petFriendlyHint
+      properties:
+        minPrice:
+          type:
+            - number
+            - "null"
+          minimum: 0
+          description: Giá thuê tối thiểu (VNĐ/tháng) đã được sanitize.
+        maxPrice:
+          type:
+            - number
+            - "null"
+          minimum: 0
+          description: Giá thuê tối đa (VNĐ/tháng) đã được sanitize.
+        minArea:
+          type:
+            - number
+            - "null"
+          minimum: 0
+          description: Diện tích tối thiểu (m²).
+        capacity:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+          maximum: 50
+          description: Số người ở tối thiểu phòng cần đáp ứng (`maxOccupants >= capacity`).
+        locationKeyword:
+          type:
+            - string
+            - "null"
+          maxLength: 100
+          description: Từ khóa khu vực/địa chỉ trích xuất được.
+        amenities:
+          type: array
+          items:
+            type: string
+          description: Danh sách tên tiện ích chuẩn đã đối chiếu với bảng `amenities` trong DB.
+        petFriendlyHint:
+          type: boolean
+          description: "`true` khi người dùng có nhu cầu nuôi thú cưng."
+
+    AiRoomSearchItem:
+      type: object
+      additionalProperties: false
+      required:
+        - roomId
+        - roomCode
+        - title
+        - monthlyRent
+        - areaM2
+        - maxOccupants
+        - occupancyStatus
+        - coverImageUrl
+        - address
+        - propertyId
+        - propertyName
+        - amenities
+        - matchExplanation
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        roomCode:
+          type: string
+        title:
+          type: string
+        monthlyRent:
+          type: number
+        areaM2:
+          type: number
+        maxOccupants:
+          type: integer
+        occupancyStatus:
+          type: string
+          const: VACANT
+        coverImageUrl:
+          type:
+            - string
+            - "null"
+        address:
+          type: string
+        propertyId:
+          type: string
+          format: uuid
+        propertyName:
+          type: string
+        amenities:
+          type: array
+          items:
+            type: string
+        matchExplanation:
+          type: string
+          description: Giải thích ngắn gọn lý do phòng khớp tiêu chí hoặc gợi ý tương đồng.
+
+    AiRoomSearchPagination:
+      type: object
+      additionalProperties: false
+      required:
+        - page
+        - pageSize
+        - totalItems
+        - totalPages
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    AiRoomSearchResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - aiStatus
+        - fallbackUsed
+        - matchType
+        - parsedCriteria
+        - rooms
+        - pagination
+        - suggestedAdjustments
+        - suggestedLinks
+      properties:
+        aiStatus:
+          $ref: '#/components/schemas/AiStatus'
+        fallbackUsed:
+          type: boolean
+          description: "`true` khi Gemini AI lỗi/timeout/`429` và backend chuyển sang bộ phân tích dự phòng deterministic."
+        fallbackNotice:
+          type: string
+          description: Thông điệp hướng dẫn sử dụng bộ lọc truyền thống (chỉ xuất hiện khi `fallbackUsed = true`).
+        matchType:
+          $ref: '#/components/schemas/AiRoomSearchMatchType'
+        parsedCriteria:
+          $ref: '#/components/schemas/AiParsedRoomCriteria'
+        rooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiRoomSearchItem'
+        pagination:
+          $ref: '#/components/schemas/AiRoomSearchPagination'
+        suggestedAdjustments:
+          type: array
+          items:
+            type: string
+          description: Danh sách gợi ý nới tiêu chí khi `matchType` là `SIMILAR` hoặc `NONE`.
+        suggestedLinks:
+          type: array
+          items:
+            $ref: '#/components/schemas/SuggestedLink'
+          description: Đường dẫn gợi ý sang màn hình bộ lọc truyền thống (`/rooms?...`).
 
     AiMatchExplanationRequest:
       type: object

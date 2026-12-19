@@ -28,6 +28,27 @@ export type {
   AssistantReferenceType,
 } from './assistant.types';
 export {
+  AI_ROOM_SEARCH_FALLBACK_NOTICE,
+  RoomSearchService,
+  roomSearchService,
+  SIMILAR_MAX_RESULTS,
+  SIMILAR_PRICE_RELAX_MULTIPLIER,
+} from './room-search.service';
+export { parseRoomSearchFallback } from './room-search.fallback';
+export {
+  sanitizeAiRoomSearchCriteria,
+  validateRoomSearchBody,
+} from './room-search.validation';
+export type {
+  AmenityCatalogItem,
+  ParsedRoomCriteria,
+  RoomSearchItemDTO,
+  RoomSearchMatchType,
+  RoomSearchPaginationDTO,
+  RoomSearchRequestInput,
+  RoomSearchResponseDTO,
+} from './room-search.types';
+export {
   AI_MATCH_EXPLANATION_FALLBACK_NOTICE,
   MatchExplanationService,
   matchExplanationService,
