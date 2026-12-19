@@ -225,8 +225,8 @@ async function ensureUserStillActive(
   } catch {
     safeAck(ack, {
       ok: false,
-      error: 'UNAUTHORIZED',
-      statusCode: 401,
+      error: 'INTERNAL_ERROR',
+      statusCode: 500,
       message: 'Không thể xác minh trạng thái tài khoản',
     });
     return false;
@@ -420,6 +420,10 @@ export function initSocketServer(
         return;
       }
 
+      if (!(await ensureUserStillActive(socket, findUserById, userId, ack))) {
+        return;
+      }
+
       const canSendChecker =
         deps.canSendInConversation ?? registeredHandlers.canSendInConversation;
 
@@ -427,8 +431,23 @@ export function initSocketServer(
         let allowed = false;
         try {
           allowed = await canSendChecker(conversationId, userId);
-        } catch {
-          allowed = false;
+        } catch (error) {
+          if (error instanceof ApiError) {
+            safeAck(ack, {
+              ok: false,
+              error: error.code,
+              statusCode: error.statusCode,
+              message: error.message,
+            });
+            return;
+          }
+          safeAck(ack, {
+            ok: false,
+            error: 'INTERNAL_ERROR',
+            statusCode: 500,
+            message: 'Không thể kiểm tra trạng thái cuộc trò chuyện',
+          });
+          return;
         }
 
         if (!allowed) {

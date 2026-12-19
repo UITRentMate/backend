@@ -442,7 +442,7 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
       isTyping: true,
     });
 
-    // Lock conversation -> typing blocked via real ConversationService.getConversationDetail
+    // Lock conversation -> typing blocked via real ConversationService.assertCanSendMessagePreCheck
     isLocked = true;
     const lockedAck = await emitWithAck(tenantSocket, SOCKET_EVENTS.CONVERSATION_TYPING, {
       conversationId: CONV_ID,

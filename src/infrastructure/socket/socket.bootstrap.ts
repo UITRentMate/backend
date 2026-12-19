@@ -1,4 +1,5 @@
 import { SOCKET_EVENTS } from '../../common/constants/chat.constants';
+import { ApiError } from '../../common/errors/api-error';
 import { registerConversationEventHooks } from '../../modules/conversations/conversation.events';
 import {
   conversationService as defaultConversationService,
@@ -51,8 +52,11 @@ export function wireConversationRealtimeHooks(
       try {
         await service.assertCanSendMessagePreCheck(userId, conversationId);
         return true;
-      } catch {
-        return false;
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'CONVERSATION_LOCKED') {
+          return false;
+        }
+        throw error;
       }
     },
     sendMessage: async (input) => {

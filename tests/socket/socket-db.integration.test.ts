@@ -28,6 +28,17 @@ import { signAccessToken } from '../../src/modules/auth/auth.security';
 const TEST_JWT_SECRET = 'test-jwt-secret-for-socket-live-db-32chars!';
 const RUN_TAG = `sockdb_${crypto.randomBytes(4).toString('hex')}`;
 
+export function shouldRunSocketDbIntegrationTests(env: NodeJS.ProcessEnv = process.env): boolean {
+  const testDatabaseUrl = env.RENTMATE_SOCKET_TEST_DATABASE_URL?.trim();
+  return (
+    Boolean(testDatabaseUrl) &&
+    env.DATABASE_URL === testDatabaseUrl &&
+    !/rentmate_dev/i.test(testDatabaseUrl ?? '')
+  );
+}
+
+const isIsolatedTestDb = shouldRunSocketDbIntegrationTests();
+
 function connectClient(url: string, token: string): Promise<ClientSocket> {
   return new Promise<ClientSocket>((resolve, reject) => {
     const client = ioClient(url, {
@@ -68,7 +79,48 @@ function waitForEvent<T>(socket: ClientSocket, event: string, timeoutMs = 2000):
   });
 }
 
-describe('Socket.IO & Transaction Outbox Live PostgreSQL Integration (BE-P5-05)', () => {
+describe('Socket DB integration test guard', () => {
+  test('only runs against an explicit isolated non-dev database URL matching DATABASE_URL', () => {
+    assert.equal(shouldRunSocketDbIntegrationTests({}), false);
+    assert.equal(
+      shouldRunSocketDbIntegrationTests({
+        DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5433/rentmate_test?schema=public',
+        RENTMATE_SOCKET_TEST_DATABASE_URL:
+          'postgresql://postgres:postgres@127.0.0.1:5433/other_db?schema=public',
+      }),
+      false,
+    );
+    assert.equal(
+      shouldRunSocketDbIntegrationTests({
+        DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/rentmate_dev?schema=public',
+        RENTMATE_SOCKET_TEST_DATABASE_URL:
+          'postgresql://postgres:postgres@127.0.0.1:5432/rentmate_dev?schema=public',
+      }),
+      false,
+    );
+    assert.equal(
+      shouldRunSocketDbIntegrationTests({
+        DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/RENTMATE_DEV?schema=public',
+        RENTMATE_SOCKET_TEST_DATABASE_URL:
+          'postgresql://postgres:postgres@127.0.0.1:5432/RENTMATE_DEV?schema=public',
+      }),
+      false,
+    );
+    assert.equal(
+      shouldRunSocketDbIntegrationTests({
+        DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5433/rentmate_test?schema=public',
+        RENTMATE_SOCKET_TEST_DATABASE_URL:
+          'postgresql://postgres:postgres@127.0.0.1:5433/rentmate_test?schema=public',
+      }),
+      true,
+    );
+  });
+});
+
+describe(
+  'Socket.IO & Transaction Outbox Live PostgreSQL Integration (BE-P5-05)',
+  { skip: !isIsolatedTestDb },
+  () => {
   const previousJwtSecret = process.env.JWT_SECRET;
   const createdUserIds: string[] = [];
   const createdConversationIds: string[] = [];

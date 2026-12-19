@@ -653,4 +653,80 @@ describe('Socket.IO Realtime Gateway (BE-P5-05)', () => {
       }
     }
   });
+
+  test('conversation:typing kiểm tra active user, giữ nguyên ApiError và không disconnect khi DB lỗi tạm thời', async () => {
+    let mode: 'active' | 'db_error' | 'locked' = 'active';
+    let canSendMode: 'allow' | 'not_found' | 'db_error' = 'allow';
+
+    await startTestServer({
+      findUserById: async (userId) => {
+        if (userId !== USER_ACTIVE_1) return null;
+        if (mode === 'db_error') {
+          throw new Error('DB_TEMP_FAILURE');
+        }
+        return {
+          id: USER_ACTIVE_1,
+          accountStatus: mode === 'locked' ? 'LOCKED' : 'ACTIVE',
+        };
+      },
+      isConversationParticipant: async () => true,
+      canSendInConversation: async () => {
+        if (canSendMode === 'not_found') {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+        }
+        if (canSendMode === 'db_error') {
+          throw new Error('CAN_SEND_DB_FAILURE');
+        }
+        return true;
+      },
+    });
+
+    const socket = await connectClient(serverUrl, {
+      auth: { token: signAccessToken(USER_ACTIVE_1) },
+    });
+    clients.push(socket);
+
+    const joinAck = await emitWithAck(socket, SOCKET_EVENTS.CONVERSATION_JOIN, {
+      conversationId: CONV_ID,
+    });
+    assert.equal(joinAck.ok, true);
+
+    canSendMode = 'not_found';
+    const notFoundAck = await emitWithAck(socket, SOCKET_EVENTS.CONVERSATION_TYPING, {
+      conversationId: CONV_ID,
+      isTyping: true,
+    });
+    assert.equal(notFoundAck.ok, false);
+    assert.equal(notFoundAck.error, 'NOT_FOUND');
+    assert.equal(notFoundAck.statusCode, 404);
+
+    canSendMode = 'db_error';
+    const canSendErrAck = await emitWithAck(socket, SOCKET_EVENTS.CONVERSATION_TYPING, {
+      conversationId: CONV_ID,
+      isTyping: true,
+    });
+    assert.equal(canSendErrAck.ok, false);
+    assert.equal(canSendErrAck.error, 'INTERNAL_ERROR');
+    assert.equal(canSendErrAck.statusCode, 500);
+
+    canSendMode = 'allow';
+    mode = 'db_error';
+    const dbErrAck = await emitWithAck(socket, SOCKET_EVENTS.CONVERSATION_TYPING, {
+      conversationId: CONV_ID,
+      isTyping: true,
+    });
+    assert.equal(dbErrAck.ok, false);
+    assert.equal(dbErrAck.error, 'INTERNAL_ERROR');
+    assert.equal(dbErrAck.statusCode, 500);
+    assert.equal(socket.connected, true);
+
+    mode = 'locked';
+    const lockedAck = await emitWithAck(socket, SOCKET_EVENTS.CONVERSATION_TYPING, {
+      conversationId: CONV_ID,
+      isTyping: true,
+    });
+    assert.equal(lockedAck.ok, false);
+    assert.equal(lockedAck.error, 'UNAUTHORIZED');
+    assert.equal(lockedAck.statusCode, 401);
+  });
 });
