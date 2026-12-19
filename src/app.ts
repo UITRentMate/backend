@@ -4,6 +4,7 @@ import { errorHandler } from './common/middleware/error-handler';
 
 import { adminRouter } from './modules/admin/admin.routes';
 import { adminDashboardRouter } from './modules/admin-dashboard/admin-dashboard.routes';
+import { aiRouter } from './modules/ai/ai.routes';
 import { authRoutes } from './modules/auth/auth.routes';
 import { complaintRouter } from './modules/complaints/complaint.routes';
 import { contractRouter } from './modules/contracts/contract.routes';
@@ -98,6 +99,7 @@ app.use(adminRouter);
 // Phân hệ Xác minh Chủ trọ (BE-P3-03 / Issue #32)
 app.use(landlordVerificationRouter);
 app.use(roommateRouter);
+app.use('/api/v1/ai', aiRouter);
 
 // Global Error Handler Middleware
 app.use(errorHandler);

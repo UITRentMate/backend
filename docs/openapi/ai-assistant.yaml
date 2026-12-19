@@ -1,0 +1,379 @@
+openapi: 3.1.0
+info:
+  title: RentMate — AI Assistant & Shared AI Infrastructure API Specification
+  version: 1.0.0
+  description: |
+    Tài liệu đặc tả API chuẩn **OpenAPI 3.1 (REFINED FINAL — Gate #1 Approved — 2026-12-14)** cho phân hệ
+    **Chatbot Trợ lý AI Tra cứu Dữ liệu Nội bộ Read-only (`BE-P5-08` / Issue #114 / `UC-33`, `AI-02`)**,
+    đồng thời cung cấp các `components` và `tags` dùng chung cho `#112` (`BE-P5-06` / `AI-01`) và `#113` (`BE-P5-07` / `MATCH-10`).
+
+    ### 1. Phân quyền & Xác thực (`requireActiveUser`)
+    - Endpoint mở cho mọi vai trò `TENANT`, `LANDLORD`, `ADMIN` ở trạng thái `accountStatus = 'ACTIVE'`.
+    - Thiếu hoặc JWT Access Token không hợp lệ / hết hạn trả `401 UNAUTHORIZED`.
+    - Tài khoản bị khóa hoặc chưa kích hoạt (`accountStatus !== 'ACTIVE'`) trả `403 ACCOUNT_LOCKED`.
+    - Dữ liệu ngữ cảnh được cô lập chặt chẽ ở tầng Repository theo đúng vai trò (`TENANT` gồm chủ hợp đồng & `ContractResident` `leftAt IS NULL`, chỉ thấy `RepairTicket` do mình tạo hoặc thuộc phòng/sự cố chung `roomId IS NULL` của hợp đồng `ACTIVE | LIQUIDATING`; `LANDLORD` chỉ thấy tài sản của mình; `ADMIN` chỉ thấy thống kê vận hành nền tảng, đơn duyệt chủ trọ `PENDING`, khiếu nại đang mở và `AuditLog` của đúng các khiếu nại mở đó).
+
+    ### 2. Bảo vệ PII 2 Lớp & Anti-Hallucination
+    - Lớp 1: Prisma `select` allowlist loại bỏ tuyệt đối `passwordHash`, `idCardNumber`, `idCardIssuedDate`, `idCardIssuedPlace`, `cccdFrontUrl`, `cccdBackUrl`, `ownershipProofUrl`, `phone`, `contactPhone`, `email`, `dateOfBirth`, `User.address`.
+    - Lớp 2: Sanitizer đệ quy (`sanitizePiiDeep`) che SĐT, email, CCCD 12 chữ số và các key nhạy cảm trong chuỗi tự do và `AuditLog.oldData` / `AuditLog.newData` (không chặn `Property.address` và giữ nguyên `fullName`).
+    - Mọi `references[]` do AI sinh ra đều được backend xác minh chéo với tập bản ghi đã truy vấn hợp lệ; hỗ trợ phân bổ multi-intent với tổng số bản ghi nạp vào prompt tối đa `15` (`AI_LIMITS.MAX_CONTEXT_RECORDS`).
+
+    ### 3. Graceful Degradation (`HTTP 200 OK`)
+    - Khi dịch vụ Gemini AI gián đoạn (thiếu key, timeout theo `AI_TIMEOUT_MS` — mặc định `8000ms`, `.env.example` đặt `12000ms`, `429`, `5xx`, invalid JSON), API vẫn trả `200 OK` với `aiStatus: "DEGRADED"`, `fallbackUsed: true`, `foundRelevantData: false`, `references: []`, kèm `suggestedLinks` điều hướng trực tiếp theo vai trò.
+
+    ### 4. Rate Limiting Nội bộ Dùng chung (`HTTP 429 RATE_LIMITED`)
+    - Áp dụng bộ giới hạn tần suất in-memory dùng chung (`createAiRateLimitMiddleware`) cho `#114`, `#112` và `#113` (mặc định `15` requests / `60_000` ms theo `user:<id>` hoặc fallback `ip:<ip>` cho route guest/`optionalAuth` như `#112`).
+    - Khi vượt ngưỡng, hệ thống trả `429 RATE_LIMITED` (`#/components/responses/RateLimited`) kèm header `Retry-After` (tính bằng giây).
+  contact:
+    name: RentMate Engineering Team (SE100 - Nhóm 15)
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:5000
+    description: Máy chủ phát triển cục bộ (Local Development)
+  - url: https://api.rentmate.vn
+    description: Máy chủ chính thức (Production)
+
+tags:
+  - name: AI Assistant
+    description: Chatbot trợ lý AI tra cứu dữ liệu nội bộ read-only theo vai trò (UC-33 / AI-02 / BE-P5-08).
+  - name: AI Room Search (Reserved - BE-P5-06)
+    description: "Khung mở rộng cho tìm phòng bằng ngôn ngữ tự nhiên (AI-01 / Issue #112); dùng chung components AiStatus, ApiErrorResponse và RateLimited (429)."
+  - name: AI Roommate Match (Reserved - BE-P5-07)
+    description: "Khung mở rộng cho giải thích tương hợp ở ghép (MATCH-10 / Issue #113); dùng chung components AiStatus, ApiErrorResponse và RateLimited (429)."
+
+paths:
+  /api/v1/ai/assistant/query:
+    post:
+      tags:
+        - AI Assistant
+      summary: Đặt câu hỏi cho Trợ lý AI tra cứu dữ liệu nội bộ (AI-02)
+      description: |
+        Tiếp nhận câu hỏi ngôn ngữ tự nhiên (`3..500` ký tự) và lịch sử hội thoại ngắn stateless (`0..6` tin nhắn gần nhất),
+        trích xuất tối đa `15` bản ghi ngữ cảnh theo ý định câu hỏi và quyền hạn của người dùng đang đăng nhập,
+        gọi Gemini AI tổng hợp câu trả lời và xác minh chéo `references[]`.
+        Luôn trả `HTTP 200 OK` cho request hợp lệ đã xác thực `ACTIVE` (kể cả khi Gemini ở trạng thái `DEGRADED`).
+      operationId: queryAiAssistant
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiAssistantQueryRequest'
+            examples:
+              tenantInvoiceQuery:
+                summary: Người thuê hỏi về hóa đơn chưa thanh toán
+                value:
+                  question: "Tháng này tôi còn hóa đơn nào chưa thanh toán không?"
+                  history:
+                    - role: user
+                      content: "Xin chào"
+                    - role: assistant
+                      content: "Chào bạn, tôi có thể giúp gì cho bạn về thông tin thuê trọ?"
+              adminComplaintQuery:
+                summary: Admin hỏi về khiếu nại đang mở
+                value:
+                  question: "Hiện có khiếu nại nào đang chờ xử lý không?"
+      responses:
+        '200':
+          description: Trả lời thành công hoặc fallback graceful degradation khi dịch vụ AI tạm gián đoạn
+          headers:
+            Cache-Control:
+              description: Ngăn lưu cache câu trả lời chứa dữ liệu nội bộ
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiAssistantQueryResponse'
+              examples:
+                successWithData:
+                  summary: Trả lời thành công có dữ liệu tham chiếu
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    answer: "Bạn hiện có 1 hóa đơn tháng 12/2026 ở trạng thái chưa thanh toán với tổng số tiền 3.850.000đ, hạn thanh toán là 10/12/2026."
+                    foundRelevantData: true
+                    references:
+                      - type: "INVOICE"
+                        id: "550e8400-e29b-41d4-a716-446655440000"
+                        label: "Hóa đơn tháng 12/2026 - Phòng P101"
+                noRelevantData:
+                  summary: Không tìm thấy dữ liệu khớp trong tài khoản
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    answer: "Hệ thống không tìm thấy dữ liệu liên quan trong tài khoản của bạn"
+                    foundRelevantData: false
+                    references: []
+                degradedFallback:
+                  summary: Dịch vụ Gemini AI tạm gián đoạn (Graceful Degradation)
+                  value:
+                    aiStatus: "DEGRADED"
+                    fallbackUsed: true
+                    answer: "Dịch vụ trợ lý AI tạm thời gián đoạn. Vui lòng thử lại sau hoặc truy cập trực tiếp các mục liên quan bên dưới."
+                    foundRelevantData: false
+                    references: []
+                    suggestedLinks:
+                      - label: "Hợp đồng của tôi"
+                        path: "/contracts"
+                      - label: "Hóa đơn & Thanh toán"
+                        path: "/invoices"
+                      - label: "Phiếu sửa chữa"
+                        path: "/repair-tickets"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT Access Token cấp từ hệ thống xác thực RentMate (`/api/v1/auth/login`).
+
+  schemas:
+    AiStatus:
+      type: string
+      enum:
+        - OK
+        - DEGRADED
+      description: Trạng thái phản hồi của dịch vụ AI (dùng chung cho AI-01, AI-02, MATCH-10).
+
+    SuggestedLink:
+      type: object
+      additionalProperties: false
+      required:
+        - label
+        - path
+      properties:
+        label:
+          type: string
+          description: Nhãn hiển thị đường dẫn điều hướng nhanh khi AI degraded
+        path:
+          type: string
+          description: Đường dẫn frontend tương đối (ví dụ `/invoices`, `/admin/complaints`)
+
+    AiHistoryMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+        - content
+      properties:
+        role:
+          type: string
+          enum:
+            - user
+            - assistant
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    AiAssistantQueryRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - question
+      properties:
+        question:
+          type: string
+          minLength: 3
+          maxLength: 500
+          description: Câu hỏi ngôn ngữ tự nhiên (đã trim, 3..500 ký tự).
+        history:
+          type: array
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/AiHistoryMessage'
+          description: Lịch sử hội thoại ngắn stateless (tối đa 6 tin nhắn gần nhất, không lưu DB).
+
+    AiAssistantReferenceType:
+      type: string
+      enum:
+        - CONTRACT
+        - INVOICE
+        - PAYMENT_PROOF
+        - RENEWAL_REQUEST
+        - TERMINATION_NOTICE
+        - LIQUIDATION
+        - REPAIR_TICKET
+        - COMPLAINT
+        - VIEWING_APPOINTMENT
+        - RENTAL_REQUEST
+        - PROPERTY
+        - ROOM
+        - LANDLORD_APPLICATION
+        - AUDIT_LOG
+        - PLATFORM_STATS
+
+    AiAssistantReference:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - id
+        - label
+      properties:
+        type:
+          $ref: '#/components/schemas/AiAssistantReferenceType'
+        id:
+          type: string
+          description: UUID của bản ghi thực tế đã được backend truy vấn hợp lệ (hoặc `"platform-overview"` cho `PLATFORM_STATS`).
+        label:
+          type: string
+          description: Nhãn tóm tắt dễ đọc của thực thể tham chiếu.
+
+    AiAssistantQueryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - aiStatus
+        - fallbackUsed
+        - answer
+        - foundRelevantData
+        - references
+      properties:
+        aiStatus:
+          $ref: '#/components/schemas/AiStatus'
+        fallbackUsed:
+          type: boolean
+          description: "`true` khi Gemini không khả dụng và backend trả fallback an toàn."
+        answer:
+          type: string
+          description: Câu trả lời tổng hợp tiếng Việt hoặc thông báo không tìm thấy dữ liệu / fallback.
+        foundRelevantData:
+          type: boolean
+          description: "`true` khi tìm thấy dữ liệu khớp trong phạm vi tài khoản người dùng; `false` khi chào hỏi, không có dữ liệu hoặc degraded."
+        references:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiAssistantReference'
+          description: Danh sách thực thể tham chiếu đã được backend xác minh chéo tồn tại trong context hợp lệ.
+        suggestedLinks:
+          type: array
+          items:
+            $ref: '#/components/schemas/SuggestedLink'
+          description: Danh sách đường dẫn gợi ý theo vai trò (chỉ xuất hiện khi `aiStatus = "DEGRADED"`).
+
+    ApiErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - success
+        - code
+        - message
+        - traceId
+      properties:
+        success:
+          type: boolean
+          const: false
+        code:
+          type: string
+          description: Mã lỗi nghiệp vụ / hệ thống chuẩn RentMate.
+        message:
+          type: string
+          description: Thông báo lỗi tiếng Việt dễ hiểu.
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          description: Chi tiết lỗi theo từng trường (khi `code = VALIDATION_ERROR`).
+        traceId:
+          type: string
+          format: uuid
+          description: UUID truy vết lỗi từ `errorHandler`.
+
+  responses:
+    ValidationError:
+      description: Dữ liệu đầu vào không hợp lệ (400 VALIDATION_ERROR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "VALIDATION_ERROR"
+            message: "Dữ liệu đầu vào không hợp lệ"
+            errors:
+              question:
+                - "Câu hỏi phải có từ 3 đến 500 ký tự"
+            traceId: "8d1f3a60-3d21-4e7a-9b8b-2f7b1a123456"
+
+    Unauthorized:
+      description: Thiếu hoặc Access Token không hợp lệ (401 UNAUTHORIZED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNAUTHORIZED"
+            message: "Cần access token"
+            traceId: "9a2b4c70-4e32-4f8b-8c9c-3e8c2b234567"
+
+    ForbiddenOrLocked:
+      description: Tài khoản bị khóa hoặc chưa kích hoạt (403 ACCOUNT_LOCKED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ACCOUNT_LOCKED"
+            message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+            traceId: "7c3d5e80-5f43-4a9c-9d0d-4f9d3c345678"
+
+    RateLimited:
+      description: Vượt quá giới hạn tần suất gọi API AI (429 RATE_LIMITED, dùng chung cho #114, #112, #113)
+      headers:
+        Retry-After:
+          description: Số giây tối thiểu cần chờ trước khi gửi lại yêu cầu
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            example: 42
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "RATE_LIMITED"
+            message: "Bạn đã gửi quá nhiều yêu cầu AI. Vui lòng thử lại sau."
+            traceId: "5a1b2c3d-4e5f-4678-9abc-1d2e3f4a5b6c"
+
+    InternalError:
+      description: Lỗi hệ thống không mong đợi (500 INTERNAL_ERROR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INTERNAL_ERROR"
+            message: "Lỗi hệ thống"
+            traceId: "6b4e6f90-6a54-4b0d-8e1e-5a0e4d456789"
