@@ -92,6 +92,16 @@ export function buildConversationAttachmentPublicId(
   return `rentmate/conversations/${conversationId}/${attachmentId}`;
 }
 
+export function sanitizeAttachmentName(originalName?: string): string {
+  const withoutControls = (originalName ?? '').replace(/[\x00-\x1f\x7f]/g, '');
+  const parts = withoutControls.split(/[/\\]/);
+  const baseName = (parts[parts.length - 1] ?? '').trim();
+  if (baseName.length === 0) {
+    return 'image';
+  }
+  return baseName.slice(0, 255);
+}
+
 export async function uploadConversationAttachment(
   conversationId: string,
   file: Express.Multer.File,
@@ -101,7 +111,7 @@ export async function uploadConversationAttachment(
     const result = await mediaService.uploadStream(file.buffer, { publicId });
     return {
       url: result.secureUrl,
-      name: (file.originalname || 'image').slice(0, 255),
+      name: sanitizeAttachmentName(file.originalname),
       publicId: result.publicId || publicId,
     };
   } catch {

@@ -22,11 +22,29 @@ const relatedTypeValues = Object.values(CONVERSATION_RELATED_TYPE) as [
 ];
 
 const uuidSchema = z.string().uuid('ID phải là định dạng UUID hợp lệ');
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_DATETIME_REGEX =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function isValidBeforeCursor(value: string): boolean {
+  if (UUID_REGEX.test(value)) {
+    return true;
+  }
+  if (!ISO_DATETIME_REGEX.test(value)) {
+    return false;
+  }
+  return !Number.isNaN(new Date(value).getTime());
+}
 
 const listConversationsQuerySchema = z.object({
   category: z.enum(categoryValues).optional(),
   search: z.string().trim().max(120, 'Từ khóa tìm kiếm tối đa 120 ký tự').optional(),
-  page: z.coerce.number().int().min(1, 'Trang phải lớn hơn hoặc bằng 1').default(1),
+  page: z.coerce
+    .number()
+    .int()
+    .min(1, 'Trang phải lớn hơn hoặc bằng 1')
+    .max(10_000, 'Trang tối đa là 10000')
+    .default(1),
   limit: z.coerce
     .number()
     .int()
@@ -46,7 +64,15 @@ const openConversationBodySchema = z
   .strict();
 
 const listMessagesQuerySchema = z.object({
-  before: z.string().trim().min(1).max(64).optional(),
+  before: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine(isValidBeforeCursor, {
+      message: 'before phải là UUID tin nhắn hoặc chuỗi ISO datetime hợp lệ',
+    })
+    .optional(),
   limit: z.coerce
     .number()
     .int()
@@ -157,7 +183,11 @@ export function validateSendMessageBody(body: unknown, hasFile: boolean): string
     );
   }
 
-  const content = (parsed.data.content ?? parsed.data.text ?? '').trim();
+  const contentCandidate =
+    parsed.data.content && parsed.data.content.length > 0
+      ? parsed.data.content
+      : (parsed.data.text ?? '');
+  const content = contentCandidate.trim();
   if (!hasFile && content.length === 0) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Tin nhắn phải có nội dung văn bản hoặc 1 ảnh đính kèm', {
       content: ['Vui lòng nhập nội dung tin nhắn hoặc đính kèm 1 hình ảnh'],

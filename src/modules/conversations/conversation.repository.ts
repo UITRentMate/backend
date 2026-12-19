@@ -5,6 +5,11 @@ import {
   type ConversationCategory,
   type ConversationRelatedType,
 } from '../../common/constants/chat.constants';
+import {
+  LIQUIDATION_STATUS,
+  type LiquidationStatus,
+} from '../../common/constants/contract-lifecycle.constants';
+import { ApiError } from '../../common/errors/api-error';
 import { prisma } from '../../infrastructure/database/prisma';
 import type {
   CategoryCountsDto,
@@ -61,7 +66,12 @@ const CONTRACT_OPEN_STATUSES = new Set([
   'ACTIVE',
   'LIQUIDATING',
 ]);
-const CONTRACT_LOCKED_STATUSES = new Set(['TERMINATED', 'CANCELLED', 'EXPIRED']);
+const CLOSED_LIQUIDATION_STATUSES = new Set<LiquidationStatus>([
+  LIQUIDATION_STATUS.CONFIRMED,
+  LIQUIDATION_STATUS.UNILATERALLY_LIQUIDATED,
+]);
+
+type DbClient = typeof prisma | Prisma.TransactionClient;
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -184,6 +194,7 @@ export class ConversationRepository {
         orderBy: [
           { lastMessageAt: { sort: 'desc', nulls: 'last' } },
           { updatedAt: 'desc' },
+          { id: 'desc' },
         ],
         skip,
         take: query.limit,
@@ -227,6 +238,28 @@ export class ConversationRepository {
     return counts;
   }
 
+  async getAllUnreadCountsForUser(userId: string): Promise<Map<string, number>> {
+    const rows = await prisma.$queryRaw<Array<{ conversation_id: string; unread_count: bigint }>>(
+      Prisma.sql`
+        SELECT m.conversation_id, COUNT(*)::bigint AS unread_count
+        FROM conversation_participants cp
+        INNER JOIN messages m
+          ON m.conversation_id = cp.conversation_id
+        WHERE cp.user_id = ${userId}::uuid
+          AND cp.deleted_at IS NULL
+          AND m.sender_id <> ${userId}::uuid
+          AND (cp.last_read_at IS NULL OR m.created_at > cp.last_read_at)
+        GROUP BY m.conversation_id
+      `,
+    );
+
+    const result = new Map<string, number>();
+    for (const row of rows) {
+      result.set(row.conversation_id, Number(row.unread_count));
+    }
+    return result;
+  }
+
   async getUnreadCountsByConversation(
     userId: string,
     conversations: readonly { id: string; lastReadAt: Date | null }[],
@@ -236,46 +269,34 @@ export class ConversationRepository {
       return result;
     }
 
-    const counts = await Promise.all(
-      conversations.map(async (conv) => {
-        const count = await prisma.message.count({
-          where: {
-            conversationId: conv.id,
-            senderId: { not: userId },
-            ...(conv.lastReadAt ? { createdAt: { gt: conv.lastReadAt } } : {}),
-          },
-        });
-        return [conv.id, count] as const;
-      }),
+    const conversationIds = conversations.map((c) => c.id);
+    const idParams = conversationIds.map((id) => Prisma.sql`${id}::uuid`);
+    const rows = await prisma.$queryRaw<Array<{ conversation_id: string; unread_count: bigint }>>(
+      Prisma.sql`
+        SELECT m.conversation_id, COUNT(*)::bigint AS unread_count
+        FROM conversation_participants cp
+        INNER JOIN messages m
+          ON m.conversation_id = cp.conversation_id
+        WHERE cp.user_id = ${userId}::uuid
+          AND cp.deleted_at IS NULL
+          AND cp.conversation_id IN (${Prisma.join(idParams)})
+          AND m.sender_id <> ${userId}::uuid
+          AND (cp.last_read_at IS NULL OR m.created_at > cp.last_read_at)
+        GROUP BY m.conversation_id
+      `,
     );
 
-    for (const [id, count] of counts) {
-      result.set(id, count);
+    for (const id of conversationIds) {
+      result.set(id, 0);
+    }
+    for (const row of rows) {
+      result.set(row.conversation_id, Number(row.unread_count));
     }
     return result;
   }
 
   async getTotalUnreadCountForUser(userId: string): Promise<number> {
-    const memberships = await prisma.conversationParticipant.findMany({
-      where: {
-        userId,
-        deletedAt: null,
-      },
-      select: {
-        conversationId: true,
-        lastReadAt: true,
-      },
-    });
-
-    if (memberships.length === 0) {
-      return 0;
-    }
-
-    const map = await this.getUnreadCountsByConversation(
-      userId,
-      memberships.map((m) => ({ id: m.conversationId, lastReadAt: m.lastReadAt })),
-    );
-
+    const map = await this.getAllUnreadCountsForUser(userId);
     let total = 0;
     for (const count of map.values()) {
       total += count;
@@ -286,10 +307,11 @@ export class ConversationRepository {
   async resolveContext(
     relatedType: ConversationRelatedType,
     relatedId: string,
+    db: DbClient = prisma,
   ): Promise<ResolvedConversationContext> {
     switch (relatedType) {
       case CONVERSATION_RELATED_TYPE.VIEWING_APPOINTMENT: {
-        const appointment = await prisma.viewingAppointment.findUnique({
+        const appointment = await db.viewingAppointment.findUnique({
           where: { id: relatedId },
           select: {
             id: true,
@@ -335,7 +357,7 @@ export class ConversationRepository {
       }
 
       case CONVERSATION_RELATED_TYPE.RENTAL_REQUEST: {
-        const request = await prisma.rentalRequest.findUnique({
+        const request = await db.rentalRequest.findUnique({
           where: { id: relatedId },
           select: {
             id: true,
@@ -385,7 +407,7 @@ export class ConversationRepository {
       }
 
       case CONVERSATION_RELATED_TYPE.CONTRACT: {
-        const contract = await prisma.contract.findUnique({
+        const contract = await db.contract.findUnique({
           where: { id: relatedId },
           select: {
             id: true,
@@ -403,12 +425,28 @@ export class ConversationRepository {
                 },
               },
             },
+            liquidation: {
+              select: {
+                status: true,
+              },
+            },
           },
         });
         if (!contract) {
           return buildMissingContext(relatedType, relatedId);
         }
-        const isLocked = CONTRACT_LOCKED_STATUSES.has(contract.status);
+        const hasOpenLiquidation =
+          contract.liquidation !== null &&
+          !CLOSED_LIQUIDATION_STATUSES.has(contract.liquidation.status as LiquidationStatus);
+        const isLocked =
+          contract.status === 'TERMINATED' ||
+          contract.status === 'CANCELLED' ||
+          (contract.status === 'EXPIRED' && !hasOpenLiquidation);
+        const lockReason = isLocked
+          ? contract.status === 'EXPIRED'
+            ? 'Cuộc trò chuyện đã bị khóa vì hợp đồng đã hết hạn và hoàn tất thanh lý'
+            : 'Cuộc trò chuyện đã bị khóa vì hợp đồng đã chấm dứt hoặc hủy'
+          : null;
         return {
           exists: true,
           category: CONVERSATION_CATEGORY.ROOM_RENTAL,
@@ -417,9 +455,7 @@ export class ConversationRepository {
           relatedStatus: contract.status,
           eligibleToOpen: CONTRACT_OPEN_STATUSES.has(contract.status),
           isLocked,
-          lockReason: isLocked
-            ? 'Cuộc trò chuyện đã bị khóa vì hợp đồng đã chấm dứt, hủy hoặc hết hạn'
-            : null,
+          lockReason,
           participantIds: uniqueIds([contract.tenantId, contract.room.property.landlordId]),
           roomId: contract.roomId,
           roomCode: contract.room.roomCode,
@@ -431,7 +467,7 @@ export class ConversationRepository {
       }
 
       case CONVERSATION_RELATED_TYPE.REPAIR_TICKET: {
-        const ticket = await prisma.repairTicket.findUnique({
+        const ticket = await db.repairTicket.findUnique({
           where: { id: relatedId },
           select: {
             id: true,
@@ -489,7 +525,7 @@ export class ConversationRepository {
       }
 
       case CONVERSATION_RELATED_TYPE.ROOMMATE_CONNECTION: {
-        const connection = await prisma.roommateConnection.findUnique({
+        const connection = await db.roommateConnection.findUnique({
           where: { id: relatedId },
           select: {
             id: true,
@@ -537,7 +573,7 @@ export class ConversationRepository {
       }
 
       case CONVERSATION_RELATED_TYPE.ROOMMATE_GROUP: {
-        const group = await prisma.roommateGroup.findUnique({
+        const group = await db.roommateGroup.findUnique({
           where: { id: relatedId },
           select: {
             id: true,
@@ -691,9 +727,12 @@ export class ConversationRepository {
         }
       } else {
         const parsedDate = new Date(query.before);
-        if (!Number.isNaN(parsedDate.getTime())) {
-          where.createdAt = { lt: parsedDate };
+        if (Number.isNaN(parsedDate.getTime())) {
+          throw new ApiError(400, 'VALIDATION_ERROR', 'Con trỏ before không hợp lệ', {
+            before: ['before phải là UUID tin nhắn hoặc chuỗi ISO datetime hợp lệ'],
+          });
         }
+        where.createdAt = { lt: parsedDate };
       }
     }
 
@@ -720,44 +759,81 @@ export class ConversationRepository {
     attachment?: UploadedConversationAttachment | null;
   }): Promise<{ message: RawMessage; lastMessageAt: Date }> {
     const now = new Date();
-    const message = await prisma.$transaction(async (tx) => {
-      const created = await tx.message.create({
-        data: {
-          conversationId: data.conversationId,
-          senderId: data.senderId,
-          content: data.content,
-          attachmentUrl: data.attachment?.url ?? null,
-          attachmentName: data.attachment?.name ?? null,
-          attachmentPublicId: data.attachment?.publicId ?? null,
-          createdAt: now,
-        },
-        include: MESSAGE_INCLUDE,
-      });
+    try {
+      const message = await prisma.$transaction(async (tx) => {
+        const conversation = await tx.conversation.findUnique({
+          where: { id: data.conversationId },
+          include: CONVERSATION_INCLUDE,
+        });
+        if (!conversation) {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+        }
+        const isMember = conversation.participants.some(
+          (p) => p.userId === data.senderId && p.deletedAt === null,
+        );
+        if (!isMember) {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+        }
 
-      await tx.conversation.update({
-        where: { id: data.conversationId },
-        data: {
-          lastMessagePreview: data.preview,
-          lastMessageAt: now,
-        },
-      });
+        const context = await this.resolveContext(
+          conversation.relatedType as ConversationRelatedType,
+          conversation.relatedId,
+          tx,
+        );
+        if (context.isLocked) {
+          throw new ApiError(
+            409,
+            'CONVERSATION_LOCKED',
+            'Cuộc trò chuyện đã bị khóa vì ngữ cảnh liên quan đã kết thúc',
+          );
+        }
 
-      await tx.conversationParticipant.update({
-        where: {
-          conversationId_userId: {
+        const created = await tx.message.create({
+          data: {
             conversationId: data.conversationId,
-            userId: data.senderId,
+            senderId: data.senderId,
+            content: data.content,
+            attachmentUrl: data.attachment?.url ?? null,
+            attachmentName: data.attachment?.name ?? null,
+            attachmentPublicId: data.attachment?.publicId ?? null,
+            createdAt: now,
           },
-        },
-        data: {
-          lastReadAt: now,
-        },
+          include: MESSAGE_INCLUDE,
+        });
+
+        await tx.conversation.update({
+          where: { id: data.conversationId },
+          data: {
+            lastMessagePreview: data.preview,
+            lastMessageAt: now,
+          },
+        });
+
+        await tx.conversationParticipant.update({
+          where: {
+            conversationId_userId: {
+              conversationId: data.conversationId,
+              userId: data.senderId,
+            },
+          },
+          data: {
+            lastReadAt: now,
+          },
+        });
+
+        return created as RawMessage;
       });
 
-      return created as RawMessage;
-    });
-
-    return { message, lastMessageAt: now };
+      return { message, lastMessageAt: now };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        (error.code === 'P2025' || error.code === 'P2003')
+      ) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+      }
+      throw error;
+    }
   }
 
   async markAsRead(conversationId: string, userId: string): Promise<Date> {
@@ -775,26 +851,66 @@ export class ConversationRepository {
 
   async deleteConversationAndCollectAttachments(
     conversationId: string,
-  ): Promise<{ attachmentPublicIds: string[] }> {
-    return prisma.$transaction(async (tx) => {
-      const messagesWithAttachments = await tx.message.findMany({
-        where: {
-          conversationId,
-          attachmentPublicId: { not: null },
-        },
-        select: { attachmentPublicId: true },
+    userId: string,
+  ): Promise<{ attachmentPublicIds: string[]; participantIds: string[] }> {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const conversation = await tx.conversation.findUnique({
+          where: { id: conversationId },
+          include: CONVERSATION_INCLUDE,
+        });
+        if (!conversation) {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+        }
+        const isMember = conversation.participants.some(
+          (p) => p.userId === userId && p.deletedAt === null,
+        );
+        if (!isMember) {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+        }
+
+        const context = await this.resolveContext(
+          conversation.relatedType as ConversationRelatedType,
+          conversation.relatedId,
+          tx,
+        );
+        if (!context.isLocked) {
+          throw new ApiError(
+            409,
+            'CONVERSATION_STILL_ACTIVE',
+            'Không thể xóa cuộc trò chuyện khi ngữ cảnh liên quan vẫn đang hoạt động',
+          );
+        }
+
+        const messagesWithAttachments = await tx.message.findMany({
+          where: {
+            conversationId,
+            attachmentPublicId: { not: null },
+          },
+          select: { attachmentPublicId: true },
+        });
+
+        const attachmentPublicIds = messagesWithAttachments
+          .map((m) => m.attachmentPublicId)
+          .filter((id): id is string => Boolean(id));
+
+        const participantIds = conversation.participants.map((p) => p.userId);
+
+        await tx.conversation.delete({
+          where: { id: conversationId },
+        });
+
+        return { attachmentPublicIds, participantIds };
       });
-
-      const attachmentPublicIds = messagesWithAttachments
-        .map((m) => m.attachmentPublicId)
-        .filter((id): id is string => Boolean(id));
-
-      await tx.conversation.delete({
-        where: { id: conversationId },
-      });
-
-      return { attachmentPublicIds };
-    });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        (error.code === 'P2025' || error.code === 'P2003')
+      ) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+      }
+      throw error;
+    }
   }
 }
 

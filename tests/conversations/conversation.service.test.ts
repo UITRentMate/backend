@@ -10,6 +10,12 @@ import {
   buildMessagePreview,
   IMAGE_MESSAGE_PREVIEW,
 } from '../../src/modules/conversations/conversation.mapper';
+import { sanitizeAttachmentName } from '../../src/modules/conversations/conversation.upload';
+import {
+  validateListConversationsQuery,
+  validateListMessagesQuery,
+  validateSendMessageBody,
+} from '../../src/modules/conversations/conversation.validation';
 import type { ConversationRepository } from '../../src/modules/conversations/conversation.repository';
 import { ConversationService } from '../../src/modules/conversations/conversation.service';
 import type {
@@ -305,6 +311,7 @@ describe('ConversationService', () => {
       resolveContext: async () => makeContext({ isLocked: true, relatedStatus: 'CANCELLED' }),
       deleteConversationAndCollectAttachments: async () => ({
         attachmentPublicIds: ['rentmate/conversations/att-1'],
+        participantIds: [USER_A, USER_B],
       }),
     });
     const service = new ConversationService(repo);
@@ -317,12 +324,20 @@ describe('ConversationService', () => {
     assert.deepEqual(cleaned, ['rentmate/conversations/att-1']);
   });
 
-  it('conversationEvents swallows synchronous listener errors', () => {
-    registerConversationEventHooks({
+  it('conversationEvents supports multiple subscribers and swallows listener errors', () => {
+    const seen: string[] = [];
+    const unsub1 = registerConversationEventHooks({
       onMessagesRead: () => {
+        seen.push('sub1');
         throw new Error('socket failure');
       },
     });
+    registerConversationEventHooks({
+      onMessagesRead: () => {
+        seen.push('sub2');
+      },
+    });
+
     assert.doesNotThrow(() => {
       conversationEvents.emitMessagesRead({
         conversationId: CONV_ID,
@@ -332,5 +347,33 @@ describe('ConversationService', () => {
         unreadCount: 0,
       });
     });
+    assert.deepEqual(seen, ['sub1', 'sub2']);
+
+    unsub1();
+    seen.length = 0;
+    conversationEvents.emitMessagesRead({
+      conversationId: CONV_ID,
+      userId: USER_A,
+      participantIds: [USER_A, USER_B],
+      lastReadAt: new Date().toISOString(),
+      unreadCount: 0,
+    });
+    assert.deepEqual(seen, ['sub2']);
+  });
+
+  it('sanitizeAttachmentName strips path separators, null bytes, CRLF, and control chars', () => {
+    assert.equal(sanitizeAttachmentName('../../etc/passwd\r\n\0.png'), 'passwd.png');
+    assert.equal(sanitizeAttachmentName('C:\\Users\\alice\\photo.jpg'), 'photo.jpg');
+    assert.equal(sanitizeAttachmentName('\x00\x1f   '), 'image');
+  });
+
+  it('validation enforces page max 10000, strict before cursor, and empty content fallback', () => {
+    assert.throws(() => validateListConversationsQuery({ page: 10001 }));
+    assert.throws(() => validateListMessagesQuery({ before: 'not-a-cursor' }));
+    assert.equal(
+      validateListMessagesQuery({ before: '2026-12-19T04:00:00.000Z' }).before,
+      '2026-12-19T04:00:00.000Z',
+    );
+    assert.equal(validateSendMessageBody({ content: '', text: 'hello' }, false), 'hello');
   });
 });
