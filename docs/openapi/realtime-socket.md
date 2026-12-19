@@ -35,21 +35,21 @@ Tài liệu đặc tả giao thức **Socket.IO v4** cho Kênh Trò chuyện n�
 
 | Sự kiện | Payload | Ack Response | Quy tắc nghiệp vụ |
 |---|---|---|---|
-| `conversation:join` | `{ conversationId: string }` | `{ ok: true, conversationId }` hoặc `{ ok: false, error, statusCode?, message }` | Kiểm tra `conversationId` là UUID hợp lệ và `(conversationId, userId)` tồn tại trong `ConversationParticipant`. Người lạ nhận `error: 'NOT_FOUND'` (`statusCode: 404`). |
-| `conversation:leave` | `{ conversationId: string }` | `{ ok: true, conversationId }` hoặc `{ ok: false, error, message }` | Rời room `conversation:{conversationId}`. |
-| `conversation:typing` | `{ conversationId: string, isTyping: boolean }` | `{ ok: true, conversationId }` hoặc `{ ok: false, error, statusCode?, message }` | Chỉ phát tới các thành viên **khác** trong room khi socket đã join room (`NOT_IN_ROOM` nếu chưa join) và hội thoại có `canSend === true` (`CONVERSATION_LOCKED` nếu đã khóa). |
-| `message:send` *(tùy chọn)* | `{ conversationId: string, content: string }` | `{ ok: true, conversationId, data }` hoặc `{ ok: false, error, statusCode?, message }` | Ủy quyền qua `ConversationService.sendMessage(...)` (áp dụng đủ kiểm tra `isLocked`, validate độ dài và lưu DB trước khi emit). Ảnh đính kèm luôn gửi qua REST `POST /api/v1/conversations/{conversationId}/messages` (`multipart/form-data`). |
+| `conversation:join` | `{ conversationId: string }` | `{ ok: true, conversationId }` hoặc `{ ok: false, error, statusCode?, message }` | `conversationId` được chuẩn hóa (`trim().toLowerCase()`). Kiểm tra lại trạng thái `ACTIVE` của tài khoản và `(conversationId, userId)` có `deletedAt === null` trong `ConversationParticipant` (`BR-04`, Anti-IDOR). Người lạ / đã rời hội thoại nhận `error: 'NOT_FOUND'` (`statusCode: 404`). Rate limit: 20 lần / 10 giây. |
+| `conversation:leave` | `{ conversationId: string }` | `{ ok: true, conversationId }` hoặc `{ ok: false, error, message }` | `conversationId` được chuẩn hóa (`trim().toLowerCase()`) trước khi rời room `conversation:{conversationId}`. |
+| `conversation:typing` | `{ conversationId: string, isTyping: boolean }` | `{ ok: true, conversationId }` hoặc `{ ok: false, error, statusCode?, message }` | Chỉ phát tới các thành viên **khác** trong room khi socket đã join room (`NOT_IN_ROOM` nếu chưa join) và kiểm tra nhẹ `assertCanSendMessagePreCheck` (`CONVERSATION_LOCKED` nếu đã khóa). Rate limit: 30 lần / 10 giây. |
+| `message:send` *(tùy chọn)* | `{ conversationId: string, content: string }` | `{ ok: true, conversationId, data }` hoặc `{ ok: false, error, statusCode?, message }` | Kiểm tra giới hạn `<= 2000` ký tự (`CHAT_LIMITS.MAX_MESSAGE_LENGTH`), trạng thái tài khoản `ACTIVE`, rồi ủy quyền qua `ConversationService.sendMessage(...)` (áp dụng đủ kiểm tra `isLocked` và lưu DB trước khi emit). Rate limit: 20 lần / 10 giây. Ảnh đính kèm luôn gửi qua REST `POST /api/v1/conversations/{conversationId}/messages` (`multipart/form-data`). |
 
 ### 3.2. Server → Client
 
 | Sự kiện | Room nhận | Payload mẫu | Thời điểm phát |
 |---|---|---|---|
 | `conversation:typing` | `conversation:{id}` *(trừ người gửi)* | `{ "conversationId": "uuid", "userId": "uuid", "isTyping": true }` | Khi thành viên hợp lệ gửi `conversation:typing`. |
-| `message:new` | `conversation:{id}` & `user:{participantId}` | Xem DTO `Message` ở mục 4.1 | Ngay sau khi `POST /api/v1/conversations/{id}/messages` (hoặc `message:send`) lưu DB thành công. |
-| `messages:read` | `conversation:{id}` & `user:{userId}` | Xem DTO ở mục 4.2 | Ngay sau khi `PATCH /api/v1/conversations/{id}/read` cập nhật `lastReadAt`. |
-| `conversation:updated` | `user:{participantId}` | Xem DTO ở mục 4.3 | Khi có tin nhắn mới, cập nhật `lastMessagePreview`, `isLocked`, `unreadCount`. |
-| `conversation:deleted` | `user:{participantId}` | Xem DTO ở mục 4.4 | Ngay sau khi `DELETE /api/v1/conversations/{id}` xóa hội thoại đã khóa khỏi DB. |
-| `notification:new` | `user:{recipientId}` | Xem DTO ở mục 4.5 | Best-effort khi `createNotification` / `createNotificationsBatch` tạo thông báo mới trên `PrismaClient` gốc (ngoài transaction). |
+| `message:new` | `io.to([conversation:{id}, ...user:{participantId}])` *(deduplicated)* | Xem DTO ở mục 4.1 | Ngay sau khi `POST /api/v1/conversations/{id}/messages` (hoặc `message:send`) lưu DB thành công. |
+| `messages:read` | `io.to([conversation:{id}, user:{userId}])` *(deduplicated)* | Xem DTO ở mục 4.2 | Ngay sau khi `PATCH /api/v1/conversations/{id}/read` cập nhật `lastReadAt`. |
+| `conversation:updated` | `user:{participantId}` | Xem DTO ở mục 4.3 | Khi tạo hội thoại hoặc có tin nhắn mới (`lastMessagePreview`, `lastMessageAt`, `isLocked`, `canSend`, `canDelete`, `updatedAt`). |
+| `conversation:deleted` | `user:{participantId}` *(đồng thời force-leave `conversation:{id}`)* | Xem DTO ở mục 4.4 | Ngay sau khi `DELETE /api/v1/conversations/{id}` xóa hội thoại đã khóa khỏi DB. |
+| `notification:new` | `user:{recipientId}` | Xem DTO ở mục 4.5 | Best-effort ngay sau khi `$transaction` commit thành công (qua transaction outbox), hoặc phát ngay nếu gọi bằng `PrismaClient` gốc ngoài transaction. |
 
 ---
 
@@ -71,7 +71,6 @@ Tài liệu đặc tả giao thức **Socket.IO v4** cho Kênh Trò chuyện n�
     "senderName": "Nguyễn Văn A",
     "senderAvatarUrl": null,
     "content": "Chiều nay 15h mình qua xem phòng nhé.",
-    "direction": "outgoing",
     "attachment": null,
     "createdAt": "2026-12-19T04:25:00.000Z"
   },
@@ -79,6 +78,8 @@ Tài liệu đặc tả giao thức **Socket.IO v4** cho Kênh Trò chuyện n�
   "lastMessageAt": "2026-12-19T04:25:00.000Z"
 }
 ```
+
+> **Lưu ý về `direction`:** Payload broadcast của `message:new` **cố ý bỏ trường `direction`** để tránh gây hiểu nhầm cho người nhận (khi người gửi là một thành viên khác). Frontend tự suy ra hướng tin nhắn bằng `message.senderId === currentUserId ? 'outgoing' : 'incoming'`.
 
 ### 4.2. `messages:read` (`MessagesReadEvent`)
 
@@ -146,7 +147,7 @@ Khi gọi qua `createNotification(prisma, input)` (có bản ghi đầy đủ t�
 }
 ```
 
-*(Khi gọi qua `createNotificationsBatch(prisma, inputs)`, payload chứa `recipientId`, `title`, `eventType`, `category`, `payload`, `isRead: false` để FE cập nhật badge ngay lập tức và đồng bộ lại qua REST nếu cần.)*
+*(Khi gọi qua `createNotificationsBatch`, hệ thống dùng `createManyAndReturn` trên PostgreSQL nên payload vẫn có đầy đủ `id`, `createdAt`, `isRead: false`, và `payload: null` nếu không truyền dữ liệu phụ.)*
 
 ---
 
@@ -155,10 +156,12 @@ Khi gọi qua `createNotification(prisma, input)` (có bản ghi đầy đủ t�
 | `error` | `statusCode` | Ý nghĩa |
 |---|---|---|
 | `INVALID_CONVERSATION_ID` | — | `conversationId` không đúng định dạng UUID. |
-| `VALIDATION_ERROR` | `400` | Thiếu hoặc sai kiểu dữ liệu event. |
+| `VALIDATION_ERROR` | `400` | Thiếu, vượt quá 2000 ký tự hoặc sai kiểu dữ liệu event. |
+| `UNAUTHORIZED` | `401` | Tài khoản không còn ở trạng thái `ACTIVE` sau khi kết nối (socket sẽ bị ngắt). |
 | `NOT_IN_ROOM` | `403` | Chưa `conversation:join` trước khi gửi `conversation:typing`. |
-| `NOT_FOUND` | `404` | Không phải thành viên của hội thoại (Anti-IDOR). |
+| `NOT_FOUND` | `404` | Không phải thành viên hợp lệ (hoặc đã soft-delete `deletedAt !== null`) của hội thoại (Anti-IDOR). |
 | `CONVERSATION_LOCKED` | `409` | Hội thoại đã bị khóa do ngữ cảnh liên quan kết thúc. |
+| `RATE_LIMITED` | `429` | Vượt quá giới hạn tần suất sự kiện trên cùng socket (`join` 20/10s, `typing` 30/10s, `message:send` 20/10s). |
 | `NOT_IMPLEMENTED` | `501` | Handler tùy chọn `message:send` chưa được gắn. |
 | `INTERNAL_SERVER_ERROR` | `500` | Lỗi không xác định khi xử lý `message:send`. |
 
@@ -166,6 +169,7 @@ Khi gọi qua `createNotification(prisma, input)` (có bản ghi đầy đủ t�
 
 ## 6. Nguyên tắc an toàn & Khả năng kiểm thử
 
-- **No-op an toàn khi `io === null`:** `emitToUser` và `emitToConversation` trả về `false` và không bao giờ ném lỗi khi Socket.IO Server chưa được khởi tạo (đảm bảo toàn bộ HTTP/unit test chạy không cần Socket server vẫn xanh 100%).
-- **An toàn Transaction:** `notification.util.ts` kiểm tra client là `PrismaClient` gốc trước khi phát `notification:new`; khi gọi bằng `Prisma.TransactionClient` bên trong `$transaction`, không emit sớm trước khi transaction commit.
+- **Giới hạn payload HTTP/Socket:** `maxHttpBufferSize` mặc định `64 KB` (`DEFAULT_MAX_HTTP_BUFFER_SIZE`).
+- **No-op an toàn khi `io === null`:** `emitToUser`, `emitToConversation`, `emitToRooms` trả về `false` và không bao giờ ném lỗi khi Socket.IO Server chưa được khởi tạo (đảm bảo toàn bộ HTTP/unit test chạy không cần Socket server vẫn xanh 100%).
+- **An toàn Transaction (Outbox):** `src/infrastructure/database/prisma.ts` bọc `prisma.$transaction` cho callback transaction để đăng ký outbox theo `tx` qua `src/common/utils/realtime-emitter.util.ts`. `notification:new` chỉ được flush best-effort **sau khi commit thành công** và bị hủy bỏ hoàn toàn nếu transaction rollback.
 - **Bảo mật dữ liệu:** Tuyệt đối không gửi `passwordHash`, `password_hash`, JWT secret hay token nội bộ qua sự kiện socket hoặc log.

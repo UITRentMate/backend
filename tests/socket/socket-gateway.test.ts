@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import jwt from 'jsonwebtoken';
 import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
 
-import { SOCKET_EVENTS } from '../../src/common/constants/chat.constants';
+import { CHAT_LIMITS, SOCKET_EVENTS } from '../../src/common/constants/chat.constants';
 import { NOTIFICATION_CATEGORY } from '../../src/common/constants/phase3-status';
 import { ApiError } from '../../src/common/errors/api-error';
 import {
@@ -481,22 +481,39 @@ describe('Socket.IO Realtime Gateway (BE-P5-05)', () => {
     assert.equal(singleEvent.category, NOTIFICATION_CATEGORY.ROOMMATE);
     assert.equal(singleEvent.isRead, false);
 
-    // Batch on root client emits notification:new
+    // Batch on root client with null payload & createManyAndReturn preserves id, createdAt, payload: null
+    const batchRootWithReturn = {
+      $transaction: async (fn: unknown) => fn,
+      notification: {
+        createManyAndReturn: async ({ data }: { data: Array<Record<string, unknown>> }) =>
+          data.map((row, idx) => ({
+            id: `notif-batch-${idx + 1}`,
+            ...row,
+            isRead: false,
+            createdAt,
+          })),
+      },
+    } as unknown as NotificationDbClient;
+
     const batchEventPromise = waitForEvent<Record<string, unknown>>(
       client,
       SOCKET_EVENTS.NOTIFICATION_NEW,
     );
-    const batchResult = await createNotificationsBatch(mockRootClient, [
+    const batchResult = await createNotificationsBatch(batchRootWithReturn, [
       {
         recipientId: USER_ACTIVE_1,
         title: 'Thông báo batch',
         eventType: 'ROOMMATE_GROUP_JOINED',
+        payload: null,
       },
     ]);
     assert.deepEqual(batchResult, { count: 1 });
     const batchEvent = await batchEventPromise;
+    assert.equal(batchEvent.id, 'notif-batch-1');
     assert.equal(batchEvent.title, 'Thông báo batch');
     assert.equal(batchEvent.category, NOTIFICATION_CATEGORY.ROOMMATE);
+    assert.equal(batchEvent.payload, null);
+    assert.equal(batchEvent.createdAt, createdAt.toISOString());
 
     // Transaction client MUST NOT emit prematurely
     const noTxEmit = expectNoEvent(client, SOCKET_EVENTS.NOTIFICATION_NEW);
@@ -513,5 +530,127 @@ describe('Socket.IO Realtime Gateway (BE-P5-05)', () => {
       },
     ]);
     await noTxEmit;
+  });
+
+  test('chuẩn hóa UUID hoa/có khoảng trắng, chặn message:send > 2000 ký tự, rate limit và LOCKED sau kết nối', async () => {
+    const previousCors = process.env.CORS_ORIGINS;
+    process.env.CORS_ORIGINS = 'https://app.rentmate.test';
+
+    let user1Status = 'ACTIVE';
+    const seenIds: string[] = [];
+
+    try {
+      await startTestServer({
+        findUserById: async (userId) =>
+          userId === USER_ACTIVE_1 ? { id: USER_ACTIVE_1, accountStatus: user1Status } : null,
+        isConversationParticipant: async (conversationId, userId) => {
+          seenIds.push(conversationId);
+          return conversationId === CONV_ID && userId === USER_ACTIVE_1;
+        },
+        sendMessage: async (input) => ({
+          id: 'msg-norm',
+          conversationId: input.conversationId,
+          content: input.content,
+        }),
+        rateLimits: {
+          typing: { maxRequests: 2, windowMs: 10_000 },
+        },
+      });
+
+      const client = await connectClient(serverUrl, {
+        auth: { token: signAccessToken(USER_ACTIVE_1) },
+      });
+      clients.push(client);
+
+      // Uppercase + whitespace UUID normalization
+      const paddedUpper = `  ${CONV_ID.toUpperCase()}  `;
+      const joinAck = await emitWithAck(client, SOCKET_EVENTS.CONVERSATION_JOIN, {
+        conversationId: paddedUpper,
+      });
+      assert.equal(joinAck.ok, true);
+      assert.equal(joinAck.conversationId, CONV_ID);
+      assert.deepEqual(seenIds, [CONV_ID]);
+
+      // Rate limit on typing (max 2 in window)
+      const t1 = await emitWithAck(client, SOCKET_EVENTS.CONVERSATION_TYPING, {
+        conversationId: paddedUpper,
+        isTyping: true,
+      });
+      const t2 = await emitWithAck(client, SOCKET_EVENTS.CONVERSATION_TYPING, {
+        conversationId: paddedUpper,
+        isTyping: false,
+      });
+      const t3 = await emitWithAck(client, SOCKET_EVENTS.CONVERSATION_TYPING, {
+        conversationId: paddedUpper,
+        isTyping: true,
+      });
+      assert.equal(t1.ok, true);
+      assert.equal(t2.ok, true);
+      assert.equal(t3.ok, false);
+      assert.equal(t3.error, 'RATE_LIMITED');
+      assert.equal(t3.statusCode, 429);
+
+      // message:send > MAX_MESSAGE_LENGTH (2000) rejected
+      const tooLongAck = await emitWithAck(client, 'message:send', {
+        conversationId: CONV_ID,
+        content: 'a'.repeat(CHAT_LIMITS.MAX_MESSAGE_LENGTH + 1),
+      });
+      assert.equal(tooLongAck.ok, false);
+      assert.equal(tooLongAck.error, 'VALIDATION_ERROR');
+      assert.equal(tooLongAck.statusCode, 400);
+
+      // User becomes LOCKED after connecting -> rejected and disconnected on message:send
+      user1Status = 'LOCKED';
+      const lockedAck = await emitWithAck(client, 'message:send', {
+        conversationId: CONV_ID,
+        content: 'hello',
+      });
+      assert.equal(lockedAck.ok, false);
+      assert.equal(lockedAck.error, 'UNAUTHORIZED');
+      assert.equal(lockedAck.statusCode, 401);
+    } finally {
+      if (previousCors === undefined) {
+        delete process.env.CORS_ORIGINS;
+      } else {
+        process.env.CORS_ORIGINS = previousCors;
+      }
+    }
+  });
+
+  test('CORS_ORIGINS cho phép origin hợp lệ và chặn origin lạ', async () => {
+    const previousCors = process.env.CORS_ORIGINS;
+    process.env.CORS_ORIGINS = 'https://allowed.rentmate.test';
+
+    try {
+      await startTestServer({
+        findUserById: async (userId) =>
+          userId === USER_ACTIVE_1 ? { id: USER_ACTIVE_1, accountStatus: 'ACTIVE' } : null,
+      });
+
+      const allowedRes = await fetch(
+        `${serverUrl}/socket.io/?EIO=4&transport=polling`,
+        {
+          headers: { Origin: 'https://allowed.rentmate.test' },
+        },
+      );
+      assert.equal(
+        allowedRes.headers.get('access-control-allow-origin'),
+        'https://allowed.rentmate.test',
+      );
+
+      const blockedRes = await fetch(
+        `${serverUrl}/socket.io/?EIO=4&transport=polling`,
+        {
+          headers: { Origin: 'https://evil.example.com' },
+        },
+      );
+      assert.equal(blockedRes.headers.get('access-control-allow-origin'), null);
+    } finally {
+      if (previousCors === undefined) {
+        delete process.env.CORS_ORIGINS;
+      } else {
+        process.env.CORS_ORIGINS = previousCors;
+      }
+    }
   });
 });

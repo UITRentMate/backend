@@ -17,8 +17,10 @@ import {
   type NotificationDbClient,
 } from '../../src/common/utils/notification.util';
 import { prisma } from '../../src/infrastructure/database/prisma';
+import { wireConversationRealtimeHooks } from '../../src/infrastructure/socket/socket.bootstrap';
 import {
   closeSocketServer,
+  conversationRoom,
   getSocketServer,
   initSocketServer,
   type SocketAckResponse,
@@ -249,6 +251,7 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
       isConversationParticipant: async (conversationId, userId) =>
         conversationId === CONV_ID && (userId === TENANT_ID || userId === LANDLORD_ID),
     });
+    wireConversationRealtimeHooks();
 
     await new Promise<void>((resolve) => {
       httpServer!.listen(0, '127.0.0.1', () => resolve());
@@ -300,15 +303,19 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
     });
     assert.equal(joinAck.ok, true);
 
-    // 1. POST /messages emits message:new + conversation:updated to participants, NOT outsider
-    const tenantMsgPromise = waitForEvent<MessageCreatedEvent>(
-      tenantSocket,
-      SOCKET_EVENTS.MESSAGE_NEW,
-    );
-    const landlordMsgPromise = waitForEvent<MessageCreatedEvent>(
-      landlordSocket,
-      SOCKET_EVENTS.MESSAGE_NEW,
-    );
+    // 1. POST /messages emits message:new (EXACTLY 1 copy via deduplicated rooms, no direction)
+    //    + conversation:updated to participants, NOT outsider
+    const tenantMsgEvents: MessageCreatedEvent[] = [];
+    const landlordMsgEvents: MessageCreatedEvent[] = [];
+    const onTenantMsg = (evt: MessageCreatedEvent) => {
+      tenantMsgEvents.push(evt);
+    };
+    const onLandlordMsg = (evt: MessageCreatedEvent) => {
+      landlordMsgEvents.push(evt);
+    };
+    tenantSocket.on(SOCKET_EVENTS.MESSAGE_NEW, onTenantMsg);
+    landlordSocket.on(SOCKET_EVENTS.MESSAGE_NEW, onLandlordMsg);
+
     const landlordUpdatedPromise = waitForEvent<{ conversationId: string; lastMessagePreview: string }>(
       landlordSocket,
       SOCKET_EVENTS.CONVERSATION_UPDATED,
@@ -329,19 +336,34 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
     assert.equal(sendBody.content, 'Chiều nay mình qua xem phòng nhé!');
     assert.equal(sendBody.data, undefined);
 
-    const [tenantMsg, landlordMsg, landlordUpdated] = await Promise.all([
-      tenantMsgPromise,
-      landlordMsgPromise,
-      landlordUpdatedPromise,
-    ]);
+    const landlordUpdated = await landlordUpdatedPromise;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    tenantSocket.off(SOCKET_EVENTS.MESSAGE_NEW, onTenantMsg);
+    landlordSocket.off(SOCKET_EVENTS.MESSAGE_NEW, onLandlordMsg);
+
+    assert.equal(tenantMsgEvents.length, 1);
+    assert.equal(landlordMsgEvents.length, 1);
+    const tenantMsg = tenantMsgEvents[0]!;
+    const landlordMsg = landlordMsgEvents[0]!;
     assert.equal(tenantMsg.conversationId, CONV_ID);
     assert.equal(tenantMsg.message.id, MSG_ID);
+    assert.equal('direction' in tenantMsg.message, false);
     assert.equal(landlordMsg.message.content, 'Chiều nay mình qua xem phòng nhé!');
+    assert.equal('direction' in landlordMsg.message, false);
     assert.equal(landlordUpdated.conversationId, CONV_ID);
     assert.equal(landlordUpdated.lastMessagePreview, 'Chiều nay mình qua xem phòng nhé!');
     await outsiderNoMsg;
 
-    // 2. PATCH /read emits messages:read
+    // 2. PATCH /read emits messages:read (EXACTLY 1 copy even when landlord is in both rooms)
+    await emitWithAck(landlordSocket, SOCKET_EVENTS.CONVERSATION_JOIN, {
+      conversationId: CONV_ID,
+    });
+    const landlordReadEvents: MessagesReadEvent[] = [];
+    const onLandlordRead = (evt: MessagesReadEvent) => {
+      landlordReadEvents.push(evt);
+    };
+    landlordSocket.on(SOCKET_EVENTS.MESSAGES_READ, onLandlordRead);
+
     const tenantReadPromise = waitForEvent<MessagesReadEvent>(
       tenantSocket,
       SOCKET_EVENTS.MESSAGES_READ,
@@ -355,11 +377,16 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
     assert.equal(readBody.conversationId, CONV_ID);
     assert.equal(readBody.unreadCount, 0);
     const readEvent = await tenantReadPromise;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    landlordSocket.off(SOCKET_EVENTS.MESSAGES_READ, onLandlordRead);
+
+    assert.equal(landlordReadEvents.length, 1);
     assert.equal(readEvent.conversationId, CONV_ID);
     assert.equal(readEvent.userId, LANDLORD_ID);
     assert.equal(readEvent.unreadCount, 0);
 
     // 3. DELETE on locked conversation emits conversation:deleted to both participants, NOT outsider
+    //    and force-leaves sockets from conversation:{id}
     isLocked = true;
     const tenantDeletedPromise = waitForEvent<ConversationDeletedEvent>(
       tenantSocket,
@@ -387,6 +414,9 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
     assert.equal(tenantDeleted.conversationId, CONV_ID);
     assert.equal(landlordDeleted.conversationId, CONV_ID);
     await outsiderNoDelete;
+
+    const remainingInRoom = getSocketServer()?.sockets.adapter.rooms.get(conversationRoom(CONV_ID));
+    assert.equal(remainingInRoom ? remainingInRoom.size : 0, 0);
   });
 
   test('conversation:typing kiểm tra canSend qua ConversationService thật và chặn khi hội thoại bị khóa', async () => {
