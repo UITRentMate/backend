@@ -8,6 +8,14 @@ import {
 } from '../../common/constants/chat.constants';
 import { ApiError } from '../../common/errors/api-error';
 import { verifyAccessToken } from '../../modules/auth/auth.security';
+import {
+  registerConversationEventHooks,
+  resetConversationEventHooks,
+} from '../../modules/conversations/conversation.events';
+import {
+  conversationService as defaultConversationService,
+  type ConversationService,
+} from '../../modules/conversations/conversation.service';
 import { prisma } from '../database/prisma';
 
 const UUID_REGEX =
@@ -38,6 +46,7 @@ export interface SocketServerDependencies {
   isConversationParticipant?: (conversationId: string, userId: string) => Promise<boolean>;
   canSendInConversation?: (conversationId: string, userId: string) => Promise<boolean>;
   sendMessage?: (input: SocketSendMessageInput) => Promise<unknown>;
+  conversationService?: ConversationService;
 }
 
 type SocketHandlers = Pick<
@@ -83,6 +92,51 @@ export function registerSocketHandlers(handlers: Partial<SocketHandlers>): void 
 
 export function resetSocketHandlers(): void {
   registeredHandlers = {};
+}
+
+/**
+ * Đấu nối các event hooks của BE-P5-04 (ConversationService / conversation.events.ts)
+ * sang Socket.IO rooms. An toàn khi io === null (các hàm emit* là no-op).
+ */
+export function wireConversationRealtimeHooks(
+  service: ConversationService = defaultConversationService,
+): void {
+  registerConversationEventHooks({
+    onMessageCreated: (payload) => {
+      emitToConversation(payload.conversationId, SOCKET_EVENTS.MESSAGE_NEW, payload);
+      for (const participantId of new Set(payload.participantIds)) {
+        emitToUser(participantId, SOCKET_EVENTS.MESSAGE_NEW, payload);
+      }
+    },
+    onMessagesRead: (payload) => {
+      emitToConversation(payload.conversationId, SOCKET_EVENTS.MESSAGES_READ, payload);
+      emitToUser(payload.userId, SOCKET_EVENTS.MESSAGES_READ, payload);
+    },
+    onConversationUpdated: (payload) => {
+      for (const participantId of new Set(payload.participantIds)) {
+        emitToUser(participantId, SOCKET_EVENTS.CONVERSATION_UPDATED, payload);
+      }
+    },
+    onConversationDeleted: (payload) => {
+      for (const participantId of new Set(payload.participantIds)) {
+        emitToUser(participantId, SOCKET_EVENTS.CONVERSATION_DELETED, payload);
+      }
+    },
+  });
+
+  registerSocketHandlers({
+    canSendInConversation: async (conversationId, userId) => {
+      try {
+        const detail = await service.getConversationDetail(userId, conversationId, { limit: 1 });
+        return detail.canSend;
+      } catch {
+        return false;
+      }
+    },
+    sendMessage: async (input) => {
+      return service.sendMessage(input.senderId, input.conversationId, input.content);
+    },
+  });
 }
 
 function isValidUuid(value: unknown): value is string {
@@ -388,6 +442,7 @@ export function initSocketServer(
   });
 
   io = server;
+  wireConversationRealtimeHooks(deps.conversationService ?? defaultConversationService);
   return server;
 }
 
@@ -396,6 +451,9 @@ export function getSocketServer(): Server | null {
 }
 
 export async function closeSocketServer(): Promise<void> {
+  resetConversationEventHooks();
+  resetSocketHandlers();
+
   if (io === null) {
     return;
   }

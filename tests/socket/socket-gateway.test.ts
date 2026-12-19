@@ -379,6 +379,7 @@ describe('Socket.IO Realtime Gateway (BE-P5-05)', () => {
       findUserById: async (userId) =>
         userId === USER_ACTIVE_1 ? { id: USER_ACTIVE_1, accountStatus: 'ACTIVE' } : null,
     });
+    resetSocketHandlers();
 
     const client = await connectClient(serverUrl, {
       auth: { token: signAccessToken(USER_ACTIVE_1) },
@@ -430,6 +431,7 @@ describe('Socket.IO Realtime Gateway (BE-P5-05)', () => {
       findUserById: async (userId) =>
         userId === USER_ACTIVE_1 ? { id: USER_ACTIVE_1, accountStatus: 'ACTIVE' } : null,
     });
+    resetSocketHandlers();
 
     const client = await connectClient(serverUrl, {
       auth: { token: signAccessToken(USER_ACTIVE_1) },

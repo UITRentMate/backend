@@ -48,53 +48,88 @@ Tài liệu đặc tả giao thức **Socket.IO v4** cho Kênh Trò chuyện n�
 | `message:new` | `conversation:{id}` & `user:{participantId}` | Xem DTO `Message` ở mục 4.1 | Ngay sau khi `POST /api/v1/conversations/{id}/messages` (hoặc `message:send`) lưu DB thành công. |
 | `messages:read` | `conversation:{id}` & `user:{userId}` | Xem DTO ở mục 4.2 | Ngay sau khi `PATCH /api/v1/conversations/{id}/read` cập nhật `lastReadAt`. |
 | `conversation:updated` | `user:{participantId}` | Xem DTO ở mục 4.3 | Khi có tin nhắn mới, cập nhật `lastMessagePreview`, `isLocked`, `unreadCount`. |
-| `conversation:deleted` | `user:{participantId}` | `{ "conversationId": "uuid" }` | Ngay sau khi `DELETE /api/v1/conversations/{id}` xóa hội thoại đã khóa khỏi DB. |
-| `notification:new` | `user:{recipientId}` | Xem DTO ở mục 4.4 | Best-effort khi `createNotification` / `createNotificationsBatch` tạo thông báo mới trên `PrismaClient` gốc (ngoài transaction). |
+| `conversation:deleted` | `user:{participantId}` | Xem DTO ở mục 4.4 | Ngay sau khi `DELETE /api/v1/conversations/{id}` xóa hội thoại đã khóa khỏi DB. |
+| `notification:new` | `user:{recipientId}` | Xem DTO ở mục 4.5 | Best-effort khi `createNotification` / `createNotificationsBatch` tạo thông báo mới trên `PrismaClient` gốc (ngoài transaction). |
 
 ---
 
 ## 4. Cấu trúc Payload chi tiết
 
-### 4.1. `message:new`
+### 4.1. `message:new` (`MessageCreatedEvent`)
 
 ```json
 {
   "conversationId": "550e8400-e29b-41d4-a716-446655440001",
+  "participantIds": [
+    "550e8400-e29b-41d4-a716-446655440020",
+    "550e8400-e29b-41d4-a716-446655440021"
+  ],
   "message": {
     "id": "550e8400-e29b-41d4-a716-446655440010",
     "conversationId": "550e8400-e29b-41d4-a716-446655440001",
     "senderId": "550e8400-e29b-41d4-a716-446655440020",
+    "direction": "outgoing",
+    "sender": {
+      "id": "550e8400-e29b-41d4-a716-446655440020",
+      "fullName": "Nguyễn Văn A",
+      "avatarUrl": null
+    },
     "content": "Chiều nay 15h mình qua xem phòng nhé.",
     "attachment": null,
     "createdAt": "2026-12-19T04:25:00.000Z"
-  }
+  },
+  "lastMessagePreview": "Chiều nay 15h mình qua xem phòng nhé.",
+  "lastMessageAt": "2026-12-19T04:25:00.000Z"
 }
 ```
 
-### 4.2. `messages:read`
+### 4.2. `messages:read` (`MessagesReadEvent`)
 
 ```json
 {
   "conversationId": "550e8400-e29b-41d4-a716-446655440001",
   "userId": "550e8400-e29b-41d4-a716-446655440020",
-  "lastReadAt": "2026-12-19T04:26:00.000Z"
+  "participantIds": [
+    "550e8400-e29b-41d4-a716-446655440020",
+    "550e8400-e29b-41d4-a716-446655440021"
+  ],
+  "lastReadAt": "2026-12-19T04:26:00.000Z",
+  "unreadCount": 0
 }
 ```
 
-### 4.3. `conversation:updated`
+### 4.3. `conversation:updated` (`ConversationUpdatedEvent`)
 
 ```json
 {
   "conversationId": "550e8400-e29b-41d4-a716-446655440001",
+  "participantIds": [
+    "550e8400-e29b-41d4-a716-446655440020",
+    "550e8400-e29b-41d4-a716-446655440021"
+  ],
   "lastMessagePreview": "Chiều nay 15h mình qua xem phòng nhé.",
   "lastMessageAt": "2026-12-19T04:25:00.000Z",
   "isLocked": false,
   "canSend": true,
-  "canDelete": false
+  "canDelete": false,
+  "updatedAt": "2026-12-19T04:25:00.000Z"
 }
 ```
 
-### 4.4. `notification:new`
+### 4.4. `conversation:deleted` (`ConversationDeletedEvent`)
+
+```json
+{
+  "conversationId": "550e8400-e29b-41d4-a716-446655440001",
+  "participantIds": [
+    "550e8400-e29b-41d4-a716-446655440020",
+    "550e8400-e29b-41d4-a716-446655440021"
+  ],
+  "deletedAt": "2026-12-19T04:30:00.000Z"
+}
+```
+
+### 4.5. `notification:new`
 
 Khi gọi qua `createNotification(prisma, input)` (có bản ghi đầy đủ từ DB):
 
