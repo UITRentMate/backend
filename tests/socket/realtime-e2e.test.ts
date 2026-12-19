@@ -240,6 +240,7 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
     stub(conversationRepository, 'markAsRead', async () => new Date('2026-12-19T04:31:00.000Z'));
     stub(conversationRepository, 'deleteConversationAndCollectAttachments', async () => ({
       attachmentPublicIds: [],
+      participantIds: [TENANT_ID, LANDLORD_ID],
     }));
 
     httpServer = createServer(app);
@@ -323,6 +324,10 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
       body: JSON.stringify({ content: 'Chiều nay mình qua xem phòng nhé!' }),
     });
     assert.equal(sendRes.status, 201);
+    const sendBody = (await sendRes.json()) as { id: string; content: string; data?: unknown };
+    assert.equal(sendBody.id, MSG_ID);
+    assert.equal(sendBody.content, 'Chiều nay mình qua xem phòng nhé!');
+    assert.equal(sendBody.data, undefined);
 
     const [tenantMsg, landlordMsg, landlordUpdated] = await Promise.all([
       tenantMsgPromise,
@@ -346,6 +351,9 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
       headers: { Authorization: `Bearer ${landlordToken}` },
     });
     assert.equal(readRes.status, 200);
+    const readBody = (await readRes.json()) as { conversationId: string; unreadCount: number };
+    assert.equal(readBody.conversationId, CONV_ID);
+    assert.equal(readBody.unreadCount, 0);
     const readEvent = await tenantReadPromise;
     assert.equal(readEvent.conversationId, CONV_ID);
     assert.equal(readEvent.userId, LANDLORD_ID);
@@ -368,6 +376,9 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
       headers: { Authorization: `Bearer ${tenantToken}` },
     });
     assert.equal(deleteRes.status, 200);
+    const deleteBody = (await deleteRes.json()) as { conversationId: string; deleted: boolean };
+    assert.equal(deleteBody.conversationId, CONV_ID);
+    assert.equal(deleteBody.deleted, true);
 
     const [tenantDeleted, landlordDeleted] = await Promise.all([
       tenantDeletedPromise,
