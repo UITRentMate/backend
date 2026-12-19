@@ -249,6 +249,7 @@ export class MatchExplanationService {
         systemInstruction: MATCH_EXPLANATION_SYSTEM_INSTRUCTION,
         prompt: buildMatchExplanationPrompt(myProfile, targetProfile, score, factors),
         temperature: 0.3,
+        maxOutputTokens: 1500,
       });
 
       const sanitized = sanitizeAiMatchExplanationOutput(raw);

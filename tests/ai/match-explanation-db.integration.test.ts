@@ -6,6 +6,7 @@ import { ApiError } from '../../src/common/errors/api-error';
 import {
   AiServiceUnavailableError,
   type AiClient,
+  type AiGenerateOptions,
 } from '../../src/infrastructure/ai/gemini.client';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { MatchExplanationService } from '../../src/modules/ai/match-explanation.service';
@@ -69,6 +70,15 @@ const describeDb = dbGuard.ok || dbGuard.fatal ? describe : describe.skip;
 
 describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-35, BR-20..22)', () => {
   const marker = randomUUID().slice(0, 8);
+  const phoneSeedBase = Date.now() % 90_000_000;
+  const makePhone = (offset: number) =>
+    `09${String((phoneSeedBase + offset) % 100_000_000).padStart(8, '0')}`;
+  const callerPhone = makePhone(101);
+  const matchedPhone = makePhone(102);
+  const pausedPhone = makePhone(103);
+  const genderMismatchPhone = makePhone(104);
+  const acceptedPausedPhone = makePhone(105);
+
   const callerUserId = randomUUID();
   const matchedUserId = randomUUID();
   const pausedUserId = randomUUID();
@@ -93,7 +103,7 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
           email: `me-p507-${marker}@test.local`,
           passwordHash: 'hash',
           fullName: 'Caller Secret Name',
-          phone: '0901110001',
+          phone: callerPhone,
           role: 'TENANT',
           accountStatus: 'ACTIVE',
         },
@@ -102,7 +112,7 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
           email: `cand-p507-${marker}@test.local`,
           passwordHash: 'hash',
           fullName: 'Candidate Secret Name',
-          phone: '0901110002',
+          phone: matchedPhone,
           role: 'TENANT',
           accountStatus: 'ACTIVE',
         },
@@ -111,7 +121,7 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
           email: `paused-p507-${marker}@test.local`,
           passwordHash: 'hash',
           fullName: 'Paused User',
-          phone: '0901110003',
+          phone: pausedPhone,
           role: 'TENANT',
           accountStatus: 'ACTIVE',
         },
@@ -120,7 +130,7 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
           email: `gender-p507-${marker}@test.local`,
           passwordHash: 'hash',
           fullName: 'Gender Mismatch User',
-          phone: '0901110004',
+          phone: genderMismatchPhone,
           role: 'TENANT',
           accountStatus: 'ACTIVE',
         },
@@ -129,7 +139,7 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
           email: `accepted-p507-${marker}@test.local`,
           passwordHash: 'hash',
           fullName: 'Accepted Paused User',
-          phone: '0901110005',
+          phone: acceptedPausedPhone,
           role: 'TENANT',
           accountStatus: 'ACTIVE',
         },
@@ -150,7 +160,7 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
           hasPets: false,
           cookingFrequency: 'OCCASIONALLY',
           noiseLevel: 'QUIET',
-          bio: 'SĐT riêng 0901110001',
+          bio: `SĐT riêng ${callerPhone}`,
           status: 'SEARCHING',
         },
         {
@@ -165,7 +175,7 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
           hasPets: false,
           cookingFrequency: 'OCCASIONALLY',
           noiseLevel: 'QUIET',
-          bio: 'SĐT riêng 0901110002',
+          bio: `SĐT riêng ${matchedPhone}`,
           status: 'SEARCHING',
         },
         {
@@ -225,6 +235,10 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
   });
 
   after(async () => {
+    if (!dbGuard.ok) {
+      await prisma.$disconnect();
+      return;
+    }
     await prisma.roommateConnection.deleteMany({ where: { id: acceptedConnectionId } });
     await prisma.roommateProfile.deleteMany({
       where: {
@@ -261,7 +275,7 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
       async generateText() {
         return '';
       },
-      async generateJson<T>(options) {
+      async generateJson<T>(options: AiGenerateOptions): Promise<T> {
         capturedPrompt = options.prompt;
         return {
           summary: 'Hai bạn hòa hợp tuyệt đối trên toàn bộ tiêu chí.',
@@ -297,8 +311,8 @@ describeDb('BE-P5-07 AI Match Explanation — PostgreSQL Integration Tests (UC-3
 
     const okRes = await service.explain(callerUserId, { candidateProfileId: matchedProfileId });
     assert.equal(okRes.score, 100);
-    assert.ok(!capturedPrompt.includes('0901110001'));
-    assert.ok(!capturedPrompt.includes('0901110002'));
+    assert.ok(!capturedPrompt.includes(callerPhone));
+    assert.ok(!capturedPrompt.includes(matchedPhone));
     assert.ok(!capturedPrompt.includes('Caller Secret Name'));
     assert.ok(!capturedPrompt.includes('Candidate Secret Name'));
   });
