@@ -12,6 +12,7 @@ import {
 } from './ai.shared';
 import { parseRoomSearchFallback } from './room-search.fallback';
 import {
+  MAX_PROMPT_AMENITIES,
   roomSearchRepository,
   type RoomSearchRepository,
   type RoomSearchRepositoryCriteria,
@@ -241,7 +242,7 @@ function sanitizeAmenityPromptName(name: string): string {
 function buildExtractionPrompt(query: string, catalog: AmenityCatalogItem[]): string {
   const sanitizedQuery = sanitizePiiText(query);
   const safeAmenityNames = catalog
-    .slice(0, 100)
+    .slice(0, MAX_PROMPT_AMENITIES)
     .map((item) => sanitizeAmenityPromptName(item.name))
     .filter(Boolean);
   const amenityList =

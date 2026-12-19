@@ -42,34 +42,43 @@ const PET_POSITIVE_REGEX =
 const PET_NEGATIVE_REGEX =
   /\b(?:khong|cam|ko|k)\s+(?:cho\s+)?(?:duoc\s+)?(?:nuoi\s+)?(?:thu cung|cho meo|cho|meo|pet)\b/i;
 
-const UNIT_PRICE_RANGE_REGEX =
-  /\b(\d+(?:[.,]\d+)?)(?:\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?)?\s*(?:-|–|den|toi)\s*(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
-const VND_PRICE_RANGE_REGEX =
-  /\b(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\s*(?:-|–|den|toi)\s*(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\b/i;
+// Loại bỏ các cụm số không phải tiền thuê phòng (mã phòng, SĐT, tiền cọc) trước khi parse giá
+const NON_RENT_NUMBER_PHRASES_REGEX =
+  /\b(?:ma phong|ma|so phong|so|lien he|sdt|dt|hotline|zalo|dat coc|tien coc|coc)\s+[\d.,]+(?:\s*(?:d|dong|vnd|k|tr|trieu))?\b/gi;
+const PHONE_LIKE_DOTTED_REGEX = /\b0\d{2}[.,]\d{3}[.,]\d{3,4}\b/g;
+
+// Hỗ trợ khoảng giá cùng đơn vị, VNĐ đầy đủ hoặc trộn định dạng (VD: "2.500.000 - 3tr5", "2-4 triệu")
+const MIXED_PRICE_RANGE_REGEX =
+  /(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{6,9}|\d+(?:[.,]\d+)?)(?:\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?|\s*(d|dong|vnd))?\s*(?:-|–|den|toi)\s*(\d{1,3}(?:[.,]\d{3})+|\d{6,9}|\d+(?:[.,]\d+)?)(?:\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?|\s*(d|dong|vnd))?(?![\d.,])/i;
 
 const UNIT_PRICE_MAX_REGEX =
   /(?:duoi|toi da|khong qua|nho hon|<=|<|tam|khoang|gia)\s+(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
 const VND_PRICE_MAX_REGEX =
-  /(?:duoi|toi da|khong qua|nho hon|<=|<|tam|khoang|gia)\s+(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\b/i;
+  /(?:duoi|toi da|khong qua|nho hon|<=|<|tam|khoang|gia)\s+(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?(?![\d.,])/i;
 
 const UNIT_PRICE_MIN_REGEX =
   /(?:tren|tu|toi thieu|it nhat|lon hon|>=|>)\s+(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
 const VND_PRICE_MIN_REGEX =
-  /(?:tren|tu|toi thieu|it nhat|lon hon|>=|>)\s+(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\b/i;
+  /(?:tren|tu|toi thieu|it nhat|lon hon|>=|>)\s+(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?(?![\d.,])/i;
 
-const UNIT_PRICE_STANDALONE_REGEX = /\b(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
-const VND_PRICE_STANDALONE_REGEX = /\b(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(?:d|dong|vnd))?\b/i;
+const UNIT_PRICE_STANDALONE_REGEX =
+  /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(tr|trieu|k|nghin|ngan)(\d{1,3})?\b/i;
+const VND_PRICE_STANDALONE_REGEX =
+  /(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?:\s*(d|dong|vnd))?(?![\d.,])/i;
+
+const FULL_VND_SHAPE_REGEX = /^(?:\d{1,3}(?:[.,]\d{3})+|\d{6,9})$/;
 
 const INVALID_LOCATION_START_REGEX =
-  /^(?:duoi\s+\d|tren\s+\d|tu\s+\d|toi da\s+\d|khong qua\s+\d|khoang\s+\d|tam\s+\d|gia\s+\d|gia re\b|co\s+(?:may|wifi|wi-fi|gac|ban cong|tu lanh|cho de xe|bai|dieu hoa|noi that)\b|cho\s+\d|cho\s+nuoi\b|ghep\b|o ghep\b|dien tich\b|khong\s+(?:nuoi|thu cung)\b|\d)/i;
+  /^(?:duoi\s+\d|tren\s+\d|tu\s+\d|toi da\s+\d|khong qua\s+\d|khoang\s+\d|tam\s+\d|gia\s+\d|gia re(?=$|\s)|co\s+(?:may|wifi|wi-fi|gac|ban cong|tu lanh|cho de xe|bai|dieu hoa|noi that)(?=$|\s)|cho\s+\d|cho\s+nuoi(?=$|\s)|ghep(?=$|\s)|o ghep(?=$|\s)|dien tich(?=$|\s)|khong\s+(?:cho|nuoi|thu cung)(?=$|\s)|\d)/i;
 
 const LOCATION_CLAUSE_BOUNDARIES: RegExp[] = [
   /\s+(?:dưới|duoi|trên|tren|từ|tu|tối đa|toi da|không quá|khong qua|khoảng|khoang|tầm|tam|giá|gia|<=|<|>=|>)\s+\d/i,
-  /\s+(?:giá rẻ|gia re|diện tích|dien tich|không nuôi|khong nuoi|không thú|khong thu)\b/i,
-  /\s+(?:có|co)\s+(?:máy|may|wifi|wi-fi|gác|gac|ban công|ban cong|tủ|tu|chỗ để xe|cho de xe|bãi|bai|điều hòa|dieu hoa|nội thất|noi that)/i,
-  /\s+(?:cho)\s+(?:\d+\s*(?:người|nguoi|bạn|ban|sinh viên|sv)|nuôi|nuoi)/i,
-  /\s+\d+(?:[.,]\d+)?\s*(?:tr|triệu|trieu|k|nghìn|nghin|ngàn|ngan|đ|d|đồng|dong|vnd|m2|m\u00b2|người|nguoi)\b/i,
-  /\s+(?:\d{1,3}(?:[.,]\d{3})+|\d{6,9})\b/i,
+  /\s+(?:giá rẻ|gia re|diện tích|dien tich|không cho|khong cho|không nuôi|khong nuoi|không thú|khong thu)(?=$|[\s,.;!?])/i,
+  /\s+(?:có|co)\s+(?:máy|may|wifi|wi-fi|gác|gac|ban công|ban cong|tủ|tu|chỗ để xe|cho de xe|bãi|bai|điều hòa|dieu hoa|nội thất|noi that)(?=$|[\s,.;!?])/i,
+  /\s+(?:wifi|wi-fi|máy lạnh|may lanh|máy giặt|may giat|gác lửng|gac lung|ban công|ban cong|đặt cọc|dat coc)(?=$|[\s,.;!?])/i,
+  /\s+(?:cho)\s+(?:\d+\s*(?:người|nguoi|bạn|ban|sinh viên|sv)|nuôi|nuoi)(?=$|[\s,.;!?])/i,
+  /\s+\d+(?:[.,]\d+)?\s*(?:tr|triệu|trieu|k|nghìn|nghin|ngàn|ngan|đ|d|đồng|dong|vnd|m2|m\u00b2|người|nguoi)(?=$|[\s,.;!?])/i,
+  /\s+(?:\d{1,3}(?:[.,]\d{3})+|\d{6,9})(?=$|[\s,.;!?])/i,
 ];
 
 function clampReasonablePrice(value: number | null): number | null {
@@ -108,43 +117,79 @@ function parseUnitPriceToken(
   return null;
 }
 
-function parseFullVndToken(rawNumber: string): number | null {
+function parseFullVndToken(rawNumber: string, minAllowed = 100_000): number | null {
+  if (/^0\d/.test(rawNumber)) {
+    return null;
+  }
   const digitsOnly = rawNumber.replace(/[.,]/g, '');
   const parsed = Number(digitsOnly);
-  if (!Number.isFinite(parsed) || parsed < 100_000) {
+  if (!Number.isFinite(parsed) || parsed < minAllowed) {
     return null;
   }
   return clampReasonablePrice(Math.round(parsed));
 }
 
-function extractPriceRange(queryWithoutAreas: string): { minPrice: number; maxPrice: number } | null {
-  const unitMatch = UNIT_PRICE_RANGE_REGEX.exec(queryWithoutAreas);
-  if (unitMatch) {
-    const leftUnit = unitMatch[2] || unitMatch[5];
-    const leftVal = parseUnitPriceToken(unitMatch[1], leftUnit, unitMatch[3]);
-    const rightVal = parseUnitPriceToken(unitMatch[4], unitMatch[5], unitMatch[6]);
-    if (leftVal !== null && rightVal !== null) {
-      return { minPrice: Math.min(leftVal, rightVal), maxPrice: Math.max(leftVal, rightVal) };
-    }
+function parseRangeSide(
+  rawNumber: string,
+  unitRaw: string | undefined,
+  shorthandDecimal: string | undefined,
+  vndUnit: string | undefined,
+  inheritedUnit?: string,
+): number | null {
+  if (unitRaw) {
+    return parseUnitPriceToken(rawNumber, unitRaw, shorthandDecimal);
   }
-
-  const vndMatch = VND_PRICE_RANGE_REGEX.exec(queryWithoutAreas);
-  if (vndMatch) {
-    const leftVal = parseFullVndToken(vndMatch[1]);
-    const rightVal = parseFullVndToken(vndMatch[2]);
-    if (leftVal !== null && rightVal !== null) {
-      return { minPrice: Math.min(leftVal, rightVal), maxPrice: Math.max(leftVal, rightVal) };
-    }
+  if (vndUnit || FULL_VND_SHAPE_REGEX.test(rawNumber)) {
+    return parseFullVndToken(rawNumber);
   }
-
+  if (inheritedUnit) {
+    return parseUnitPriceToken(rawNumber, inheritedUnit);
+  }
   return null;
 }
 
-function extractPrices(normalizedQuery: string): { minPrice: number | null; maxPrice: number | null } {
-  // Loại bỏ cụm diện tích (20m2, 25m²) trước khi nhận diện giá để tránh nhầm đơn vị
-  const queryWithoutAreas = normalizedQuery.replace(AREA_TOKEN_REGEX, ' ');
+function extractPriceRange(priceSearchText: string): { minPrice: number; maxPrice: number } | null {
+  const match = MIXED_PRICE_RANGE_REGEX.exec(priceSearchText);
+  if (!match) {
+    return null;
+  }
 
-  const range = extractPriceRange(queryWithoutAreas);
+  const [, leftNum, leftUnit, leftShort, leftVnd, rightNum, rightUnit, rightShort, rightVnd] =
+    match;
+
+  // Phải có ít nhất một vế mang đơn vị tiền hoặc định dạng VNĐ đầy đủ để tránh bắt nhầm số thường
+  const hasMoneySignal = Boolean(
+    leftUnit ||
+      leftVnd ||
+      rightUnit ||
+      rightVnd ||
+      FULL_VND_SHAPE_REGEX.test(leftNum) ||
+      FULL_VND_SHAPE_REGEX.test(rightNum),
+  );
+  if (!hasMoneySignal) {
+    return null;
+  }
+
+  const leftVal = parseRangeSide(leftNum, leftUnit, leftShort, leftVnd, rightUnit);
+  const rightVal = parseRangeSide(rightNum, rightUnit, rightShort, rightVnd, leftUnit);
+  if (leftVal === null || rightVal === null) {
+    return null;
+  }
+
+  return {
+    minPrice: Math.min(leftVal, rightVal),
+    maxPrice: Math.max(leftVal, rightVal),
+  };
+}
+
+function extractPrices(normalizedQuery: string): { minPrice: number | null; maxPrice: number | null } {
+  // Loại bỏ cụm diện tích, mã phòng, SĐT và tiền cọc trước khi nhận diện giá thuê
+  const priceSearchText = normalizedQuery
+    .replace(AREA_TOKEN_REGEX, ' ')
+    .replace(NON_RENT_NUMBER_PHRASES_REGEX, ' ')
+    .replace(PHONE_LIKE_DOTTED_REGEX, ' ');
+
+  const range = extractPriceRange(priceSearchText);
   if (range) {
     return range;
   }
@@ -152,34 +197,35 @@ function extractPrices(normalizedQuery: string): { minPrice: number | null; maxP
   let maxPrice: number | null = null;
   let minPrice: number | null = null;
 
-  const maxUnit = UNIT_PRICE_MAX_REGEX.exec(queryWithoutAreas);
+  const maxUnit = UNIT_PRICE_MAX_REGEX.exec(priceSearchText);
   if (maxUnit) {
     maxPrice = parseUnitPriceToken(maxUnit[1], maxUnit[2], maxUnit[3]);
   } else {
-    const maxVnd = VND_PRICE_MAX_REGEX.exec(queryWithoutAreas);
+    const maxVnd = VND_PRICE_MAX_REGEX.exec(priceSearchText);
     if (maxVnd) {
       maxPrice = parseFullVndToken(maxVnd[1]);
     }
   }
 
-  const minUnit = UNIT_PRICE_MIN_REGEX.exec(queryWithoutAreas);
+  const minUnit = UNIT_PRICE_MIN_REGEX.exec(priceSearchText);
   if (minUnit) {
     minPrice = parseUnitPriceToken(minUnit[1], minUnit[2], minUnit[3]);
   } else {
-    const minVnd = VND_PRICE_MIN_REGEX.exec(queryWithoutAreas);
+    const minVnd = VND_PRICE_MIN_REGEX.exec(priceSearchText);
     if (minVnd) {
       minPrice = parseFullVndToken(minVnd[1]);
     }
   }
 
   if (minPrice === null && maxPrice === null) {
-    const standaloneUnit = UNIT_PRICE_STANDALONE_REGEX.exec(queryWithoutAreas);
+    const standaloneUnit = UNIT_PRICE_STANDALONE_REGEX.exec(priceSearchText);
     if (standaloneUnit) {
       maxPrice = parseUnitPriceToken(standaloneUnit[1], standaloneUnit[2], standaloneUnit[3]);
     } else {
-      const standaloneVnd = VND_PRICE_STANDALONE_REGEX.exec(queryWithoutAreas);
+      const standaloneVnd = VND_PRICE_STANDALONE_REGEX.exec(priceSearchText);
       if (standaloneVnd) {
-        maxPrice = parseFullVndToken(standaloneVnd[1]);
+        const hasCurrencyUnit = Boolean(standaloneVnd[2]);
+        maxPrice = parseFullVndToken(standaloneVnd[1], hasCurrencyUnit ? 100_000 : 500_000);
       }
     }
   }
@@ -251,7 +297,8 @@ function extractLocationByPreposition(originalQuery: string): string | null {
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  const prepRegex = /(?:^|[\s,.;!?])(?:khu vực|khu vuc|gần|gan|tại|tai|ở|o)\s+/gi;
+  const prepRegex =
+    /(?:^|[\s,.;!?])(?:ở khu vực|o khu vuc|tại khu vực|tai khu vuc|gần khu vực|gan khu vuc|khu vực|khu vuc|gần|gan|tại|tai|ở|o)\s+/gi;
   let match: RegExpExecArray | null;
 
   while ((match = prepRegex.exec(cleanedOriginal)) !== null) {

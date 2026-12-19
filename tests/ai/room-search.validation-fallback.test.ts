@@ -301,5 +301,46 @@ describe('BE-P5-06 parseRoomSearchFallback (Deterministic Vietnamese Regex/Keywo
     );
     assert.equal(vndRange.minPrice, 2_500_000);
     assert.equal(vndRange.maxPrice, 3_500_000);
+
+    const mixedRange = parseRoomSearchFallback('Phòng 2.500.000 - 3tr5 ở Thủ Đức', SAMPLE_AMENITIES);
+    assert.equal(mixedRange.minPrice, 2_500_000);
+    assert.equal(mixedRange.maxPrice, 3_500_000);
+  });
+
+  it('không bắt nhầm mã phòng, số thường, SĐT, tiền cọc làm giá thuê và cắt sạch đuôi địa danh', () => {
+    assert.equal(
+      parseRoomSearchFallback('Phòng mã 102030 ở Thủ Đức', SAMPLE_AMENITIES).maxPrice,
+      null,
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng số 123456789 ở Thủ Đức', SAMPLE_AMENITIES).maxPrice,
+      null,
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng liên hệ 090.123.456 ở Thủ Đức', SAMPLE_AMENITIES).maxPrice,
+      null,
+    );
+    assert.equal(
+      parseRoomSearchFallback('Phòng ở Thủ Đức đặt cọc 500.000', SAMPLE_AMENITIES).maxPrice,
+      null,
+    );
+
+    assert.equal(
+      parseRoomSearchFallback('Phòng ở Võ Văn Ngân giá rẻ', SAMPLE_AMENITIES).locationKeyword,
+      'Võ Văn Ngân',
+    );
+    const tanCang = parseRoomSearchFallback(
+      'Phòng ở Tân Cảng không cho nuôi thú cưng',
+      SAMPLE_AMENITIES,
+    );
+    assert.equal(tanCang.locationKeyword, 'Tân Cảng');
+    assert.equal(tanCang.petFriendlyHint, false);
+
+    const hoConRua = parseRoomSearchFallback(
+      'Phòng ở khu vực Hồ Con Rùa wifi',
+      SAMPLE_AMENITIES,
+    );
+    assert.equal(hoConRua.locationKeyword, 'Hồ Con Rùa');
+    assert.deepEqual(hoConRua.amenities, ['Wi-Fi']);
   });
 });
