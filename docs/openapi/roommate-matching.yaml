@@ -889,7 +889,7 @@ paths:
       tags:
         - Roommate Groups
       summary: Giải tán nhóm ở ghép
-      description: Chuyển trạng thái nhóm sang `DISSOLVED`, đóng toàn bộ thành viên (`leftAt = now()`), khóa kênh chat nhóm sang chế độ chỉ đọc và gửi thông báo `ROOMMATE_GROUP_DISSOLVED`.
+      description: Chuyển trạng thái nhóm sang `DISSOLVED`, đóng toàn bộ thành viên (`leftAt = now()`), hủy các lời mời đang `PENDING` và gửi thông báo `ROOMMATE_GROUP_DISSOLVED`. Trạng thái chỉ đọc của kênh chat nhóm sau khi `DISSOLVED` được enforce bởi module chat (`BE-P5-04`/`05`) dựa trên `roommateGroup.status === 'DISSOLVED'`.
       operationId: dissolveRoommateGroup
       security:
         - BearerAuth: []
@@ -2003,7 +2003,10 @@ components:
         groupName:
           type: string
         groupCode:
-          type: string
+          type:
+            - string
+            - "null"
+          description: Chỉ trả về khi người xem là thành viên/trưởng nhóm đang hoạt động hoặc lời mời đã ở trạng thái `ACCEPTED`; trả `null` cho lời mời `RECEIVED` ở trạng thái `PENDING`, `REJECTED`, hoặc `CANCELLED`.
         districtKeyword:
           type: string
         budgetPerPerson:

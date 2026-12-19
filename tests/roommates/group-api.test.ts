@@ -11,7 +11,16 @@ import { signAccessToken } from '../../src/modules/auth/auth.security';
 import { rentalRequestRouter } from '../../src/modules/rental-requests/rental-request.routes';
 import { RentalRequestRepository } from '../../src/modules/rental-requests/rental-request.repository';
 import { roommateRouter } from '../../src/modules/roommates';
-import { RoommateGroupRepository } from '../../src/modules/roommates/group.repository';
+import {
+  isActiveProfileMemberConflict,
+  isGroupCodeConflict,
+  isPendingInvitationConflict,
+  RoommateGroupRepository,
+} from '../../src/modules/roommates/group.repository';
+import {
+  mapToGroupInvitationDTO,
+  mapToGroupMemberDTO,
+} from '../../src/modules/roommates/group.mapper';
 import type {
   RoommateGroupDetailRecord,
   RoommateGroupInvitationRecord,
@@ -433,6 +442,7 @@ test('Invitation respond, join-by-code, transfer-leader, leave, remove, dissolve
     items: [makeInvitationRecord()],
     totalItems: 1,
   }));
+  stub(RoommateGroupRepository, 'findActiveMembershipByProfileId', async () => null);
   stub(RoommateGroupRepository, 'findInvitationById', async () => makeInvitationRecord());
   stub(RoommateGroupRepository, 'acceptInvitationWithLock', async () => ({
     invitation: makeInvitationRecord({ status: 'ACCEPTED', respondedAt: new Date() }),
@@ -468,6 +478,7 @@ test('Invitation respond, join-by-code, transfer-leader, leave, remove, dissolve
     );
     assert.equal(listRes.status, 200);
     assert.equal(listRes.json.totalItems, 1);
+    assert.equal(listRes.json.items[0].groupCode, null);
 
     const acceptRes = await requestJson(
       baseUrl,
@@ -478,6 +489,7 @@ test('Invitation respond, join-by-code, transfer-leader, leave, remove, dissolve
     );
     assert.equal(acceptRes.status, 200);
     assert.equal(acceptRes.json.invitation.status, 'ACCEPTED');
+    assert.equal(acceptRes.json.invitation.groupCode, 'AB12CD34');
 
     const joinRes = await requestJson(
       baseUrl,
@@ -597,5 +609,133 @@ test('POST /api/v1/rental-requests with roommateGroupId checks LEADER role (403)
     );
     assert.equal(exceedsRes.status, 422);
     assert.equal(exceedsRes.json.code, 'EXCEEDS_ROOM_MAX_OCCUPANTS');
+  });
+});
+
+test('P2002 helpers match real Prisma 6.19.3 metadata shapes', () => {
+  const memberConflict = new Prisma.PrismaClientKnownRequestError(
+    'Unique constraint failed on the fields: (`profile_id`)',
+    {
+      code: 'P2002',
+      clientVersion: '6.19.3',
+      meta: { modelName: 'RoommateGroupMember', target: ['profile_id'] },
+    },
+  );
+  assert.equal(isActiveProfileMemberConflict(memberConflict), true);
+  assert.equal(isPendingInvitationConflict(memberConflict), false);
+  assert.equal(isGroupCodeConflict(memberConflict), false);
+
+  const invitationConflict = new Prisma.PrismaClientKnownRequestError(
+    'Unique constraint failed on the fields: (`group_id`,`invited_profile_id`)',
+    {
+      code: 'P2002',
+      clientVersion: '6.19.3',
+      meta: {
+        modelName: 'RoommateGroupInvitation',
+        target: ['group_id', 'invited_profile_id'],
+      },
+    },
+  );
+  assert.equal(isPendingInvitationConflict(invitationConflict), true);
+  assert.equal(isActiveProfileMemberConflict(invitationConflict), false);
+
+  const groupCodeConflict = new Prisma.PrismaClientKnownRequestError(
+    'Unique constraint failed on the fields: (`group_code`)',
+    {
+      code: 'P2002',
+      clientVersion: '6.19.3',
+      meta: { modelName: 'RoommateGroup', target: ['group_code'] },
+    },
+  );
+  assert.equal(isGroupCodeConflict(groupCodeConflict), true);
+  assert.equal(isActiveProfileMemberConflict(groupCodeConflict), false);
+});
+
+test('Mappers hide groupCode for non-member non-accepted invitations and mask phone for inactive users', () => {
+  const pendingInvite = makeInvitationRecord({ status: 'PENDING' });
+  assert.equal(
+    mapToGroupInvitationDTO(pendingInvite, {
+      viewerProfileId: memberProfileId,
+      viewerIsActiveMember: false,
+    }).groupCode,
+    null,
+  );
+  assert.equal(
+    mapToGroupInvitationDTO(pendingInvite, {
+      viewerProfileId: leaderProfileId,
+      viewerIsActiveMember: true,
+    }).groupCode,
+    'AB12CD34',
+  );
+  assert.equal(
+    mapToGroupInvitationDTO(makeInvitationRecord({ status: 'REJECTED' }), {
+      viewerProfileId: memberProfileId,
+      viewerIsActiveMember: false,
+    }).groupCode,
+    null,
+  );
+  assert.equal(
+    mapToGroupInvitationDTO(makeInvitationRecord({ status: 'CANCELLED' }), {
+      viewerProfileId: memberProfileId,
+      viewerIsActiveMember: false,
+    }).groupCode,
+    null,
+  );
+  assert.equal(
+    mapToGroupInvitationDTO(makeInvitationRecord({ status: 'ACCEPTED' }), {
+      viewerProfileId: memberProfileId,
+      viewerIsActiveMember: false,
+    }).groupCode,
+    'AB12CD34',
+  );
+
+  const activeMember = makeGroupRecord().members[1];
+  assert.equal(mapToGroupMemberDTO(activeMember).phone, '0901000002');
+  const suspendedMember = {
+    ...activeMember,
+    profile: {
+      ...activeMember.profile,
+      user: { ...activeMember.profile.user, accountStatus: 'SUSPENDED' },
+    },
+  };
+  assert.equal(mapToGroupMemberDTO(suspendedMember).phone, null);
+});
+
+test('POST /api/v1/roommate-groups/join-by-code enforces per-user rate limit (429)', async () => {
+  const rateLimitedUser = {
+    id: '550e8400-e29b-41d4-a716-446655440099',
+    fullName: 'Rate Limited Tenant',
+    role: 'TENANT',
+    accountStatus: 'ACTIVE',
+  };
+  stub(prisma.user, 'findUnique', async ({ where }: any) =>
+    where.id === rateLimitedUser.id ? rateLimitedUser : null,
+  );
+  stub(RoommateRepository, 'findProfileByUserId', async () =>
+    makeProfile({ id: '550e8400-e29b-41d4-a716-446655440199', userId: rateLimitedUser.id }),
+  );
+  stub(RoommateGroupRepository, 'joinByCodeWithLock', async () => makeGroupRecord());
+
+  await withServer(async (baseUrl) => {
+    const token = signAccessToken(rateLimitedUser.id);
+    for (let i = 0; i < 10; i++) {
+      const res = await requestJson(
+        baseUrl,
+        'POST',
+        '/api/v1/roommate-groups/join-by-code',
+        token,
+        { groupCode: 'AB12CD34' },
+      );
+      assert.equal(res.status, 200);
+    }
+    const blocked = await requestJson(
+      baseUrl,
+      'POST',
+      '/api/v1/roommate-groups/join-by-code',
+      token,
+      { groupCode: 'AB12CD34' },
+    );
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.json.code, 'RATE_LIMIT_EXCEEDED');
   });
 });

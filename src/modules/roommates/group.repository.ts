@@ -7,6 +7,7 @@ import {
   ROOMMATE_GROUP_INVITATION_STATUS,
   ROOMMATE_GROUP_MEMBER_ROLE,
   ROOMMATE_GROUP_STATUS,
+  ROOMMATE_NOTIFICATION_EVENT_TYPE,
   type RoommateGroupStatus,
 } from '../../common/constants/roommate.constants';
 import { ApiError } from '../../common/errors/api-error';
@@ -166,34 +167,74 @@ interface LockedGroupRow {
   groupCode: string;
 }
 
-function getUniqueConstraintTarget(error: unknown): string {
+function getUniqueConstraintMeta(error: unknown): {
+  modelName: string;
+  target: string;
+  message: string;
+} | null {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
-    return '';
+    return null;
   }
+  const metaModel = typeof error.meta?.modelName === 'string' ? error.meta.modelName : '';
   const metaTarget = error.meta?.target;
   const targetStr = Array.isArray(metaTarget) ? metaTarget.join(',') : String(metaTarget ?? '');
-  return `${targetStr} ${error.message}`.toLowerCase();
+  return {
+    modelName: metaModel,
+    target: targetStr.toLowerCase(),
+    message: error.message.toLowerCase(),
+  };
 }
 
 export function isGroupCodeConflict(error: unknown): boolean {
-  const target = getUniqueConstraintTarget(error);
-  return target.includes('group_code') || target.includes('groupcode');
+  const meta = getUniqueConstraintMeta(error);
+  if (!meta) return false;
+  return (
+    meta.target.includes('group_code') ||
+    meta.target.includes('groupcode') ||
+    meta.message.includes('group_code') ||
+    meta.message.includes('groupcode')
+  );
 }
 
 export function isActiveProfileMemberConflict(error: unknown): boolean {
-  const target = getUniqueConstraintTarget(error);
+  const meta = getUniqueConstraintMeta(error);
+  if (!meta) return false;
+  if (
+    meta.target.includes('uq_roommate_group_members_active_profile') ||
+    meta.message.includes('uq_roommate_group_members_active_profile')
+  ) {
+    return true;
+  }
+  if (
+    meta.modelName === 'RoommateGroupMember' &&
+    (meta.target.includes('profile_id') || meta.target.includes('profileid'))
+  ) {
+    return true;
+  }
   return (
-    target.includes('uq_roommate_group_members_active_profile') ||
-    (target.includes('profile_id') && target.includes('roommate_group_members'))
+    meta.message.includes('roommate_group_members') &&
+    (meta.target.includes('profile_id') ||
+      meta.target.includes('profileid') ||
+      meta.message.includes('profile_id'))
   );
 }
 
 export function isPendingInvitationConflict(error: unknown): boolean {
-  const target = getUniqueConstraintTarget(error);
-  return (
-    target.includes('uq_roommate_group_invitations_pending') ||
-    target.includes('roommate_group_invitations')
-  );
+  const meta = getUniqueConstraintMeta(error);
+  if (!meta) return false;
+  if (
+    meta.target.includes('uq_roommate_group_invitations_pending') ||
+    meta.message.includes('uq_roommate_group_invitations_pending')
+  ) {
+    return true;
+  }
+  const hasInvitationTargets =
+    (meta.target.includes('group_id') && meta.target.includes('invited_profile_id')) ||
+    (meta.target.includes('groupid') && meta.target.includes('invitedprofileid'));
+  if (meta.modelName === 'RoommateGroupInvitation' && hasInvitationTargets) {
+    return true;
+  }
+  return meta.message.includes('roommate_group_invitations') && hasInvitationTargets;
 }
 
 async function lockGroupById(
@@ -345,6 +386,8 @@ async function addMemberAndSyncChat(
 
   const conversationId = await findGroupConversationId(tx, group.id);
   if (conversationId) {
+    // leave/remove dùng deleteMany để gỡ quyền đọc/ghi chat nhóm ngay lập tức;
+    // upsert reset deletedAt: null phòng trường hợp bản ghi participant từng bị ẩn mềm bởi module chat (BE-P5-04).
     await tx.conversationParticipant.upsert({
       where: {
         conversationId_userId: {
@@ -371,7 +414,7 @@ async function addMemberAndSyncChat(
   if (leaderProfile) {
     await createNotification(tx, {
       recipientId: leaderProfile.userId,
-      eventType: 'ROOMMATE_GROUP_JOINED',
+      eventType: ROOMMATE_NOTIFICATION_EVENT_TYPE.ROOMMATE_GROUP_JOINED,
       title: `${fullName} đã tham gia nhóm ${group.name}`,
       payload: {
         content: `${fullName} vừa gia nhập nhóm ở ghép "${group.name}".`,
@@ -517,6 +560,59 @@ export class RoommateGroupRepository {
   ): Promise<RoommateGroupInvitationRecord> {
     try {
       return await prisma.$transaction(async (tx) => {
+        const lockedGroup = await lockGroupById(tx, input.groupId);
+        if (!lockedGroup || lockedGroup.status === ROOMMATE_GROUP_STATUS.DISSOLVED) {
+          throw new ApiError(404, 'ROOMMATE_GROUP_NOT_FOUND', 'Nhóm ở ghép không tồn tại');
+        }
+
+        const activeMembers = await tx.roommateGroupMember.findMany({
+          where: { groupId: input.groupId, leftAt: null },
+          select: { profileId: true, role: true },
+        });
+        const myMembership = activeMembers.find((m) => m.profileId === input.invitedByProfileId);
+        if (!myMembership) {
+          throw new ApiError(404, 'ROOMMATE_GROUP_NOT_FOUND', 'Nhóm ở ghép không tồn tại');
+        }
+
+        if (myMembership.role !== ROOMMATE_GROUP_MEMBER_ROLE.LEADER) {
+          throw new ApiError(
+            403,
+            'ROOMMATE_GROUP_FORBIDDEN',
+            'Chỉ trưởng nhóm mới có quyền gửi lời mời vào nhóm',
+          );
+        }
+
+        if (lockedGroup.status === ROOMMATE_GROUP_STATUS.LOCKED_IN_RENTAL) {
+          throw new ApiError(
+            409,
+            'GROUP_LOCKED_BY_RENTAL_REQUEST',
+            'Nhóm đang khóa do đã gửi yêu cầu thuê phòng',
+          );
+        }
+
+        if (
+          lockedGroup.status === ROOMMATE_GROUP_STATUS.FULL ||
+          activeMembers.length >= lockedGroup.maxMembers
+        ) {
+          throw new ApiError(409, 'GROUP_FULL', 'Nhóm ở ghép đã đủ số lượng thành viên tối đa');
+        }
+
+        const targetMembership = await tx.roommateGroupMember.findFirst({
+          where: {
+            profileId: input.invitedProfileId,
+            leftAt: null,
+            group: { status: { not: ROOMMATE_GROUP_STATUS.DISSOLVED } },
+          },
+          select: { id: true },
+        });
+        if (targetMembership) {
+          throw new ApiError(
+            409,
+            'ALREADY_IN_ACTIVE_GROUP',
+            'Ứng viên hiện đang tham gia một nhóm ở ghép khác',
+          );
+        }
+
         const created = await tx.roommateGroupInvitation.create({
           data: {
             groupId: input.groupId,
@@ -643,10 +739,29 @@ export class RoommateGroupRepository {
 
   public static async updateInvitationStatus(params: {
     invitationId: string;
+    groupId?: string;
+    callerProfileId?: string;
     nextStatus: 'REJECTED' | 'CANCELLED';
     now: Date;
   }): Promise<RoommateGroupInvitationRecord> {
     return prisma.$transaction(async (tx) => {
+      if (params.nextStatus === ROOMMATE_GROUP_INVITATION_STATUS.CANCELLED && params.groupId) {
+        const lockedGroup = await lockGroupById(tx, params.groupId);
+        if (!lockedGroup || lockedGroup.status === ROOMMATE_GROUP_STATUS.DISSOLVED) {
+          throw new ApiError(404, 'ROOMMATE_GROUP_NOT_FOUND', 'Nhóm ở ghép không tồn tại');
+        }
+        if (
+          params.callerProfileId !== undefined &&
+          lockedGroup.leaderProfileId !== params.callerProfileId
+        ) {
+          throw new ApiError(
+            403,
+            'ROOMMATE_GROUP_FORBIDDEN',
+            'Chỉ trưởng nhóm mới có quyền hủy lời mời',
+          );
+        }
+      }
+
       const updated = await tx.roommateGroupInvitation.updateMany({
         where: {
           id: params.invitationId,
@@ -729,6 +844,17 @@ export class RoommateGroupRepository {
         );
       }
 
+      if (
+        lockedGroup.status === ROOMMATE_GROUP_STATUS.LOCKED_IN_RENTAL ||
+        (await hasActiveRentalRequest(tx, params.groupId))
+      ) {
+        throw new ApiError(
+          409,
+          'GROUP_LOCKED_BY_RENTAL_REQUEST',
+          'Không thể chuyển quyền trưởng nhóm khi nhóm đang gắn yêu cầu thuê phòng đang chờ duyệt hoặc đã duyệt',
+        );
+      }
+
       const targetMember = await tx.roommateGroupMember.findFirst({
         where: {
           groupId: params.groupId,
@@ -777,7 +903,7 @@ export class RoommateGroupRepository {
 
       await createNotification(tx, {
         recipientId: targetMember.profile.userId,
-        eventType: 'ROOMMATE_GROUP_LEADER_CHANGED',
+        eventType: ROOMMATE_NOTIFICATION_EVENT_TYPE.ROOMMATE_GROUP_LEADER_CHANGED,
         title: `Bạn đã được chuyển quyền trưởng nhóm ${lockedGroup.name}`,
         payload: {
           content: `${params.currentLeaderName} đã chuyển quyền trưởng nhóm "${lockedGroup.name}" cho bạn.`,
@@ -860,6 +986,8 @@ export class RoommateGroupRepository {
           data: { leftAt: now },
         });
 
+        // Khóa chỉ đọc của chat nhóm sau khi DISSOLVED được enforce bởi module chat (BE-P5-04/05)
+        // dựa trên `roommateGroup.status === 'DISSOLVED'`.
         await tx.roommateGroup.update({
           where: { id: params.groupId },
           data: { status: ROOMMATE_GROUP_STATUS.DISSOLVED },
@@ -912,7 +1040,7 @@ export class RoommateGroupRepository {
         tx,
         remainingMembers.map((member) => ({
           recipientId: member.profile.userId,
-          eventType: 'ROOMMATE_GROUP_MEMBER_LEFT',
+          eventType: ROOMMATE_NOTIFICATION_EVENT_TYPE.ROOMMATE_GROUP_MEMBER_LEFT,
           title: `${params.fullName} đã rời nhóm ${lockedGroup.name}`,
           payload: {
             content: `${params.fullName} đã rời khỏi nhóm ở ghép "${lockedGroup.name}".`,
@@ -1039,7 +1167,7 @@ export class RoommateGroupRepository {
 
       await createNotification(tx, {
         recipientId: targetMember.profile.userId,
-        eventType: 'ROOMMATE_GROUP_MEMBER_REMOVED',
+        eventType: ROOMMATE_NOTIFICATION_EVENT_TYPE.ROOMMATE_GROUP_MEMBER_REMOVED,
         title: `Bạn đã bị gỡ khỏi nhóm ${lockedGroup.name}`,
         payload: {
           content: `${params.leaderName} đã gỡ bạn khỏi nhóm ở ghép "${lockedGroup.name}".`,
@@ -1110,6 +1238,8 @@ export class RoommateGroupRepository {
       }
 
       const now = new Date();
+      // Khóa chỉ đọc của chat nhóm sau khi DISSOLVED được enforce bởi module chat (BE-P5-04/05)
+      // dựa trên `roommateGroup.status === 'DISSOLVED'`.
       await tx.roommateGroup.update({
         where: { id: params.groupId },
         data: { status: ROOMMATE_GROUP_STATUS.DISSOLVED },
@@ -1136,7 +1266,7 @@ export class RoommateGroupRepository {
         tx,
         otherMembers.map((member) => ({
           recipientId: member.profile.userId,
-          eventType: 'ROOMMATE_GROUP_DISSOLVED',
+          eventType: ROOMMATE_NOTIFICATION_EVENT_TYPE.ROOMMATE_GROUP_DISSOLVED,
           title: `Nhóm ${lockedGroup.name} đã bị giải tán`,
           payload: {
             content: `${params.leaderName} đã giải tán nhóm ở ghép "${lockedGroup.name}".`,

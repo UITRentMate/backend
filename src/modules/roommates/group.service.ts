@@ -37,10 +37,9 @@ import { RoommateRepository } from './roommate.repository';
 import type { RoommateProfileWithUserRecord } from './roommate.types';
 
 function generateGroupCode(): string {
-  const bytes = crypto.randomBytes(ROOMMATE_RULES.GROUP_CODE_LENGTH);
   let code = '';
   for (let i = 0; i < ROOMMATE_RULES.GROUP_CODE_LENGTH; i++) {
-    code += GROUP_CODE_ALPHABET[bytes[i] % GROUP_CODE_ALPHABET.length];
+    code += GROUP_CODE_ALPHABET[crypto.randomInt(0, GROUP_CODE_ALPHABET.length)];
   }
   return code;
 }
@@ -225,7 +224,10 @@ export class RoommateGroupService {
       },
     );
 
-    return mapToGroupInvitationDTO(created);
+    return mapToGroupInvitationDTO(created, {
+      viewerProfileId: myProfile.id,
+      viewerIsActiveMember: true,
+    });
   }
 
   public static async listInvitations(
@@ -233,13 +235,18 @@ export class RoommateGroupService {
     query: ListGroupInvitationsQuery,
   ): Promise<PaginatedGroupInvitationsDTO> {
     const myProfile = await requireCallerProfile(userId);
-    const { items, totalItems } = await RoommateGroupRepository.listInvitations(
-      myProfile.id,
-      query,
-    );
+    const [{ items, totalItems }, myMembership] = await Promise.all([
+      RoommateGroupRepository.listInvitations(myProfile.id, query),
+      RoommateGroupRepository.findActiveMembershipByProfileId(myProfile.id),
+    ]);
 
     return {
-      items: items.map(mapToGroupInvitationDTO),
+      items: items.map((item) =>
+        mapToGroupInvitationDTO(item, {
+          viewerProfileId: myProfile.id,
+          viewerIsActiveMember: myMembership?.groupId === item.groupId,
+        }),
+      ),
       page: query.page,
       pageSize: query.pageSize,
       totalItems,
@@ -285,10 +292,17 @@ export class RoommateGroupService {
 
       const updated = await RoommateGroupRepository.updateInvitationStatus({
         invitationId: invitation.id,
+        groupId: invitation.groupId,
+        callerProfileId: myProfile.id,
         nextStatus: ROOMMATE_GROUP_INVITATION_STATUS.CANCELLED,
         now: new Date(),
       });
-      return { invitation: mapToGroupInvitationDTO(updated) };
+      return {
+        invitation: mapToGroupInvitationDTO(updated, {
+          viewerProfileId: myProfile.id,
+          viewerIsActiveMember: true,
+        }),
+      };
     }
 
     if (!isInvitee) {
@@ -305,7 +319,12 @@ export class RoommateGroupService {
         nextStatus: ROOMMATE_GROUP_INVITATION_STATUS.REJECTED,
         now: new Date(),
       });
-      return { invitation: mapToGroupInvitationDTO(updated) };
+      return {
+        invitation: mapToGroupInvitationDTO(updated, {
+          viewerProfileId: myProfile.id,
+          viewerIsActiveMember: false,
+        }),
+      };
     }
 
     const result = await RoommateGroupRepository.acceptInvitationWithLock({
@@ -317,7 +336,10 @@ export class RoommateGroupService {
     });
 
     return {
-      invitation: mapToGroupInvitationDTO(result.invitation),
+      invitation: mapToGroupInvitationDTO(result.invitation, {
+        viewerProfileId: myProfile.id,
+        viewerIsActiveMember: true,
+      }),
       group: mapToRoommateGroupDTO(result.group),
     };
   }

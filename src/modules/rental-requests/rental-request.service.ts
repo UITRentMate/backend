@@ -83,11 +83,13 @@ export class RentalRequestService {
         if (updated.count === 0) throw invalidStatus;
         const reason = 'Phòng đã được giữ chỗ cho một yêu cầu thuê khác';
         const rejected = await RentalRequestRepository.rejectCompetingRequests(tx, roomId, requestId, now, reason);
-        const affectedGroupIds = new Set(
-          rejected
-            .map((item) => item.roommateGroupId)
-            .filter((groupId): groupId is string => Boolean(groupId)),
-        );
+        const affectedGroupIds = Array.from(
+          new Set(
+            rejected
+              .map((item) => item.roommateGroupId)
+              .filter((groupId): groupId is string => Boolean(groupId)),
+          ),
+        ).sort();
         for (const groupId of affectedGroupIds) {
           await RentalRequestRepository.unlockGroupIfNoActiveRentalRequests(tx, groupId);
         }

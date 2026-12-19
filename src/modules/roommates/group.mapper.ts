@@ -1,7 +1,8 @@
-import type {
-  RoommateGroupInvitationStatus,
-  RoommateGroupMemberRole,
-  RoommateGroupStatus,
+import {
+  ROOMMATE_GROUP_INVITATION_STATUS,
+  type RoommateGroupInvitationStatus,
+  type RoommateGroupMemberRole,
+  type RoommateGroupStatus,
 } from '../../common/constants/roommate.constants';
 import type {
   RoommateGroupDetailRecord,
@@ -25,12 +26,14 @@ function formatDateOnly(date: Date): string {
 }
 
 export function mapToGroupMemberDTO(record: RoommateGroupMemberRecord): RoommateGroupMemberDTO {
+  const isAccountActive = record.profile.user.accountStatus === 'ACTIVE';
+
   return {
     id: record.id,
     profileId: record.profileId,
     userId: record.profile.userId,
     fullName: record.profile.user.fullName,
-    phone: record.profile.user.phone,
+    phone: isAccountActive ? record.profile.user.phone : null,
     avatarUrl: record.profile.user.avatarUrl,
     gender: record.profile.gender,
     sleepSchedule: record.profile.sleepSchedule,
@@ -83,14 +86,26 @@ export function mapToRoommateGroupDTO(record: RoommateGroupDetailRecord): Roomma
   };
 }
 
+export interface GroupInvitationMapperContext {
+  viewerProfileId?: string;
+  viewerIsActiveMember?: boolean;
+}
+
 export function mapToGroupInvitationDTO(
   record: RoommateGroupInvitationRecord,
+  context: GroupInvitationMapperContext = {},
 ): RoommateGroupInvitationDTO {
+  const canViewGroupCode =
+    record.status === ROOMMATE_GROUP_INVITATION_STATUS.ACCEPTED ||
+    context.viewerIsActiveMember === true ||
+    (context.viewerProfileId !== undefined &&
+      record.group.leaderProfileId === context.viewerProfileId);
+
   return {
     id: record.id,
     groupId: record.groupId,
     groupName: record.group.name,
-    groupCode: record.group.groupCode,
+    groupCode: canViewGroupCode ? record.group.groupCode : null,
     districtKeyword: record.group.districtKeyword,
     budgetPerPerson: toNumber(record.group.budgetPerPerson),
     maxMembers: record.group.maxMembers,

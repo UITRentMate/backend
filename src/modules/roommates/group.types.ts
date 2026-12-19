@@ -172,7 +172,7 @@ export interface RoommateGroupMemberDTO {
   profileId: string;
   userId: string;
   fullName: string;
-  phone: string;
+  phone: string | null;
   avatarUrl: string | null;
   gender: string;
   sleepSchedule: string;
@@ -220,7 +220,7 @@ export interface RoommateGroupInvitationDTO {
   id: string;
   groupId: string;
   groupName: string;
-  groupCode: string;
+  groupCode: string | null;
   districtKeyword: string;
   budgetPerPerson: number;
   maxMembers: number;
