@@ -68,13 +68,10 @@ Tài liệu đặc tả giao thức **Socket.IO v4** cho Kênh Trò chuyện n�
     "id": "550e8400-e29b-41d4-a716-446655440010",
     "conversationId": "550e8400-e29b-41d4-a716-446655440001",
     "senderId": "550e8400-e29b-41d4-a716-446655440020",
-    "direction": "outgoing",
-    "sender": {
-      "id": "550e8400-e29b-41d4-a716-446655440020",
-      "fullName": "Nguyễn Văn A",
-      "avatarUrl": null
-    },
+    "senderName": "Nguyễn Văn A",
+    "senderAvatarUrl": null,
     "content": "Chiều nay 15h mình qua xem phòng nhé.",
+    "direction": "outgoing",
     "attachment": null,
     "createdAt": "2026-12-19T04:25:00.000Z"
   },
