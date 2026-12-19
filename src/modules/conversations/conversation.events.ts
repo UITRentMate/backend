@@ -6,32 +6,59 @@ import type {
   MessagesReadEvent,
 } from './conversation.types';
 
-const noop = (): void => {};
-
-const defaultHooks: ConversationEventHooks = {
-  onMessageCreated: noop,
-  onMessagesRead: noop,
-  onConversationUpdated: noop,
-  onConversationDeleted: noop,
+type HookSets = {
+  [K in keyof ConversationEventHooks]: Set<ConversationEventHooks[K]>;
 };
 
-let activeHooks: ConversationEventHooks = { ...defaultHooks };
+const hookSets: HookSets = {
+  onMessageCreated: new Set(),
+  onMessagesRead: new Set(),
+  onConversationUpdated: new Set(),
+  onConversationDeleted: new Set(),
+};
 
 /**
- * Đăng ký các callback realtime (dành cho Socket.IO Gateway ở BE-P5-05).
- * Mặc định là no-op an toàn để các unit/HTTP test chạy không cần Socket server.
+ * Đăng ký các callback realtime (hỗ trợ nhiều subscriber, dành cho Socket.IO Gateway ở BE-P5-05).
+ * Trả về hàm hủy đăng ký (unsubscribe) an toàn.
  */
 export function registerConversationEventHooks(
   hooks: Partial<ConversationEventHooks>,
-): void {
-  activeHooks = {
-    ...activeHooks,
-    ...hooks,
+): () => void {
+  const cleanups: (() => void)[] = [];
+
+  if (hooks.onMessageCreated) {
+    const fn = hooks.onMessageCreated;
+    hookSets.onMessageCreated.add(fn);
+    cleanups.push(() => hookSets.onMessageCreated.delete(fn));
+  }
+  if (hooks.onMessagesRead) {
+    const fn = hooks.onMessagesRead;
+    hookSets.onMessagesRead.add(fn);
+    cleanups.push(() => hookSets.onMessagesRead.delete(fn));
+  }
+  if (hooks.onConversationUpdated) {
+    const fn = hooks.onConversationUpdated;
+    hookSets.onConversationUpdated.add(fn);
+    cleanups.push(() => hookSets.onConversationUpdated.delete(fn));
+  }
+  if (hooks.onConversationDeleted) {
+    const fn = hooks.onConversationDeleted;
+    hookSets.onConversationDeleted.add(fn);
+    cleanups.push(() => hookSets.onConversationDeleted.delete(fn));
+  }
+
+  return () => {
+    for (const cleanup of cleanups) {
+      cleanup();
+    }
   };
 }
 
 export function resetConversationEventHooks(): void {
-  activeHooks = { ...defaultHooks };
+  hookSets.onMessageCreated.clear();
+  hookSets.onMessagesRead.clear();
+  hookSets.onConversationUpdated.clear();
+  hookSets.onConversationDeleted.clear();
 }
 
 function invokeSafely<T>(
@@ -53,18 +80,26 @@ function invokeSafely<T>(
 
 export const conversationEvents = {
   emitMessageCreated(payload: MessageCreatedEvent): void {
-    invokeSafely('onMessageCreated', activeHooks.onMessageCreated, payload);
+    for (const handler of hookSets.onMessageCreated) {
+      invokeSafely('onMessageCreated', handler, payload);
+    }
   },
 
   emitMessagesRead(payload: MessagesReadEvent): void {
-    invokeSafely('onMessagesRead', activeHooks.onMessagesRead, payload);
+    for (const handler of hookSets.onMessagesRead) {
+      invokeSafely('onMessagesRead', handler, payload);
+    }
   },
 
   emitConversationUpdated(payload: ConversationUpdatedEvent): void {
-    invokeSafely('onConversationUpdated', activeHooks.onConversationUpdated, payload);
+    for (const handler of hookSets.onConversationUpdated) {
+      invokeSafely('onConversationUpdated', handler, payload);
+    }
   },
 
   emitConversationDeleted(payload: ConversationDeletedEvent): void {
-    invokeSafely('onConversationDeleted', activeHooks.onConversationDeleted, payload);
+    for (const handler of hookSets.onConversationDeleted) {
+      invokeSafely('onConversationDeleted', handler, payload);
+    }
   },
 };

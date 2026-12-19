@@ -39,6 +39,7 @@ paths:
           schema:
             type: integer
             minimum: 1
+            maximum: 10000
             default: 1
         - name: limit
           in: query
@@ -54,14 +55,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/ConversationListData'
+                $ref: '#/components/schemas/ConversationListData'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -87,27 +81,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/ConversationSummary'
+                $ref: '#/components/schemas/ConversationSummary'
         '201':
           description: Đã tạo hội thoại mới
           content:
             application/json:
               schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/ConversationSummary'
+                $ref: '#/components/schemas/ConversationSummary'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -139,14 +119,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/ConversationDetail'
+                $ref: '#/components/schemas/ConversationDetail'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -170,14 +143,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/DeleteConversationData'
+                $ref: '#/components/schemas/DeleteConversationData'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -209,14 +175,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/MessageHistoryData'
+                $ref: '#/components/schemas/MessageHistoryData'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -249,14 +208,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/Message'
+                $ref: '#/components/schemas/Message'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -302,14 +254,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/MarkReadData'
+                $ref: '#/components/schemas/MarkReadData'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -341,6 +286,7 @@ components:
       description: UUID tin nhắn hoặc chuỗi ISO datetime để lấy các tin cũ hơn
       schema:
         type: string
+        maxLength: 64
     MessageLimit:
       name: limit
       in: query

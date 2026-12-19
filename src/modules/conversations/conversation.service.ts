@@ -53,27 +53,25 @@ export class ConversationService {
     userId: string,
     query: ListConversationsQuery,
   ): Promise<ConversationListResultDto> {
-    const [{ items, total }, totalUnreadCount, categoryCounts] = await Promise.all([
+    const [{ items, total }, allUnreadMap, categoryCounts] = await Promise.all([
       this.repository.listForUser(userId, query),
-      this.repository.getTotalUnreadCountForUser(userId),
+      this.repository.getAllUnreadCountsForUser(userId),
       this.repository.getCategoryCountsForUser(userId),
     ]);
 
+    let totalUnreadCount = 0;
+    for (const count of allUnreadMap.values()) {
+      totalUnreadCount += count;
+    }
+
     const contextMap = await this.repository.resolveContextMap(items);
-    const unreadMap = await this.repository.getUnreadCountsByConversation(
-      userId,
-      items.map((conv) => {
-        const me = conv.participants.find((p) => p.userId === userId);
-        return { id: conv.id, lastReadAt: me?.lastReadAt ?? null };
-      }),
-    );
 
     const mapped = items.map((conv) => {
       const ctx = contextMap.get(`${conv.relatedType}:${conv.relatedId}`);
       if (!ctx) {
         throw new ApiError(500, 'INTERNAL_ERROR', 'Không thể xác định ngữ cảnh cuộc trò chuyện');
       }
-      return toConversationSummaryDto(conv, ctx, unreadMap.get(conv.id) ?? 0);
+      return toConversationSummaryDto(conv, ctx, allUnreadMap.get(conv.id) ?? 0);
     });
 
     const totalPages = total === 0 ? 0 : Math.ceil(total / query.limit);
@@ -210,6 +208,26 @@ export class ConversationService {
     };
   }
 
+  async assertCanSendMessagePreCheck(userId: string, conversationId: string): Promise<void> {
+    const conversation = assertParticipantOrNotFound(
+      await this.repository.findById(conversationId),
+      userId,
+    );
+
+    const context = await this.repository.resolveContext(
+      conversation.relatedType as ConversationRelatedType,
+      conversation.relatedId,
+    );
+
+    if (context.isLocked) {
+      throw new ApiError(
+        409,
+        'CONVERSATION_LOCKED',
+        'Cuộc trò chuyện đã bị khóa vì ngữ cảnh liên quan đã kết thúc',
+      );
+    }
+  }
+
   async sendMessage(
     userId: string,
     conversationId: string,
@@ -333,9 +351,8 @@ export class ConversationService {
       );
     }
 
-    const participantIds = conversation.participants.map((p) => p.userId);
-    const { attachmentPublicIds } =
-      await this.repository.deleteConversationAndCollectAttachments(conversationId);
+    const { attachmentPublicIds, participantIds } =
+      await this.repository.deleteConversationAndCollectAttachments(conversationId, userId);
 
     // Dọn ảnh đính kèm trên Cloudinary best-effort (không fail request nếu xóa lỗi)
     if (attachmentPublicIds.length > 0) {

@@ -27,7 +27,7 @@ export class ConversationController {
       const userId = requireCurrentUserId(res);
       const query = validateListConversationsQuery(req.query);
       const data = await conversationService.listConversations(userId, query);
-      res.status(200).json({ success: true, data });
+      res.status(200).json(data);
     } catch (error) {
       next(error);
     }
@@ -42,10 +42,7 @@ export class ConversationController {
       const userId = requireCurrentUserId(res);
       const body = validateOpenConversationBody(req.body);
       const result = await conversationService.openOrGetConversation(userId, body);
-      res.status(result.created ? 201 : 200).json({
-        success: true,
-        data: result.conversation,
-      });
+      res.status(result.created ? 201 : 200).json(result.conversation);
     } catch (error) {
       next(error);
     }
@@ -61,7 +58,7 @@ export class ConversationController {
       const conversationId = validateConversationIdParam(req.params.conversationId);
       const query = validateListMessagesQuery(req.query);
       const data = await conversationService.getConversationDetail(userId, conversationId, query);
-      res.status(200).json({ success: true, data });
+      res.status(200).json(data);
     } catch (error) {
       next(error);
     }
@@ -77,7 +74,7 @@ export class ConversationController {
       const conversationId = validateConversationIdParam(req.params.conversationId);
       const query = validateListMessagesQuery(req.query);
       const data = await conversationService.listMessages(userId, conversationId, query);
-      res.status(200).json({ success: true, data });
+      res.status(200).json(data);
     } catch (error) {
       next(error);
     }
@@ -98,7 +95,7 @@ export class ConversationController {
         content,
         req.file,
       );
-      res.status(201).json({ success: true, data });
+      res.status(201).json(data);
     } catch (error) {
       next(error);
     }
@@ -113,7 +110,7 @@ export class ConversationController {
       const userId = requireCurrentUserId(res);
       const conversationId = validateConversationIdParam(req.params.conversationId);
       const data = await conversationService.markAsRead(userId, conversationId);
-      res.status(200).json({ success: true, data });
+      res.status(200).json(data);
     } catch (error) {
       next(error);
     }
@@ -128,7 +125,7 @@ export class ConversationController {
       const userId = requireCurrentUserId(res);
       const conversationId = validateConversationIdParam(req.params.conversationId);
       const data = await conversationService.deleteConversation(userId, conversationId);
-      res.status(200).json({ success: true, data });
+      res.status(200).json(data);
     } catch (error) {
       next(error);
     }
