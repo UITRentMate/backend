@@ -48,3 +48,19 @@ export type {
   RoomSearchRequestInput,
   RoomSearchResponseDTO,
 } from './room-search.types';
+export {
+  AI_MATCH_EXPLANATION_FALLBACK_NOTICE,
+  MatchExplanationService,
+  matchExplanationService,
+} from './match-explanation.service';
+export { buildFallbackMatchNarrative } from './match-explanation.fallback';
+export {
+  sanitizeAiMatchExplanationOutput,
+  validateMatchExplanationBody,
+} from './match-explanation.validation';
+export type {
+  AiMatchNarrative,
+  MatchExplanationProfileRecord,
+  MatchExplanationRequestInput,
+  MatchExplanationResponseDTO,
+} from './match-explanation.types';
