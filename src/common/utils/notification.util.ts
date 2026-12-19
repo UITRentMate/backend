@@ -1,6 +1,8 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
-import type { NotificationEventType } from '../constants/phase3-status';
+import { SOCKET_EVENTS } from '../constants/chat.constants';
+import { getNotificationCategory, type NotificationEventType } from '../constants/phase3-status';
+import { emitRealtimeToUser, queueTransactionEvent } from './realtime-emitter.util';
 
 export type NotificationDbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -152,21 +154,88 @@ function buildNotificationData(input: CreateNotificationInput): Prisma.Notificat
   };
 }
 
+function isRootPrismaClient(db: NotificationDbClient): boolean {
+  return typeof (db as PrismaClient).$transaction === 'function';
+}
+
+function resolveNotificationPayloadForEvent(
+  payload: unknown,
+): Prisma.JsonValue | null {
+  if (
+    payload === undefined ||
+    payload === null ||
+    payload === Prisma.JsonNull ||
+    payload === Prisma.DbNull
+  ) {
+    return null;
+  }
+  return payload as Prisma.JsonValue;
+}
+
+function emitNotificationBestEffort(
+  recipientId: string,
+  payload: Record<string, unknown>,
+): void {
+  try {
+    emitRealtimeToUser(recipientId, SOCKET_EVENTS.NOTIFICATION_NEW, payload);
+  } catch (error) {
+    console.warn('[notification] failed to emit notification:new:', error);
+  }
+}
+
+function dispatchNotificationEvent(
+  db: NotificationDbClient,
+  recipientId: string,
+  payload: Record<string, unknown>,
+): void {
+  if (
+    queueTransactionEvent(db, {
+      userId: recipientId,
+      event: SOCKET_EVENTS.NOTIFICATION_NEW,
+      payload,
+    })
+  ) {
+    return;
+  }
+
+  if (isRootPrismaClient(db)) {
+    emitNotificationBestEffort(recipientId, payload);
+  }
+}
+
 /**
  * Tạo một thông báo In-App cho người dùng.
  * Nhận được cả PrismaClient lẫn Prisma.TransactionClient.
+ * - Khi gọi trong `prisma.$transaction(async (tx) => ...)`: đưa vào outbox của `tx` và chỉ phát
+ *   `notification:new` sau khi transaction commit thành công (tự động hủy nếu rollback).
+ * - Khi gọi trên PrismaClient gốc (ngoài transaction): phát `notification:new` ngay best-effort.
  */
 export async function createNotification(
   db: NotificationDbClient,
   input: CreateNotificationInput,
 ) {
-  return db.notification.create({
+  const created = await db.notification.create({
     data: buildNotificationData(input),
   });
+
+  dispatchNotificationEvent(db, created.recipientId, {
+    id: created.id,
+    recipientId: created.recipientId,
+    title: created.title,
+    eventType: created.eventType,
+    category: getNotificationCategory(created.eventType),
+    payload: resolveNotificationPayloadForEvent(created.payload),
+    isRead: created.isRead,
+    createdAt: created.createdAt,
+  });
+
+  return created;
 }
 
 /**
  * Tạo hàng loạt thông báo In-App (ví dụ khi tự động từ chối nhiều yêu cầu thuê cạnh tranh).
+ * Ưu tiên `createManyAndReturn` (Prisma 6 / PostgreSQL) để sự kiện `notification:new`
+ * có đầy đủ `id`, `createdAt`, `isRead` và `payload: null` khi rỗng.
  */
 export async function createNotificationsBatch(
   db: NotificationDbClient,
@@ -176,7 +245,43 @@ export async function createNotificationsBatch(
     return { count: 0 };
   }
 
-  return db.notification.createMany({
-    data: inputs.map(buildNotificationData),
+  const normalized = inputs.map(buildNotificationData);
+
+  if (typeof db.notification.createManyAndReturn === 'function') {
+    const createdRows = await db.notification.createManyAndReturn({
+      data: normalized,
+    });
+
+    for (const created of createdRows) {
+      dispatchNotificationEvent(db, created.recipientId, {
+        id: created.id,
+        recipientId: created.recipientId,
+        title: created.title,
+        eventType: created.eventType,
+        category: getNotificationCategory(created.eventType),
+        payload: resolveNotificationPayloadForEvent(created.payload),
+        isRead: created.isRead,
+        createdAt: created.createdAt,
+      });
+    }
+
+    return { count: createdRows.length };
+  }
+
+  const result = await db.notification.createMany({
+    data: normalized,
   });
+
+  for (const item of normalized) {
+    dispatchNotificationEvent(db, item.recipientId, {
+      recipientId: item.recipientId,
+      title: item.title,
+      eventType: item.eventType,
+      category: getNotificationCategory(item.eventType),
+      payload: resolveNotificationPayloadForEvent(item.payload),
+      isRead: false,
+    });
+  }
+
+  return result;
 }
