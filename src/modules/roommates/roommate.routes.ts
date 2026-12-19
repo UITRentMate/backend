@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireRole } from '../../common/middleware/require-role';
 import { connectionRouter } from './connection.routes';
+import { roommateGroupRouter } from './group.routes';
 import { RoommateController } from './roommate.controller';
 
 export const roommateRouter = Router();
@@ -42,3 +43,4 @@ roommateRouter.get(
 );
 
 roommateRouter.use(connectionRouter);
+roommateRouter.use(roommateGroupRouter);
