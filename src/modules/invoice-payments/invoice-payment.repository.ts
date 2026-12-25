@@ -7,6 +7,7 @@ import {
   ACTIVE_TERMINATION_NOTICE_STATUSES, LIQUIDATION_STATUS, TERMINATION_NOTICE_STATUS,
 } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
+import { unlockGroupByRentalRequestId } from '../../common/utils/roommate-group-lock.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
 
@@ -227,7 +228,7 @@ export async function closeLiquidationContractAndRoom(
     const contract = await tx.contract.update({
       where: { id: contractId },
       data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
-      select: { roomId: true },
+      select: { roomId: true, rentalRequestId: true },
     });
     await tx.liquidation.update({
       where: { id: liquidation.id },
@@ -245,11 +246,15 @@ export async function closeLiquidationContractAndRoom(
       where: { id: contract.roomId },
       data: { occupancyStatus: liquidation.targetRoomStatus },
     });
+    // Khóa roommate_groups sau room để giữ đúng thứ tự room -> contract -> roommate_groups
+    await unlockGroupByRentalRequestId(tx, contract.rentalRequestId);
   } else if (!liquidation) {
-    await tx.contract.update({
+    const contract = await tx.contract.update({
       where: { id: contractId },
       data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
+      select: { rentalRequestId: true },
     });
+    await unlockGroupByRentalRequestId(tx, contract.rentalRequestId);
   }
 
   // Đóng các hóa đơn cũ đã gộp vào oldDebt (kể cả khi thanh toán nợ đơn phương).

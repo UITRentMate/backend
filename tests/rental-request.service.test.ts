@@ -29,7 +29,14 @@ test('rejectRentalRequest returns 409 when the request is no longer PENDING', as
 
 test('rejectRentalRequest sends a notification in the same transaction', async () => {
   const notifications: any[] = [];
-  const tx = { notification: { create: async (args: any) => { notifications.push(args.data); } } };
+  const tx = {
+    notification: {
+      create: async (args: any) => {
+        notifications.push(args.data);
+        return { id: 'notif-1', ...args.data, isRead: false, createdAt: new Date() };
+      },
+    },
+  };
   stub(prisma, '$transaction', async (work: any) => work(tx));
   stub(RentalRequestRepository, 'rejectPendingRequest', async (_id: string, _owner: string, _reason: string, client: unknown) => {
     assert.equal(client, tx);

@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { NOTIFICATION_EVENT_TYPE, PHASE3_TIME_LIMITS_MS } from '../../common/constants/phase3-status';
+import { ROOMMATE_GROUP_STATUS } from '../../common/constants/roommate.constants';
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
@@ -202,6 +203,14 @@ export class RentalRequestService {
               403,
               'ROOMMATE_GROUP_FORBIDDEN',
               'Chỉ trưởng nhóm mới có quyền gửi yêu cầu thuê đại diện nhóm',
+            );
+          }
+
+          if (group.status === ROOMMATE_GROUP_STATUS.LOCKED_IN_RENTAL) {
+            throw new ApiError(
+              409,
+              'GROUP_LOCKED_BY_RENTAL_REQUEST',
+              'Nhóm đang khóa do đã gắn yêu cầu thuê phòng đang xử lý hoặc hợp đồng đang hiệu lực',
             );
           }
 

@@ -459,12 +459,16 @@ test('Invitation respond, join-by-code, transfer-leader, leave, remove, dissolve
   stub(RoommateGroupRepository, 'removeMemberTransaction', async () => ({
     memberId: regularMemberId,
     removedProfileId: memberProfileId,
+    removedUserId: memberUser.id,
     leftAt: new Date('2026-12-19T05:00:00.000Z'),
     groupStatus: 'OPEN',
+    removedConversationId: null,
   }));
-  stub(RoommateGroupRepository, 'dissolveGroupTransaction', async () =>
-    makeGroupRecord({ status: 'DISSOLVED', members: [] }),
-  );
+  stub(RoommateGroupRepository, 'dissolveGroupTransaction', async () => ({
+    group: makeGroupRecord({ status: 'DISSOLVED', members: [] }),
+    conversationSync: null,
+    dissolvedAt: new Date('2026-12-19T05:05:00.000Z'),
+  }));
 
   await withServer(async (baseUrl) => {
     const leaderToken = signAccessToken(leaderUser.id);

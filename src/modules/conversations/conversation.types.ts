@@ -243,6 +243,8 @@ export interface ConversationDeletedEvent {
   conversationId: string;
   participantIds: string[];
   deletedAt: string;
+  removedUserId?: string;
+  hardDeleted?: boolean;
 }
 
 export interface ConversationEventHooks {

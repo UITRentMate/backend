@@ -13,13 +13,6 @@ function evaluateRoomSearchTestDbGuard(
   testDbUrl = process.env.RENTMATE_AI_TEST_DATABASE_URL?.trim(),
   databaseUrl = process.env.DATABASE_URL?.trim(),
 ): { ok: boolean; fatal: boolean; reason: string } {
-  if (databaseUrl && /(?:_dev|rentmate_dev)(?:\?|$|\/)/i.test(databaseUrl)) {
-    return {
-      ok: false,
-      fatal: true,
-      reason: 'DATABASE_URL đang trỏ tới DB phát triển (_dev/rentmate_dev). Bị chặn tuyệt đối.',
-    };
-  }
   if (testDbUrl && /(?:_dev|rentmate_dev)(?:\?|$|\/)/i.test(testDbUrl)) {
     return {
       ok: false,
@@ -32,6 +25,13 @@ function evaluateRoomSearchTestDbGuard(
       ok: false,
       fatal: false,
       reason: 'RENTMATE_AI_TEST_DATABASE_URL hoặc DATABASE_URL chưa được cấu hình.',
+    };
+  }
+  if (/(?:_dev|rentmate_dev)(?:\?|$|\/)/i.test(databaseUrl)) {
+    return {
+      ok: false,
+      fatal: true,
+      reason: 'DATABASE_URL đang trỏ tới DB phát triển (_dev/rentmate_dev). Bị chặn tuyệt đối.',
     };
   }
   if (testDbUrl !== databaseUrl) {

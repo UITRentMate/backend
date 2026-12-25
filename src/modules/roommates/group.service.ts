@@ -8,6 +8,7 @@ import {
   ROOMMATE_RULES,
 } from '../../common/constants/roommate.constants';
 import { ApiError } from '../../common/errors/api-error';
+import { conversationEvents } from '../conversations/conversation.events';
 import {
   mapToGroupInvitationDTO,
   mapToRoommateGroupDTO,
@@ -413,6 +414,26 @@ export class RoommateGroupService {
       fullName: myProfile.user.fullName,
     });
 
+    if (result.dissolved && result.conversationSync) {
+      conversationEvents.emitConversationUpdated({
+        conversationId: result.conversationSync.id,
+        participantIds: result.conversationSync.participantUserIds,
+        lastMessagePreview: result.conversationSync.lastMessagePreview,
+        lastMessageAt: result.conversationSync.lastMessageAt?.toISOString() ?? null,
+        isLocked: true,
+        canSend: false,
+        canDelete: true,
+        updatedAt: result.leftAt.toISOString(),
+      });
+    } else if (!result.dissolved && result.removedConversationId) {
+      conversationEvents.emitConversationDeleted({
+        conversationId: result.removedConversationId,
+        participantIds: [userId],
+        removedUserId: userId,
+        deletedAt: result.leftAt.toISOString(),
+      });
+    }
+
     return {
       groupId,
       leftAt: result.leftAt.toISOString(),
@@ -434,6 +455,15 @@ export class RoommateGroupService {
       leaderName: myProfile.user.fullName,
     });
 
+    if (result.removedConversationId) {
+      conversationEvents.emitConversationDeleted({
+        conversationId: result.removedConversationId,
+        participantIds: [result.removedUserId],
+        removedUserId: result.removedUserId,
+        deletedAt: result.leftAt.toISOString(),
+      });
+    }
+
     return {
       groupId,
       memberId: result.memberId,
@@ -448,11 +478,26 @@ export class RoommateGroupService {
     groupId: string,
   ): Promise<RoommateGroupDTO> {
     const myProfile = await requireCallerProfile(userId);
-    const dissolved = await RoommateGroupRepository.dissolveGroupTransaction({
-      groupId,
-      leaderProfileId: myProfile.id,
-      leaderName: myProfile.user.fullName,
-    });
+    const { group: dissolved, conversationSync, dissolvedAt } =
+      await RoommateGroupRepository.dissolveGroupTransaction({
+        groupId,
+        leaderProfileId: myProfile.id,
+        leaderName: myProfile.user.fullName,
+      });
+
+    if (conversationSync) {
+      conversationEvents.emitConversationUpdated({
+        conversationId: conversationSync.id,
+        participantIds: conversationSync.participantUserIds,
+        lastMessagePreview: conversationSync.lastMessagePreview,
+        lastMessageAt: conversationSync.lastMessageAt?.toISOString() ?? null,
+        isLocked: true,
+        canSend: false,
+        canDelete: true,
+        updatedAt: dissolvedAt.toISOString(),
+      });
+    }
+
     return mapToRoommateGroupDTO(dissolved);
   }
 }
