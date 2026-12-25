@@ -23,12 +23,10 @@ function buildCategoryFilterCondition(
 ): Prisma.NotificationWhereInput {
   if (category === NOTIFICATION_CATEGORY.SYSTEM) {
     // Khớp với fallback category = SYSTEM của getNotificationCategory():
-    // bao gồm các event SYSTEM đã khai báo và mọi event mới chưa thuộc 3 nhóm nghiệp vụ còn lại.
-    const nonSystemEvents = [
-      ...getEventTypesByCategory(NOTIFICATION_CATEGORY.BOOKING_CONTRACT),
-      ...getEventTypesByCategory(NOTIFICATION_CATEGORY.FINANCE),
-      ...getEventTypesByCategory(NOTIFICATION_CATEGORY.REPAIR),
-    ];
+    // bao gồm các event SYSTEM đã khai báo và mọi event mới chưa thuộc các danh mục nghiệp vụ còn lại.
+    const nonSystemEvents = Object.values(NOTIFICATION_CATEGORY)
+      .filter((cat) => cat !== NOTIFICATION_CATEGORY.SYSTEM)
+      .flatMap((cat) => getEventTypesByCategory(cat));
     return {
       eventType: {
         notIn: nonSystemEvents,

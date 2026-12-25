@@ -1,0 +1,990 @@
+openapi: 3.1.0
+info:
+  title: RentMate — AI Assistant & Shared AI Infrastructure API Specification
+  version: 1.0.0
+  description: |
+    Tài liệu đặc tả API chuẩn **OpenAPI 3.1 (REFINED FINAL — Gate #1 Approved — 2026-12-14)** cho phân hệ
+    **Chatbot Trợ lý AI Tra cứu Dữ liệu Nội bộ Read-only (`BE-P5-08` / Issue #114 / `UC-33`, `AI-02`)**,
+    đồng thời cung cấp các `components` và `tags` dùng chung cho `#112` (`BE-P5-06` / `AI-01`) và `#113` (`BE-P5-07` / `MATCH-10`).
+
+    ### 1. Phân quyền & Xác thực (`requireActiveUser`)
+    - Endpoint mở cho mọi vai trò `TENANT`, `LANDLORD`, `ADMIN` ở trạng thái `accountStatus = 'ACTIVE'`.
+    - Thiếu hoặc JWT Access Token không hợp lệ / hết hạn trả `401 UNAUTHORIZED`.
+    - Tài khoản bị khóa hoặc chưa kích hoạt (`accountStatus !== 'ACTIVE'`) trả `403 ACCOUNT_LOCKED`.
+    - Dữ liệu ngữ cảnh được cô lập chặt chẽ ở tầng Repository theo đúng vai trò (`TENANT` gồm chủ hợp đồng & `ContractResident` `leftAt IS NULL`, chỉ thấy `RepairTicket` do mình tạo hoặc thuộc phòng/sự cố chung `roomId IS NULL` của hợp đồng `ACTIVE | LIQUIDATING`; `LANDLORD` chỉ thấy tài sản của mình; `ADMIN` chỉ thấy thống kê vận hành nền tảng, đơn duyệt chủ trọ `PENDING`, khiếu nại đang mở và `AuditLog` của đúng các khiếu nại mở đó).
+
+    ### 2. Bảo vệ PII 2 Lớp & Anti-Hallucination
+    - Lớp 1: Prisma `select` allowlist loại bỏ tuyệt đối `passwordHash`, `idCardNumber`, `idCardIssuedDate`, `idCardIssuedPlace`, `cccdFrontUrl`, `cccdBackUrl`, `ownershipProofUrl`, `phone`, `contactPhone`, `email`, `dateOfBirth`, `User.address`.
+    - Lớp 2: Sanitizer đệ quy (`sanitizePiiDeep`) che SĐT, email, CCCD 12 chữ số và các key nhạy cảm trong chuỗi tự do và `AuditLog.oldData` / `AuditLog.newData` (không chặn `Property.address` và giữ nguyên `fullName`).
+    - Mọi `references[]` do AI sinh ra đều được backend xác minh chéo với tập bản ghi đã truy vấn hợp lệ; hỗ trợ phân bổ multi-intent với tổng số bản ghi nạp vào prompt tối đa `15` (`AI_LIMITS.MAX_CONTEXT_RECORDS`).
+
+    ### 3. Graceful Degradation (`HTTP 200 OK`)
+    - Khi dịch vụ Gemini AI gián đoạn (thiếu key, timeout theo `AI_TIMEOUT_MS` — mặc định `8000ms`, `.env.example` đặt `12000ms`, `429`, `5xx`, invalid JSON), API vẫn trả `200 OK` với `aiStatus: "DEGRADED"`, `fallbackUsed: true`, `foundRelevantData: false`, `references: []`, kèm `suggestedLinks` điều hướng trực tiếp theo vai trò.
+
+    ### 4. Rate Limiting Nội bộ Dùng chung (`HTTP 429 RATE_LIMITED`)
+    - Áp dụng bộ giới hạn tần suất in-memory dùng chung (`createAiRateLimitMiddleware`) cho `#114`, `#112` và `#113` (mặc định `15` requests / `60_000` ms theo `user:<id>` hoặc fallback `ip:<ip>` cho route guest/`optionalAuth` như `#112`).
+    - Khi vượt ngưỡng, hệ thống trả `429 RATE_LIMITED` (`#/components/responses/RateLimited`) kèm header `Retry-After` (tính bằng giây).
+  contact:
+    name: RentMate Engineering Team (SE100 - Nhóm 15)
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:5000
+    description: Máy chủ phát triển cục bộ (Local Development)
+  - url: https://api.rentmate.vn
+    description: Máy chủ chính thức (Production)
+
+tags:
+  - name: AI Assistant
+    description: Chatbot trợ lý AI tra cứu dữ liệu nội bộ read-only theo vai trò (UC-33 / AI-02 / BE-P5-08).
+  - name: AI Room Search
+    description: Tìm phòng bằng ngôn ngữ tự nhiên AI NLP (UC-34 / AI-01 / BE-P5-06 / Issue #112); dùng chung components AiStatus, SuggestedLink, ApiErrorResponse và RateLimited (429).
+  - name: AI Roommate Match
+    description: Giải thích kết quả ghép đôi ở ghép bằng Gemini AI (UC-35 / MATCH-10 / BE-P5-07 / Issue #113); chỉ dùng dữ liệu ẩn danh và điểm từ backend, dùng chung AiStatus, ApiErrorResponse và RateLimited (429).
+
+paths:
+  /api/v1/ai/assistant/query:
+    post:
+      tags:
+        - AI Assistant
+      summary: Đặt câu hỏi cho Trợ lý AI tra cứu dữ liệu nội bộ (AI-02)
+      description: |
+        Tiếp nhận câu hỏi ngôn ngữ tự nhiên (`3..500` ký tự) và lịch sử hội thoại ngắn stateless (`0..6` tin nhắn gần nhất),
+        trích xuất tối đa `15` bản ghi ngữ cảnh theo ý định câu hỏi và quyền hạn của người dùng đang đăng nhập,
+        gọi Gemini AI tổng hợp câu trả lời và xác minh chéo `references[]`.
+        Luôn trả `HTTP 200 OK` cho request hợp lệ đã xác thực `ACTIVE` (kể cả khi Gemini ở trạng thái `DEGRADED`).
+      operationId: queryAiAssistant
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiAssistantQueryRequest'
+            examples:
+              tenantInvoiceQuery:
+                summary: Người thuê hỏi về hóa đơn chưa thanh toán
+                value:
+                  question: "Tháng này tôi còn hóa đơn nào chưa thanh toán không?"
+                  history:
+                    - role: user
+                      content: "Xin chào"
+                    - role: assistant
+                      content: "Chào bạn, tôi có thể giúp gì cho bạn về thông tin thuê trọ?"
+              adminComplaintQuery:
+                summary: Admin hỏi về khiếu nại đang mở
+                value:
+                  question: "Hiện có khiếu nại nào đang chờ xử lý không?"
+      responses:
+        '200':
+          description: Trả lời thành công hoặc fallback graceful degradation khi dịch vụ AI tạm gián đoạn
+          headers:
+            Cache-Control:
+              description: Ngăn lưu cache câu trả lời chứa dữ liệu nội bộ
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiAssistantQueryResponse'
+              examples:
+                successWithData:
+                  summary: Trả lời thành công có dữ liệu tham chiếu
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    answer: "Bạn hiện có 1 hóa đơn tháng 12/2026 ở trạng thái chưa thanh toán với tổng số tiền 3.850.000đ, hạn thanh toán là 10/12/2026."
+                    foundRelevantData: true
+                    references:
+                      - type: "INVOICE"
+                        id: "550e8400-e29b-41d4-a716-446655440000"
+                        label: "Hóa đơn tháng 12/2026 - Phòng P101"
+                noRelevantData:
+                  summary: Không tìm thấy dữ liệu khớp trong tài khoản
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    answer: "Hệ thống không tìm thấy dữ liệu liên quan trong tài khoản của bạn"
+                    foundRelevantData: false
+                    references: []
+                degradedFallback:
+                  summary: Dịch vụ Gemini AI tạm gián đoạn (Graceful Degradation)
+                  value:
+                    aiStatus: "DEGRADED"
+                    fallbackUsed: true
+                    answer: "Dịch vụ trợ lý AI tạm thời gián đoạn. Vui lòng thử lại sau hoặc truy cập trực tiếp các mục liên quan bên dưới."
+                    foundRelevantData: false
+                    references: []
+                    suggestedLinks:
+                      - label: "Hợp đồng của tôi"
+                        path: "/contracts"
+                      - label: "Hóa đơn & Thanh toán"
+                        path: "/invoices"
+                      - label: "Phiếu sửa chữa"
+                        path: "/repair-tickets"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/ai/room-search:
+    post:
+      tags:
+        - AI Room Search
+      summary: Tìm phòng bằng ngôn ngữ tự nhiên AI NLP (AI-01 / UC-34)
+      description: |
+        Phân tích câu mô tả nhu cầu tìm phòng tiếng Việt tự nhiên (`3..300` ký tự) bằng Gemini AI để trích xuất
+        bộ tiêu chí JSON (`parsedCriteria`), sau đó truy vấn dữ liệu thật trên `PUBLIC_ROOM_VISIBILITY_WHERE`
+        (đủ 6 điều kiện công khai `BR-05`).
+        - Hỗ trợ cả khách (guest) lẫn người dùng đã đăng nhập (`optionalAuth` mềm — token hợp lệ sẽ rate-limit theo `user:<id>`, không có hoặc token lỗi sẽ rate-limit theo `ip:<ip>`).
+        - Khi không có phòng khớp 100% (`EXACT`), hệ thống tự động nới lỏng tiêu chí theo 3 bậc (tối đa `6` phòng `SIMILAR`) kèm `suggestedAdjustments`.
+        - Khi Gemini AI lỗi/timeout/`429`/invalid JSON (`BR-20`), API không trả `500` mà tự chuyển sang bộ phân tích dự phòng deterministic (Regex/Keyword) và trả `200 OK` với `aiStatus: "DEGRADED"`, `fallbackUsed: true`, kèm `fallbackNotice` và `suggestedLinks`.
+      operationId: aiRoomSearch
+      security:
+        - {}
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiRoomSearchRequest'
+            examples:
+              naturalVietnameseQuery:
+                summary: Câu tìm phòng tiếng Việt tự nhiên
+                value:
+                  query: "Tìm phòng gần Thủ Đức dưới 3tr5 có máy lạnh cho 2 người"
+                  page: 1
+                  pageSize: 10
+      responses:
+        '200':
+          description: Kết quả tìm phòng (`EXACT`, `SIMILAR`, `NONE`) hoặc fallback graceful degradation khi AI gián đoạn
+          headers:
+            Cache-Control:
+              description: Ngăn cache phản hồi động
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiRoomSearchResponse'
+              examples:
+                exactMatch:
+                  summary: Khớp toàn bộ tiêu chí (EXACT)
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    matchType: "EXACT"
+                    parsedCriteria:
+                      minPrice: null
+                      maxPrice: 3500000
+                      minArea: null
+                      capacity: 2
+                      locationKeyword: "Thủ Đức"
+                      amenities:
+                        - "Máy lạnh"
+                      petFriendlyHint: false
+                    rooms:
+                      - roomId: "550e8400-e29b-41d4-a716-446655440001"
+                        roomCode: "P101"
+                        title: "Nhà trọ Ánh Dương - Phòng P101"
+                        monthlyRent: 3200000
+                        areaM2: 22
+                        maxOccupants: 2
+                        occupancyStatus: "VACANT"
+                        coverImageUrl: "https://res.cloudinary.com/demo/room101.jpg"
+                        address: "123 Võ Văn Ngân, Thủ Đức, TP.HCM"
+                        propertyId: "550e8400-e29b-41d4-a716-446655440010"
+                        propertyName: "Nhà trọ Ánh Dương"
+                        amenities:
+                          - "Máy lạnh"
+                          - "Wi-Fi"
+                        matchExplanation: "Trong tầm giá dưới 3,5 triệu tại Thủ Đức, đủ cho 2 người, có Máy lạnh"
+                    pagination:
+                      page: 1
+                      pageSize: 10
+                      totalItems: 1
+                      totalPages: 1
+                    suggestedAdjustments: []
+                    suggestedLinks:
+                      - label: "Mở bộ lọc phòng truyền thống"
+                        path: "/rooms?keyword=Th%E1%BB%A7+%C4%90%E1%BB%A9c&maxPrice=3500000&capacity=2"
+                similarMatch:
+                  summary: Không có phòng khớp 100%, gợi ý phòng tương đồng (SIMILAR)
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    matchType: "SIMILAR"
+                    parsedCriteria:
+                      minPrice: null
+                      maxPrice: 3000000
+                      minArea: 25
+                      capacity: 2
+                      locationKeyword: "Thủ Đức"
+                      amenities:
+                        - "Máy lạnh"
+                      petFriendlyHint: false
+                    rooms:
+                      - roomId: "550e8400-e29b-41d4-a716-446655440002"
+                        roomCode: "P204"
+                        title: "Khu trọ Xanh - Phòng P204"
+                        monthlyRent: 3400000
+                        areaM2: 20
+                        maxOccupants: 2
+                        occupancyStatus: "VACANT"
+                        coverImageUrl: null
+                        address: "45 Linh Trung, Thủ Đức, TP.HCM"
+                        propertyId: "550e8400-e29b-41d4-a716-446655440020"
+                        propertyName: "Khu trọ Xanh"
+                        amenities:
+                          - "Wi-Fi"
+                        matchExplanation: "Gợi ý tương đồng gần khu vực Thủ Đức, mức giá nới lên dưới 3,6 triệu"
+                    pagination:
+                      page: 1
+                      pageSize: 6
+                      totalItems: 1
+                      totalPages: 1
+                    suggestedAdjustments:
+                      - "Tăng ngân sách tối đa thêm khoảng 20% (lên 3.600.000đ)"
+                      - "Giảm bớt yêu cầu diện tích hoặc tiện ích không bắt buộc"
+                    suggestedLinks:
+                      - label: "Mở bộ lọc phòng truyền thống"
+                        path: "/rooms?keyword=Th%E1%BB%A7+%C4%90%E1%BB%A9c&maxPrice=3000000&minArea=25&capacity=2"
+                degradedFallback:
+                  summary: Gemini AI tạm gián đoạn, chuyển sang phân tích từ khóa dự phòng (DEGRADED)
+                  value:
+                    aiStatus: "DEGRADED"
+                    fallbackUsed: true
+                    fallbackNotice: "Dịch vụ phân tích AI đang tạm gián đoạn. Hệ thống đã chuyển sang tìm kiếm theo từ khóa và bạn có thể tinh chỉnh thêm bằng bộ lọc phòng truyền thống."
+                    matchType: "NONE"
+                    parsedCriteria:
+                      minPrice: null
+                      maxPrice: 3500000
+                      minArea: null
+                      capacity: 2
+                      locationKeyword: "Thủ Đức"
+                      amenities:
+                        - "Máy lạnh"
+                      petFriendlyHint: false
+                    rooms: []
+                    pagination:
+                      page: 1
+                      pageSize: 10
+                      totalItems: 0
+                      totalPages: 0
+                    suggestedAdjustments:
+                      - "Tăng ngân sách tối đa thêm khoảng 20% (lên 4.200.000đ)"
+                    suggestedLinks:
+                      - label: "Mở bộ lọc phòng truyền thống"
+                        path: "/rooms?keyword=Th%E1%BB%A7+%C4%90%E1%BB%A9c&maxPrice=3500000&capacity=2"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/ai/roommate-match-explanation:
+    post:
+      tags:
+        - AI Roommate Match
+      summary: Diễn giải điểm tương hợp ghép đôi ở ghép bằng AI (MATCH-10 / UC-35)
+      description: |
+        Tính điểm tương hợp cố định (`0..100`) cùng 7 yếu tố thành phần (`factors[]`) bằng hàm thuần `calculateRoommateCompatibility`
+        từ `BE-P5-01`, sau đó gửi dữ liệu lối sống đã ẩn danh (không chứa `userId`, `phone`, `email`, `fullName`, `bio`)
+        sang Gemini AI để sinh bản diễn giải tiếng Việt (`summary`, `highlights[]`, `considerations[]`).
+        - Dành riêng cho `TENANT` `ACTIVE` đã tạo `RoommateProfile` (`422 ROOMMATE_PROFILE_REQUIRED` nếu chưa có hồ sơ).
+        - Anti-IDOR đồng bộ `BE-P5-01`: trả `404 ROOMMATE_CANDIDATE_NOT_FOUND` nếu là chính mình, user không phải `TENANT` `ACTIVE`,
+          hoặc chưa có kết nối `ACCEPTED`/cùng `RoommateGroup` active mà target `PAUSED` hoặc lệch lọc cứng 2 chiều (`BR-20`).
+        - Điểm `score` luôn do backend tính (`BR-03`, `BR-21`); khi Gemini lỗi/timeout/`429` vẫn trả `200 OK` với
+          `aiStatus: "DEGRADED"`, `fallbackUsed: true`, đủ `score` + `factors[]` và tóm tắt deterministic (`UC-35`).
+      operationId: explainRoommateMatch
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiMatchExplanationRequest'
+            example:
+              candidateProfileId: "550e8400-e29b-41d4-a716-446655440002"
+      responses:
+        '200':
+          description: Diễn giải tương hợp thành công hoặc fallback deterministic khi AI tạm gián đoạn
+          headers:
+            Cache-Control:
+              description: Ngăn cache dữ liệu cá nhân hóa
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiMatchExplanationResponse'
+              examples:
+                successAiExplanation:
+                  summary: Diễn giải thành công từ Gemini AI
+                  value:
+                    aiStatus: "OK"
+                    fallbackUsed: false
+                    candidateProfileId: "550e8400-e29b-41d4-a716-446655440002"
+                    score: 85
+                    factors:
+                      - key: "districtKeyword"
+                        label: "Khu vực mong muốn"
+                        score: 20
+                        maxScore: 20
+                        matched: true
+                      - key: "maxBudget"
+                        label: "Ngân sách tối đa"
+                        score: 15
+                        maxScore: 20
+                        matched: true
+                      - key: "smoking"
+                        label: "Thói quen hút thuốc"
+                        score: 15
+                        maxScore: 15
+                        matched: true
+                      - key: "sleepSchedule"
+                        label: "Giờ giấc sinh hoạt"
+                        score: 15
+                        maxScore: 15
+                        matched: true
+                      - key: "hasPets"
+                        label: "Thú cưng"
+                        score: 10
+                        maxScore: 10
+                        matched: true
+                      - key: "cookingFrequency"
+                        label: "Tần suất nấu ăn"
+                        score: 5
+                        maxScore: 10
+                        matched: true
+                      - key: "noiseLevel"
+                        label: "Mức độ ồn ào"
+                        score: 5
+                        maxScore: 10
+                        matched: true
+                    summary: "Hai bạn đạt mức hòa hợp cao (85/100), cùng mong muốn khu vực Thủ Đức, ngân sách gần tương đồng và đồng điệu về thói quen không hút thuốc, giờ giấc sinh hoạt."
+                    highlights:
+                      - "Cùng khu vực mong muốn và ngân sách gần nhau"
+                      - "Đồng điệu về thói quen không hút thuốc, giờ ngủ và thú cưng"
+                    considerations:
+                      - "Tần suất nấu ăn và mức độ ồn ào lệch nhẹ 1 bậc, nên thống nhất khung giờ sinh hoạt chung trước khi dọn vào"
+                degradedFallback:
+                  summary: Gemini AI tạm gián đoạn, trả bảng điểm thô kèm tóm tắt deterministic (DEGRADED)
+                  value:
+                    aiStatus: "DEGRADED"
+                    fallbackUsed: true
+                    fallbackNotice: "Dịch vụ diễn giải AI đang tạm gián đoạn. Hệ thống hiển thị điểm tương thích và bảng đối chiếu chi tiết theo từng tiêu chí."
+                    candidateProfileId: "550e8400-e29b-41d4-a716-446655440002"
+                    score: 85
+                    factors:
+                      - key: "districtKeyword"
+                        label: "Khu vực mong muốn"
+                        score: 20
+                        maxScore: 20
+                        matched: true
+                    summary: "Mức độ tương thích giữa hai hồ sơ ở mức cao (85/100). Điểm mạnh nổi bật: Khu vực mong muốn, Ngân sách tối đa, Thói quen hút thuốc."
+                    highlights:
+                      - "Khu vực mong muốn: đạt tối đa 20/20 điểm"
+                    considerations:
+                      - "Tần suất nấu ăn: đạt 5/10 điểm — nên trao đổi thêm để thống nhất thói quen"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          $ref: '#/components/responses/MatchCandidateNotFound'
+        '422':
+          $ref: '#/components/responses/RoommateProfileRequired'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT Access Token cấp từ hệ thống xác thực RentMate (`/api/v1/auth/login`).
+
+  schemas:
+    AiStatus:
+      type: string
+      enum:
+        - OK
+        - DEGRADED
+      description: Trạng thái phản hồi của dịch vụ AI (dùng chung cho AI-01, AI-02, MATCH-10).
+
+    SuggestedLink:
+      type: object
+      additionalProperties: false
+      required:
+        - label
+        - path
+      properties:
+        label:
+          type: string
+          description: Nhãn hiển thị đường dẫn điều hướng nhanh khi AI degraded
+        path:
+          type: string
+          description: Đường dẫn frontend tương đối (ví dụ `/invoices`, `/admin/complaints`)
+
+    AiHistoryMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+        - content
+      properties:
+        role:
+          type: string
+          enum:
+            - user
+            - assistant
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    AiAssistantQueryRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - question
+      properties:
+        question:
+          type: string
+          minLength: 3
+          maxLength: 500
+          description: Câu hỏi ngôn ngữ tự nhiên (đã trim, 3..500 ký tự).
+        history:
+          type: array
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/AiHistoryMessage'
+          description: Lịch sử hội thoại ngắn stateless (tối đa 6 tin nhắn gần nhất, không lưu DB).
+
+    AiAssistantReferenceType:
+      type: string
+      enum:
+        - CONTRACT
+        - INVOICE
+        - PAYMENT_PROOF
+        - RENEWAL_REQUEST
+        - TERMINATION_NOTICE
+        - LIQUIDATION
+        - REPAIR_TICKET
+        - COMPLAINT
+        - VIEWING_APPOINTMENT
+        - RENTAL_REQUEST
+        - PROPERTY
+        - ROOM
+        - LANDLORD_APPLICATION
+        - AUDIT_LOG
+        - PLATFORM_STATS
+
+    AiAssistantReference:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - id
+        - label
+      properties:
+        type:
+          $ref: '#/components/schemas/AiAssistantReferenceType'
+        id:
+          type: string
+          description: UUID của bản ghi thực tế đã được backend truy vấn hợp lệ (hoặc `"platform-overview"` cho `PLATFORM_STATS`).
+        label:
+          type: string
+          description: Nhãn tóm tắt dễ đọc của thực thể tham chiếu.
+
+    AiAssistantQueryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - aiStatus
+        - fallbackUsed
+        - answer
+        - foundRelevantData
+        - references
+      properties:
+        aiStatus:
+          $ref: '#/components/schemas/AiStatus'
+        fallbackUsed:
+          type: boolean
+          description: "`true` khi Gemini không khả dụng và backend trả fallback an toàn."
+        answer:
+          type: string
+          description: Câu trả lời tổng hợp tiếng Việt hoặc thông báo không tìm thấy dữ liệu / fallback.
+        foundRelevantData:
+          type: boolean
+          description: "`true` khi tìm thấy dữ liệu khớp trong phạm vi tài khoản người dùng; `false` khi chào hỏi, không có dữ liệu hoặc degraded."
+        references:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiAssistantReference'
+          description: Danh sách thực thể tham chiếu đã được backend xác minh chéo tồn tại trong context hợp lệ.
+        suggestedLinks:
+          type: array
+          items:
+            $ref: '#/components/schemas/SuggestedLink'
+          description: Danh sách đường dẫn gợi ý theo vai trò (chỉ xuất hiện khi `aiStatus = "DEGRADED"`).
+
+    AiRoomSearchRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - query
+      properties:
+        query:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: Câu mô tả nhu cầu tìm phòng bằng ngôn ngữ tự nhiên (đã trim, 3..300 ký tự).
+        page:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 1
+          description: Trang kết quả hiện tại (mặc định 1, tối đa 1000).
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 10
+          description: Số phòng mỗi trang (mặc định 10, tối đa 30).
+
+    AiRoomSearchMatchType:
+      type: string
+      enum:
+        - EXACT
+        - SIMILAR
+        - NONE
+      description: "`EXACT` khi có phòng khớp đủ tiêu chí, `SIMILAR` khi nới lỏng tiêu chí gợi ý tối đa 6 phòng tương đồng, `NONE` khi không tìm thấy phòng phù hợp kể cả sau nới lỏng."
+
+    AiParsedRoomCriteria:
+      type: object
+      additionalProperties: false
+      required:
+        - minPrice
+        - maxPrice
+        - minArea
+        - capacity
+        - locationKeyword
+        - amenities
+        - petFriendlyHint
+      properties:
+        minPrice:
+          type:
+            - number
+            - "null"
+          minimum: 0
+          description: Giá thuê tối thiểu (VNĐ/tháng) đã được sanitize.
+        maxPrice:
+          type:
+            - number
+            - "null"
+          minimum: 0
+          description: Giá thuê tối đa (VNĐ/tháng) đã được sanitize.
+        minArea:
+          type:
+            - number
+            - "null"
+          minimum: 0
+          description: Diện tích tối thiểu (m²).
+        capacity:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+          maximum: 50
+          description: Số người ở tối thiểu phòng cần đáp ứng (`maxOccupants >= capacity`).
+        locationKeyword:
+          type:
+            - string
+            - "null"
+          maxLength: 100
+          description: Từ khóa khu vực/địa chỉ trích xuất được.
+        amenities:
+          type: array
+          items:
+            type: string
+          description: Danh sách tên tiện ích chuẩn đã đối chiếu với bảng `amenities` trong DB.
+        petFriendlyHint:
+          type: boolean
+          description: "`true` khi người dùng có nhu cầu nuôi thú cưng."
+
+    AiRoomSearchItem:
+      type: object
+      additionalProperties: false
+      required:
+        - roomId
+        - roomCode
+        - title
+        - monthlyRent
+        - areaM2
+        - maxOccupants
+        - occupancyStatus
+        - coverImageUrl
+        - address
+        - propertyId
+        - propertyName
+        - amenities
+        - matchExplanation
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        roomCode:
+          type: string
+        title:
+          type: string
+        monthlyRent:
+          type: number
+        areaM2:
+          type: number
+        maxOccupants:
+          type: integer
+        occupancyStatus:
+          type: string
+          const: VACANT
+        coverImageUrl:
+          type:
+            - string
+            - "null"
+        address:
+          type: string
+        propertyId:
+          type: string
+          format: uuid
+        propertyName:
+          type: string
+        amenities:
+          type: array
+          items:
+            type: string
+        matchExplanation:
+          type: string
+          description: Giải thích ngắn gọn lý do phòng khớp tiêu chí hoặc gợi ý tương đồng.
+
+    AiRoomSearchPagination:
+      type: object
+      additionalProperties: false
+      required:
+        - page
+        - pageSize
+        - totalItems
+        - totalPages
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    AiRoomSearchResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - aiStatus
+        - fallbackUsed
+        - matchType
+        - parsedCriteria
+        - rooms
+        - pagination
+        - suggestedAdjustments
+        - suggestedLinks
+      properties:
+        aiStatus:
+          $ref: '#/components/schemas/AiStatus'
+        fallbackUsed:
+          type: boolean
+          description: "`true` khi Gemini AI lỗi/timeout/`429` và backend chuyển sang bộ phân tích dự phòng deterministic."
+        fallbackNotice:
+          type: string
+          description: Thông điệp hướng dẫn sử dụng bộ lọc truyền thống (chỉ xuất hiện khi `fallbackUsed = true`).
+        matchType:
+          $ref: '#/components/schemas/AiRoomSearchMatchType'
+        parsedCriteria:
+          $ref: '#/components/schemas/AiParsedRoomCriteria'
+        rooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiRoomSearchItem'
+        pagination:
+          $ref: '#/components/schemas/AiRoomSearchPagination'
+        suggestedAdjustments:
+          type: array
+          items:
+            type: string
+          description: Danh sách gợi ý nới tiêu chí khi `matchType` là `SIMILAR` hoặc `NONE`.
+        suggestedLinks:
+          type: array
+          items:
+            $ref: '#/components/schemas/SuggestedLink'
+          description: Đường dẫn gợi ý sang màn hình bộ lọc truyền thống (`/rooms?...`).
+
+    AiMatchExplanationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - candidateProfileId
+      properties:
+        candidateProfileId:
+          type: string
+          format: uuid
+          description: UUID của `RoommateProfile` ứng viên cần giải thích mức độ hòa hợp.
+
+    AiMatchCompatibilityFactor:
+      type: object
+      additionalProperties: false
+      required:
+        - key
+        - label
+        - score
+        - maxScore
+        - matched
+      properties:
+        key:
+          type: string
+          enum:
+            - districtKeyword
+            - maxBudget
+            - smoking
+            - sleepSchedule
+            - hasPets
+            - cookingFrequency
+            - noiseLevel
+        label:
+          type: string
+        score:
+          type: integer
+          minimum: 0
+          maximum: 20
+        maxScore:
+          type: integer
+          minimum: 10
+          maximum: 20
+        matched:
+          type: boolean
+
+    AiMatchExplanationResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - aiStatus
+        - fallbackUsed
+        - candidateProfileId
+        - score
+        - factors
+        - summary
+        - highlights
+        - considerations
+      properties:
+        aiStatus:
+          $ref: '#/components/schemas/AiStatus'
+        fallbackUsed:
+          type: boolean
+          description: "`true` khi Gemini không khả dụng và backend trả diễn giải deterministic kèm bảng điểm gốc."
+        fallbackNotice:
+          type: string
+          description: Thông báo chế độ dự phòng (chỉ xuất hiện khi `fallbackUsed = true`).
+        candidateProfileId:
+          type: string
+          format: uuid
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Tổng điểm tương thích 0..100 do backend tính bằng `calculateRoommateCompatibility` (BR-03, BR-21).
+        factors:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiMatchCompatibilityFactor'
+          description: Bảng phân rã 7 tiêu chí điểm tương thích từ backend.
+        summary:
+          type: string
+          description: Đoạn tóm tắt mức độ hòa hợp tiếng Việt.
+        highlights:
+          type: array
+          items:
+            type: string
+          description: Các điểm hòa hợp nổi bật giữa hai hồ sơ.
+        considerations:
+          type: array
+          items:
+            type: string
+          description: Các điểm khác biệt cần trao đổi thêm trước khi ở ghép.
+
+    ApiErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - success
+        - code
+        - message
+        - traceId
+      properties:
+        success:
+          type: boolean
+          const: false
+        code:
+          type: string
+          description: Mã lỗi nghiệp vụ / hệ thống chuẩn RentMate.
+        message:
+          type: string
+          description: Thông báo lỗi tiếng Việt dễ hiểu.
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          description: Chi tiết lỗi theo từng trường (khi `code = VALIDATION_ERROR`).
+        traceId:
+          type: string
+          format: uuid
+          description: UUID truy vết lỗi từ `errorHandler`.
+
+  responses:
+    ValidationError:
+      description: Dữ liệu đầu vào không hợp lệ (400 VALIDATION_ERROR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "VALIDATION_ERROR"
+            message: "Dữ liệu đầu vào không hợp lệ"
+            errors:
+              question:
+                - "Câu hỏi phải có từ 3 đến 500 ký tự"
+            traceId: "8d1f3a60-3d21-4e7a-9b8b-2f7b1a123456"
+
+    Unauthorized:
+      description: Thiếu hoặc Access Token không hợp lệ (401 UNAUTHORIZED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNAUTHORIZED"
+            message: "Cần access token"
+            traceId: "9a2b4c70-4e32-4f8b-8c9c-3e8c2b234567"
+
+    ForbiddenOrLocked:
+      description: Tài khoản bị khóa, chưa kích hoạt (`ACCOUNT_LOCKED`) hoặc vai trò không phải `TENANT` (`FORBIDDEN`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ACCOUNT_LOCKED"
+            message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+            traceId: "7c3d5e80-5f43-4a9c-9d0d-4f9d3c345678"
+
+    MatchCandidateNotFound:
+      description: Hồ sơ ứng viên không tồn tại, đang PAUSED, bị khóa, là chính mình hoặc lệch lọc cứng 2 chiều (Anti-IDOR 404)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_CANDIDATE_NOT_FOUND"
+            message: "Hồ sơ ứng viên không tồn tại hoặc không khả dụng"
+            traceId: "4c3d5e80-5f43-4a9c-9d0d-4f9d3c345611"
+
+    RoommateProfileRequired:
+      description: Người dùng chưa tạo hồ sơ ở ghép (422 ROOMMATE_PROFILE_REQUIRED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_PROFILE_REQUIRED"
+            message: "Vui lòng tạo hồ sơ ở ghép trước khi sử dụng tính năng giải thích ghép đôi"
+            traceId: "3c3d5e80-5f43-4a9c-9d0d-4f9d3c345622"
+
+    RateLimited:
+      description: Vượt quá giới hạn tần suất gọi API AI (429 RATE_LIMITED, dùng chung cho #114, #112, #113)
+      headers:
+        Retry-After:
+          description: Số giây tối thiểu cần chờ trước khi gửi lại yêu cầu
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            example: 42
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "RATE_LIMITED"
+            message: "Bạn đã gửi quá nhiều yêu cầu AI. Vui lòng thử lại sau."
+            traceId: "5a1b2c3d-4e5f-4678-9abc-1d2e3f4a5b6c"
+
+    InternalError:
+      description: Lỗi hệ thống không mong đợi (500 INTERNAL_ERROR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INTERNAL_ERROR"
+            message: "Lỗi hệ thống"
+            traceId: "6b4e6f90-6a54-4b0d-8e1e-5a0e4d456789"

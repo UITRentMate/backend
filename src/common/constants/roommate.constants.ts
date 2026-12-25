@@ -1,0 +1,111 @@
+/**
+ * Hằng số và kiểu dữ liệu chuẩn cho phân hệ Ở ghép (BE-P5-01, BE-P5-02, BE-P5-03).
+ */
+
+export const ROOMMATE_PROFILE_STATUS = {
+  SEARCHING: 'SEARCHING',
+  PAUSED: 'PAUSED',
+} as const;
+
+export type RoommateProfileStatus =
+  (typeof ROOMMATE_PROFILE_STATUS)[keyof typeof ROOMMATE_PROFILE_STATUS];
+
+export const ROOMMATE_GENDER = {
+  MALE: 'MALE',
+  FEMALE: 'FEMALE',
+} as const;
+
+export type RoommateGender = (typeof ROOMMATE_GENDER)[keyof typeof ROOMMATE_GENDER];
+
+export const PREFERRED_GENDER = {
+  MALE: 'MALE',
+  FEMALE: 'FEMALE',
+  ANY: 'ANY',
+} as const;
+
+export type PreferredGender = (typeof PREFERRED_GENDER)[keyof typeof PREFERRED_GENDER];
+
+export const SLEEP_SCHEDULE = {
+  EARLY: 'EARLY',
+  FLEXIBLE: 'FLEXIBLE',
+  LATE: 'LATE',
+} as const;
+
+export type SleepSchedule = (typeof SLEEP_SCHEDULE)[keyof typeof SLEEP_SCHEDULE];
+
+export const COOKING_FREQUENCY = {
+  RARELY: 'RARELY',
+  OCCASIONALLY: 'OCCASIONALLY',
+  FREQUENTLY: 'FREQUENTLY',
+} as const;
+
+export type CookingFrequency = (typeof COOKING_FREQUENCY)[keyof typeof COOKING_FREQUENCY];
+
+export const NOISE_LEVEL = {
+  QUIET: 'QUIET',
+  MODERATE: 'MODERATE',
+  LIVELY: 'LIVELY',
+} as const;
+
+export type NoiseLevel = (typeof NOISE_LEVEL)[keyof typeof NOISE_LEVEL];
+
+export const ROOMMATE_CONNECTION_STATUS = {
+  PENDING: 'PENDING',
+  ACCEPTED: 'ACCEPTED',
+  REJECTED: 'REJECTED',
+  CANCELLED: 'CANCELLED',
+} as const;
+
+export type RoommateConnectionStatus =
+  (typeof ROOMMATE_CONNECTION_STATUS)[keyof typeof ROOMMATE_CONNECTION_STATUS];
+
+export const ROOMMATE_GROUP_STATUS = {
+  OPEN: 'OPEN',
+  FULL: 'FULL',
+  LOCKED_IN_RENTAL: 'LOCKED_IN_RENTAL',
+  DISSOLVED: 'DISSOLVED',
+} as const;
+
+export type RoommateGroupStatus =
+  (typeof ROOMMATE_GROUP_STATUS)[keyof typeof ROOMMATE_GROUP_STATUS];
+
+export const ROOMMATE_GROUP_MEMBER_ROLE = {
+  LEADER: 'LEADER',
+  MEMBER: 'MEMBER',
+} as const;
+
+export type RoommateGroupMemberRole =
+  (typeof ROOMMATE_GROUP_MEMBER_ROLE)[keyof typeof ROOMMATE_GROUP_MEMBER_ROLE];
+
+export const ROOMMATE_GROUP_INVITATION_STATUS = {
+  PENDING: 'PENDING',
+  ACCEPTED: 'ACCEPTED',
+  REJECTED: 'REJECTED',
+  CANCELLED: 'CANCELLED',
+} as const;
+
+export type RoommateGroupInvitationStatus =
+  (typeof ROOMMATE_GROUP_INVITATION_STATUS)[keyof typeof ROOMMATE_GROUP_INVITATION_STATUS];
+
+export const ROOMMATE_RULES = {
+  MIN_GROUP_CAPACITY: 2,
+  MAX_GROUP_CAPACITY: 6,
+  MAX_BUDGET_DIFF_RATIO: 0.5,
+  GROUP_CODE_LENGTH: 8,
+} as const;
+
+export const ROOMMATE_NOTIFICATION_EVENT_TYPE = {
+  ROOMMATE_CONNECTION_RECEIVED: 'ROOMMATE_CONNECTION_RECEIVED',
+  ROOMMATE_CONNECTION_ACCEPTED: 'ROOMMATE_CONNECTION_ACCEPTED',
+  ROOMMATE_CONNECTION_REJECTED: 'ROOMMATE_CONNECTION_REJECTED',
+  ROOMMATE_CONNECTION_CANCELLED: 'ROOMMATE_CONNECTION_CANCELLED',
+  ROOMMATE_GROUP_INVITED: 'ROOMMATE_GROUP_INVITED',
+  ROOMMATE_GROUP_JOINED: 'ROOMMATE_GROUP_JOINED',
+  ROOMMATE_GROUP_MEMBER_LEFT: 'ROOMMATE_GROUP_MEMBER_LEFT',
+  ROOMMATE_GROUP_MEMBER_REMOVED: 'ROOMMATE_GROUP_MEMBER_REMOVED',
+  ROOMMATE_GROUP_LEADER_CHANGED: 'ROOMMATE_GROUP_LEADER_CHANGED',
+  ROOMMATE_GROUP_DISSOLVED: 'ROOMMATE_GROUP_DISSOLVED',
+} as const;
+
+export type RoommateNotificationEventType =
+  (typeof ROOMMATE_NOTIFICATION_EVENT_TYPE)[keyof typeof ROOMMATE_NOTIFICATION_EVENT_TYPE];

@@ -1,0 +1,2359 @@
+openapi: 3.1.0
+info:
+  title: RentMate — Roommate Profile & Matching API Specification
+  version: 1.0.0
+  description: |
+    Tài liệu đặc tả API chuẩn **OpenAPI 3.1 (REFINED FINAL — Gate #1 Approved)** cho phân hệ
+    **Hồ sơ Ở ghép (`UC-30`), Lọc cứng 2 chiều & Chấm điểm Tương thích (`UC-32`, `BR-20..22`) — `BE-P5-01` / Issue #107**
+    và **Kết nối Ở ghép 1-1 & Mở khóa Liên lạc (`BP-11`, `BR-22`) — `BE-P5-02` / Issue #108**.
+
+    ### 1. Phân quyền & Bảo mật (`requireRole('TENANT')`)
+    - Toàn bộ 11 endpoints (`6` endpoints Hồ sơ/Matching + `5` endpoints Kết nối 1-1) dành riêng cho Người thuê trọ có `role = 'TENANT'` và `accountStatus = 'ACTIVE'`.
+    - Thiếu hoặc JWT Access Token không hợp lệ / hết hạn trả `401 UNAUTHORIZED`.
+    - Tài khoản bị khóa hoặc chưa kích hoạt (`accountStatus !== 'ACTIVE'`) trả `403 ACCOUNT_LOCKED`.
+    - Tài khoản `LANDLORD` hoặc `ADMIN` truy cập trả `403 FORBIDDEN`.
+
+    ### 2. Lọc cứng 2 chiều (`BR-20`), Chấm điểm (`BR-21`) & Bảo vệ Riêng tư (`BR-22`)
+    - **Lọc cứng 2 chiều:** Khớp giới tính mong muốn cả 2 chiều (`ANY` khớp mọi giới tính) và chênh lệch `maxBudget` không vượt quá `50%` (`|A - B| / max(A, B) <= 0.5`).
+    - **Chấm điểm (`0..100`):** `districtKeyword` (20đ) + `maxBudget` (20đ) + `smoking` (15đ) + `sleepSchedule` (15đ) + `hasPets` (10đ) + `cookingFrequency` (10đ) + `noiseLevel` (10đ).
+    - **Privacy (`BR-22`):** Trả `displayName = user.fullName`; `email` luôn là `null`; `phone` chỉ mở khóa (`isPhoneUnlocked = true`) trên endpoint chi tiết khi 2 bên có `RoommateConnection.status = 'ACCEPTED'` hoặc đang cùng `RoommateGroup` active (`RoommateGroupMember.leftAt IS NULL` và `group.status !== 'DISSOLVED'`).
+    - **Anti-IDOR:** Truy cập chính mình, user không `ACTIVE`, hồ sơ `PAUSED` (chưa kết nối), hoặc không khớp lọc cứng 2 chiều (chưa kết nối) trả `404 ROOMMATE_CANDIDATE_NOT_FOUND`. Ngoại lệ `ACCEPTED` hoặc cùng `RoommateGroup` active (`leftAt IS NULL` và `group.status !== 'DISSOLVED'`) miễn cả `PAUSED` lẫn lọc cứng 2 chiều miễn target user vẫn `ACTIVE`.
+
+    ### 3. Cấu trúc mở rộng cho `BE-P5-02` & `BE-P5-03`
+    - Các schema dùng chung (`RoommateGender`, `PreferredGender`, `SleepSchedule`, `CookingFrequency`, `NoiseLevel`, `RoommateProfileStatus`, `CompatibilityFactor`, `PaginationMeta`, `ApiErrorResponse`) và `components.parameters` / `components.responses` được tách rời để `BE-P5-02` (kết nối 1-1) và `BE-P5-03` (nhóm ở ghép) nối thêm paths trực tiếp.
+  contact:
+    name: RentMate Engineering Team (SE100 - Nhóm 15)
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:5000
+    description: Máy chủ phát triển cục bộ (Local Development)
+  - url: https://api.rentmate.vn
+    description: Máy chủ chính thức (Production)
+
+tags:
+  - name: Roommate Profiles
+    description: Tạo, cập nhật, xem và bật/tắt trạng thái hiển thị hồ sơ ở ghép của chính mình (UC-30).
+  - name: Roommate Matching
+    description: Tìm ứng viên ở ghép, lọc cứng 2 chiều, xem chi tiết hồ sơ và phân rã điểm tương thích (UC-32, BR-20..22).
+  - name: Roommate Connections
+    description: Gửi lời mời kết nối ở ghép 1-1, theo dõi danh sách kết nối, chấp nhận/từ chối/hủy và mở khóa SĐT có điều kiện (BE-P5-02, BP-11, BR-22).
+  - name: Roommate Groups
+    description: Quản lý nhóm ở ghép, mời & gia nhập bằng mã mời, chuyển quyền trưởng nhóm, rời/gỡ/giải tán nhóm và đồng bộ kênh chat nhóm (BE-P5-03, UC-29, UC-31, BR-11).
+
+paths:
+  /api/v1/roommate-profiles/me:
+    put:
+      tags:
+        - Roommate Profiles
+      summary: Tạo mới hoặc cập nhật Hồ sơ ở ghép của chính mình (UC-30)
+      description: |
+        Upsert đầy đủ hồ sơ ở ghép cho `TENANT` đang đăng nhập.
+        - Tạo mới không truyền `status`: mặc định `SEARCHING`.
+        - Cập nhật không truyền `status`: giữ nguyên `status` hiện tại.
+        - Cho phép cập nhật toàn bộ các trường, bao gồm cả `gender`.
+      operationId: upsertMyRoommateProfile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertRoommateProfileRequest'
+            examples:
+              createProfile:
+                summary: Tạo mới hồ sơ ở ghép (mặc định SEARCHING)
+                value:
+                  gender: MALE
+                  preferredGender: MALE
+                  districtKeyword: "Thủ Đức, Quận 9"
+                  maxBudget: 3500000
+                  sleepSchedule: EARLY
+                  smoking: false
+                  hasPets: false
+                  cookingFrequency: OCCASIONALLY
+                  noiseLevel: QUIET
+                  university: "Đại học Công nghệ Thông tin - ĐHQG TP.HCM"
+                  major: "Kỹ thuật Phần mềm"
+                  hometown: "Đà Nẵng"
+                  bio: "Sinh viên năm 3, gọn gàng, thích yên tĩnh để học bài."
+      responses:
+        '200':
+          description: Tạo mới hoặc cập nhật hồ sơ ở ghép thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyRoommateProfile'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags:
+        - Roommate Profiles
+      summary: Xem hồ sơ ở ghép của chính mình
+      description: Trả về thông tin hồ sơ ở ghép hiện tại của tài khoản `TENANT` đang đăng nhập.
+      operationId: getMyRoommateProfile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Lấy hồ sơ ở ghép của bản thân thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyRoommateProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          $ref: '#/components/responses/ProfileNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-profiles/me/visibility:
+    patch:
+      tags:
+        - Roommate Profiles
+      summary: Bật/tắt trạng thái tìm bạn ở ghép (SEARCHING / PAUSED)
+      description: Cập nhật trạng thái hiển thị hồ sơ ở ghép của bản thân. Yêu cầu đã có `RoommateProfile` trước đó.
+      operationId: updateMyRoommateVisibility
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRoommateVisibilityRequest'
+            example:
+              status: PAUSED
+      responses:
+        '200':
+          description: Cập nhật trạng thái tìm bạn thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyRoommateProfile'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '422':
+          $ref: '#/components/responses/VisibilityProfileUnprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-matches/candidates:
+    get:
+      tags:
+        - Roommate Matching
+      summary: Tìm kiếm & lọc danh sách ứng viên ở ghép phù hợp (UC-32)
+      description: |
+        Trả về danh sách ứng viên ở ghép thỏa mãn lọc cứng 2 chiều (`BR-20`) và bộ lọc người dùng,
+        được chấm điểm tương thích (`0..100`) và sắp xếp theo `matchScore DESC, updatedAt DESC, id ASC`.
+        - Caller đang `PAUSED` vẫn xem được danh sách miễn đã tạo `RoommateProfile`.
+        - Luôn ẩn thông tin liên hệ (`phone: null`, `email: null`, `isPhoneUnlocked: false`), trả `displayName = user.fullName`.
+      operationId: listRoommateCandidates
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+        - $ref: '#/components/parameters/DistrictQuery'
+        - $ref: '#/components/parameters/UniversityQuery'
+        - $ref: '#/components/parameters/MinBudgetQuery'
+        - $ref: '#/components/parameters/MaxBudgetQuery'
+        - $ref: '#/components/parameters/CandidateGenderQuery'
+        - $ref: '#/components/parameters/SleepScheduleQuery'
+        - $ref: '#/components/parameters/SmokingQuery'
+        - $ref: '#/components/parameters/HasPetsQuery'
+      responses:
+        '200':
+          description: Lấy danh sách ứng viên ở ghép thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRoommateCandidates'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-matches/{profileId}:
+    get:
+      tags:
+        - Roommate Matching
+      summary: Xem chi tiết hồ sơ ứng viên ở ghép (BR-22)
+      description: |
+        Trả về chi tiết hồ sơ ứng viên cùng điểm tương thích `matchScore` và phân rã `factors[]`.
+        - Chỉ mở khóa số điện thoại (`isPhoneUnlocked: true`, trả `phone` thật) khi 2 bên có `RoommateConnection.status = 'ACCEPTED'`
+          hoặc đang cùng `RoommateGroup` active (`RoommateGroupMember.leftAt IS NULL` và `group.status !== 'DISSOLVED'`). `email` luôn giữ `null`.
+        - Trả `404` nếu là chính mình, user không `ACTIVE`, hồ sơ `PAUSED`, hoặc không khớp lọc cứng 2 chiều
+          (ngoại trừ trường hợp 2 bên đã `ACCEPTED` hoặc cùng `RoommateGroup` active `leftAt IS NULL` và `group.status !== 'DISSOLVED'`, khi đó miễn cả `PAUSED` lẫn lọc cứng 2 chiều miễn target user vẫn `ACTIVE`).
+      operationId: getRoommateCandidateDetail
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProfileIdPath'
+      responses:
+        '200':
+          description: Lấy chi tiết ứng viên ở ghép thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateCandidateDetail'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          $ref: '#/components/responses/CandidateNotFound'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-matches/{profileId}/compatibility:
+    get:
+      tags:
+        - Roommate Matching
+      summary: Xem điểm tương thích tổng và phân rã từng tiêu chí với ứng viên
+      description: |
+        Trả về `matchScore` (`0..100`) và mảng `factors[]` cho từng tiêu chí chấm điểm (`districtKeyword`, `maxBudget`,
+        `smoking`, `sleepSchedule`, `hasPets`, `cookingFrequency`, `noiseLevel`).
+        Áp dụng cùng quy tắc quyền truy cập và Anti-IDOR (`404`) như `GET /api/v1/roommate-matches/{profileId}`
+        (ngoại lệ `ACCEPTED` hoặc cùng `RoommateGroup` active `leftAt IS NULL` và `group.status !== 'DISSOLVED'` miễn cả `PAUSED` lẫn lọc cứng 2 chiều miễn target user vẫn `ACTIVE`).
+      operationId: getRoommateCompatibility
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProfileIdPath'
+      responses:
+        '200':
+          description: Lấy phân rã điểm tương thích thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateCompatibilityResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          $ref: '#/components/responses/CandidateNotFound'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-connections:
+    post:
+      tags:
+        - Roommate Connections
+      summary: Gửi lời mời kết nối ở ghép 1-1 (BP-11, BR-20, BR-22)
+      description: |
+        Người dùng `TENANT` `ACTIVE` có hồ sơ đang `SEARCHING` gửi lời mời kết nối 1-1 tới `receiverProfileId`.
+        - Kiểm tra lọc cứng 2 chiều (`BR-20`) trước khi tạo lời mời.
+        - Chặn gửi trùng lặp 2 chiều (`PENDING` hoặc `ACCEPTED`) nhờ kiểm tra nghiệp vụ và Partial Unique Index `uq_roommate_connections_active_pair`.
+        - Tạo bản ghi `status = 'PENDING'`, lưu snapshot `matchScore`, gửi thông báo `ROOMMATE_CONNECTION_RECEIVED` (ẩn SĐT).
+      operationId: createRoommateConnection
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoommateConnectionRequest'
+      responses:
+        '201':
+          description: Gửi lời mời kết nối thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateConnection'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          $ref: '#/components/responses/CandidateNotFound'
+        '409':
+          $ref: '#/components/responses/ConnectionAlreadyExists'
+        '422':
+          $ref: '#/components/responses/ConnectionCreateUnprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags:
+        - Roommate Connections
+      summary: Lấy danh sách kết nối ở ghép 1-1 đã gửi / đã nhận / đã kết nối
+      description: |
+        Trả về danh sách các bản ghi `RoommateConnection` liên quan đến hồ sơ của người gọi,
+        hỗ trợ lọc theo chiều (`direction`), trạng thái (`status`) và phân trang.
+        - Chỉ mở khóa `counterpart.phone` (`isPhoneUnlocked = true`) khi `status === 'ACCEPTED'` (`BR-22`).
+      operationId: listRoommateConnections
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConnectionDirectionQuery'
+        - $ref: '#/components/parameters/ConnectionStatusQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: Lấy danh sách kết nối thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRoommateConnections'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-connections/{connectionId}/accept:
+    patch:
+      tags:
+        - Roommate Connections
+      summary: Chấp nhận lời mời kết nối ở ghép 1-1 và mở khóa SĐT 2 bên (BR-22)
+      description: |
+        Chỉ người nhận lời mời (`receiver`) được chấp nhận khi kết nối đang ở trạng thái `PENDING`.
+        - Tính lại `matchScore` mới nhất, chuyển `PENDING -> ACCEPTED`, gán `acceptedAt` và `respondedAt`.
+        - Gửi thông báo `ROOMMATE_CONNECTION_ACCEPTED` cho người gửi.
+        - Không tự động thêm vào `RoommateGroup`.
+      operationId: acceptRoommateConnection
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConnectionIdPath'
+      responses:
+        '200':
+          description: Chấp nhận kết nối thành công (SĐT 2 bên đã được mở khóa)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateConnection'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ConnectionForbidden'
+        '404':
+          $ref: '#/components/responses/ConnectionNotFound'
+        '409':
+          $ref: '#/components/responses/ConnectionAcceptConflict'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-connections/{connectionId}/reject:
+    patch:
+      tags:
+        - Roommate Connections
+      summary: Từ chối lời mời kết nối ở ghép 1-1
+      description: |
+        Chỉ người nhận lời mời (`receiver`) được từ chối khi kết nối đang ở trạng thái `PENDING`.
+        - Chuyển `PENDING -> REJECTED`, gán `respondedAt`, gửi thông báo `ROOMMATE_CONNECTION_REJECTED` cho người gửi.
+      operationId: rejectRoommateConnection
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConnectionIdPath'
+      responses:
+        '200':
+          description: Từ chối kết nối thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateConnection'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ConnectionForbidden'
+        '404':
+          $ref: '#/components/responses/ConnectionNotFound'
+        '409':
+          $ref: '#/components/responses/ConnectionInvalidStatus'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-connections/{connectionId}/cancel:
+    patch:
+      tags:
+        - Roommate Connections
+      summary: Hủy lời mời đang chờ hoặc ngắt kết nối 1-1 đã chấp nhận
+      description: |
+        - Khi `PENDING`: chỉ người gửi (`sender`) được hủy (`PENDING -> CANCELLED`).
+        - Khi `ACCEPTED`: cả 2 bên đều được ngắt kết nối (`ACCEPTED -> CANCELLED`), thu hồi quyền mở khóa SĐT ngay lập tức và tự động khóa hội thoại liên quan ở `BE-P5-04`.
+        - Gửi thông báo `ROOMMATE_CONNECTION_CANCELLED` cho bên còn lại.
+      operationId: cancelRoommateConnection
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConnectionIdPath'
+      responses:
+        '200':
+          description: Hủy / ngắt kết nối thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateConnection'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ConnectionForbidden'
+        '404':
+          $ref: '#/components/responses/ConnectionNotFound'
+        '409':
+          $ref: '#/components/responses/ConnectionInvalidStatus'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups:
+    post:
+      tags:
+        - Roommate Groups
+      summary: Tạo nhóm ở ghép mới và mở kênh chat nhóm (UC-29)
+      description: |
+        Tạo nhóm ở ghép cho `TENANT` `ACTIVE` đã có `RoommateProfile` và chưa thuộc nhóm hoạt động nào.
+        Sinh mã mời `groupCode` 8 ký tự in hoa duy nhất, gán vai trò `LEADER` và tự động tạo `Conversation` (`category=ROOMMATE`, `relatedType=ROOMMATE_GROUP`).
+      operationId: createRoommateGroup
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoommateGroupRequest'
+      responses:
+        '201':
+          description: Tạo nhóm ở ghép thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '409':
+          description: Đã tham gia nhóm hoạt động khác (`ALREADY_IN_ACTIVE_GROUP`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/me:
+    get:
+      tags:
+        - Roommate Groups
+      summary: Xem chi tiết nhóm ở ghép đang tham gia
+      operationId: getMyRoommateGroup
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Chi tiết nhóm ở ghép hiện tại kèm danh sách thành viên, `groupCode`, yêu cầu thuê liên kết và `conversationId`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          description: Chưa tham gia nhóm nào (`ROOMMATE_GROUP_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/join-by-code:
+    post:
+      tags:
+        - Roommate Groups
+      summary: Gia nhập nhóm ở ghép bằng mã mời `groupCode` (UC-31)
+      description: Khóa hàng trên `roommate_groups` trong `$transaction`, kiểm tra slot còn trống và chưa ở nhóm khác, thêm vào kênh chat nhóm và gửi thông báo cho trưởng nhóm.
+      operationId: joinRoommateGroupByCode
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinGroupByCodeRequest'
+      responses:
+        '200':
+          description: Gia nhập nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          description: Không tìm thấy nhóm với mã mời (`ROOMMATE_GROUP_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đầy (`GROUP_FULL`), đã ở nhóm khác (`ALREADY_IN_ACTIVE_GROUP`) hoặc nhóm đã khóa (`GROUP_LOCKED_BY_RENTAL_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/invitations:
+    post:
+      tags:
+        - Roommate Groups
+      summary: Mời ứng viên vào nhóm ở ghép (UC-31)
+      operationId: createRoommateGroupInvitation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGroupInvitationRequest'
+      responses:
+        '201':
+          description: Đã gửi lời mời vào nhóm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupInvitationDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Không phải trưởng nhóm (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Nhóm hoặc ứng viên không tồn tại (`ROOMMATE_GROUP_NOT_FOUND` / `ROOMMATE_CANDIDATE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đầy, đang khóa, ứng viên đã ở nhóm khác hoặc đã có lời mời chờ (`GROUP_FULL`, `GROUP_LOCKED_BY_RENTAL_REQUEST`, `ALREADY_IN_ACTIVE_GROUP`, `INVITATION_ALREADY_EXISTS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Chưa có hồ sơ hoặc tự mời chính mình (`ROOMMATE_PROFILE_REQUIRED` / `INVALID_INVITATION_TARGET`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-group-invitations:
+    get:
+      tags:
+        - Roommate Groups
+      summary: Danh sách lời mời vào nhóm đã nhận / đã gửi
+      operationId: listRoommateGroupInvitations
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [RECEIVED, SENT, ALL]
+            default: ALL
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, ACCEPTED, REJECTED, CANCELLED]
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: Danh sách lời mời vào nhóm có phân trang
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGroupInvitationsDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-group-invitations/{invitationId}/respond:
+    patch:
+      tags:
+        - Roommate Groups
+      summary: Phản hồi lời mời vào nhóm (`ACCEPTED | REJECTED | CANCELLED`)
+      operationId: respondRoommateGroupInvitation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RespondGroupInvitationRequest'
+      responses:
+        '200':
+          description: Đã phản hồi lời mời thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespondGroupInvitationResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Không đúng quyền phản hồi (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy lời mời (`INVITATION_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Lời mời không hợp lệ, nhóm đầy, khóa hoặc đã ở nhóm khác (`INVITATION_INVALID_STATUS`, `GROUP_FULL`, `GROUP_LOCKED_BY_RENTAL_REQUEST`, `ALREADY_IN_ACTIVE_GROUP`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ProfileRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/transfer-leader:
+    patch:
+      tags:
+        - Roommate Groups
+      summary: Chuyển quyền trưởng nhóm cho thành viên `MEMBER` khác
+      operationId: transferRoommateGroupLeader
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferGroupLeaderRequest'
+      responses:
+        '200':
+          description: Chuyển quyền trưởng nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Không phải trưởng nhóm hiện tại (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Nhóm hoặc thành viên nhận quyền không tồn tại (`ROOMMATE_GROUP_NOT_FOUND`, `GROUP_MEMBER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Chưa có hồ sơ hoặc tự chuyển cho chính mình (`ROOMMATE_PROFILE_REQUIRED`, `INVALID_TRANSFER_TARGET`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/leave:
+    post:
+      tags:
+        - Roommate Groups
+      summary: Rời khỏi nhóm ở ghép (UC-31)
+      description: |
+        - Bị chặn `409 GROUP_LOCKED_BY_RENTAL_REQUEST` nếu nhóm đang `LOCKED_IN_RENTAL` hoặc có yêu cầu thuê `PENDING`/`APPROVED`.
+        - Nếu người rời là `LEADER` và nhóm còn >1 thành viên -> chặn `422 LEADER_TRANSFER_REQUIRED`.
+        - Nếu chỉ còn 1 mình leader -> tự động giải tán nhóm (`DISSOLVED`).
+      operationId: leaveRoommateGroup
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Đã rời nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaveGroupResultDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '404':
+          description: Không tìm thấy nhóm hoặc không phải thành viên (`ROOMMATE_GROUP_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đang khóa bởi yêu cầu thuê (`GROUP_LOCKED_BY_RENTAL_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Trưởng nhóm phải chuyển quyền trước khi rời (`LEADER_TRANSFER_REQUIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/members/{memberId}/remove:
+    patch:
+      tags:
+        - Roommate Groups
+      summary: Gỡ thành viên khỏi nhóm ở ghép
+      operationId: removeRoommateGroupMember
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Đã gỡ thành viên khỏi nhóm và kênh chat nhóm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoveGroupMemberResultDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Chỉ trưởng nhóm mới có quyền gỡ thành viên (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Nhóm hoặc thành viên không tồn tại (`ROOMMATE_GROUP_NOT_FOUND`, `GROUP_MEMBER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đang khóa bởi yêu cầu thuê (`GROUP_LOCKED_BY_RENTAL_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Không thể tự gỡ trưởng nhóm (`CANNOT_REMOVE_LEADER`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/roommate-groups/{groupId}/dissolve:
+    patch:
+      tags:
+        - Roommate Groups
+      summary: Giải tán nhóm ở ghép
+      description: Chuyển trạng thái nhóm sang `DISSOLVED`, đóng toàn bộ thành viên (`leftAt = now()`), hủy các lời mời đang `PENDING` và gửi thông báo `ROOMMATE_GROUP_DISSOLVED`. Trạng thái chỉ đọc của kênh chat nhóm sau khi `DISSOLVED` được enforce bởi module chat (`BE-P5-04`/`05`) dựa trên `roommateGroup.status === 'DISSOLVED'`.
+      operationId: dissolveRoommateGroup
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Giải tán nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoommateGroupDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Chỉ trưởng nhóm mới có quyền giải tán (`ROOMMATE_GROUP_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Nhóm không tồn tại (`ROOMMATE_GROUP_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Nhóm đang khóa bởi yêu cầu thuê (`GROUP_LOCKED_BY_RENTAL_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT Access Token của người dùng TENANT đang ở trạng thái ACTIVE.
+
+  parameters:
+    ProfileIdPath:
+      name: profileId
+      in: path
+      required: true
+      description: UUID của `RoommateProfile` ứng viên.
+      schema:
+        type: string
+        format: uuid
+
+    ConnectionIdPath:
+      name: connectionId
+      in: path
+      required: true
+      description: UUID của `RoommateConnection`.
+      schema:
+        type: string
+        format: uuid
+
+    ConnectionDirectionQuery:
+      name: direction
+      in: query
+      required: false
+      description: Chiều lọc kết nối (`SENT`, `RECEIVED`, hoặc `ALL`).
+      schema:
+        $ref: '#/components/schemas/RoommateConnectionDirection'
+        default: ALL
+
+    ConnectionStatusQuery:
+      name: status
+      in: query
+      required: false
+      description: Lọc theo trạng thái kết nối.
+      schema:
+        $ref: '#/components/schemas/RoommateConnectionStatus'
+
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: Số trang hiện tại (bắt đầu từ 1, tối đa 10000).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 10000
+        default: 1
+
+    PageSizeQuery:
+      name: pageSize
+      in: query
+      required: false
+      description: Số lượng ứng viên trên mỗi trang (tối đa 50, mặc định 10).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
+
+    DistrictQuery:
+      name: district
+      in: query
+      required: false
+      description: Từ khóa khu vực tìm kiếm (tối thiểu 2 ký tự sau trim; chuẩn hóa tiếng Việt không dấu, tách dấu phẩy, loại token < 2 ký tự, khớp theo ranh giới chữ/số).
+      schema:
+        type: string
+        minLength: 2
+        maxLength: 180
+
+    UniversityQuery:
+      name: university
+      in: query
+      required: false
+      description: Lọc theo tên trường đại học (chuẩn hóa tiếng Việt không dấu, không phân biệt hoa thường, khớp chuỗi con; loại ứng viên có `university = null`).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 150
+
+    MinBudgetQuery:
+      name: minBudget
+      in: query
+      required: false
+      description: Ngân sách tối thiểu (VND/tháng) của ứng viên.
+      schema:
+        type: number
+        minimum: 0
+        maximum: 999999999999
+
+    MaxBudgetQuery:
+      name: maxBudget
+      in: query
+      required: false
+      description: Ngân sách tối đa (VND/tháng) của ứng viên.
+      schema:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 999999999999
+
+    CandidateGenderQuery:
+      name: preferredGender
+      in: query
+      required: false
+      description: Lọc theo giới tính của ứng viên (`MALE` hoặc `FEMALE`), vẫn áp dụng đồng thời lọc cứng 2 chiều.
+      schema:
+        $ref: '#/components/schemas/RoommateGender'
+
+    SleepScheduleQuery:
+      name: sleepSchedule
+      in: query
+      required: false
+      description: Lọc theo thói quen giờ giấc sinh hoạt của ứng viên.
+      schema:
+        $ref: '#/components/schemas/SleepSchedule'
+
+    SmokingQuery:
+      name: smoking
+      in: query
+      required: false
+      description: Lọc theo tiêu chí hút thuốc của ứng viên.
+      schema:
+        type: boolean
+
+    HasPetsQuery:
+      name: hasPets
+      in: query
+      required: false
+      description: Lọc theo tiêu chí nuôi thú cưng của ứng viên.
+      schema:
+        type: boolean
+
+  schemas:
+    RoommateGender:
+      type: string
+      enum:
+        - MALE
+        - FEMALE
+
+    PreferredGender:
+      type: string
+      enum:
+        - MALE
+        - FEMALE
+        - ANY
+
+    SleepSchedule:
+      type: string
+      enum:
+        - EARLY
+        - FLEXIBLE
+        - LATE
+
+    CookingFrequency:
+      type: string
+      enum:
+        - RARELY
+        - OCCASIONALLY
+        - FREQUENTLY
+
+    NoiseLevel:
+      type: string
+      enum:
+        - QUIET
+        - MODERATE
+        - LIVELY
+
+    RoommateProfileStatus:
+      type: string
+      enum:
+        - SEARCHING
+        - PAUSED
+
+    CompatibilityFactorKey:
+      type: string
+      enum:
+        - districtKeyword
+        - maxBudget
+        - smoking
+        - sleepSchedule
+        - hasPets
+        - cookingFrequency
+        - noiseLevel
+
+    UpsertRoommateProfileRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - gender
+        - preferredGender
+        - districtKeyword
+        - maxBudget
+        - sleepSchedule
+        - smoking
+        - hasPets
+        - cookingFrequency
+        - noiseLevel
+      properties:
+        gender:
+          $ref: '#/components/schemas/RoommateGender'
+        preferredGender:
+          $ref: '#/components/schemas/PreferredGender'
+        districtKeyword:
+          type: string
+          minLength: 2
+          maxLength: 180
+          example: "Thủ Đức, Quận 9"
+        maxBudget:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 999999999999
+          example: 3500000
+        sleepSchedule:
+          $ref: '#/components/schemas/SleepSchedule'
+        smoking:
+          type: boolean
+          example: false
+        hasPets:
+          type: boolean
+          example: false
+        cookingFrequency:
+          $ref: '#/components/schemas/CookingFrequency'
+        noiseLevel:
+          $ref: '#/components/schemas/NoiseLevel'
+        university:
+          type:
+            - string
+            - 'null'
+          maxLength: 150
+          example: "Đại học Công nghệ Thông tin - ĐHQG TP.HCM"
+        major:
+          type:
+            - string
+            - 'null'
+          maxLength: 150
+          example: "Kỹ thuật Phần mềm"
+        hometown:
+          type:
+            - string
+            - 'null'
+          maxLength: 150
+          example: "Đà Nẵng"
+        bio:
+          type:
+            - string
+            - 'null'
+          maxLength: 2000
+          example: "Sinh viên năm 3, gọn gàng, thích yên tĩnh để học bài."
+        status:
+          $ref: '#/components/schemas/RoommateProfileStatus'
+
+    UpdateRoommateVisibilityRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          $ref: '#/components/schemas/RoommateProfileStatus'
+
+    MyRoommateProfile:
+      type: object
+      required:
+        - id
+        - userId
+        - displayName
+        - avatarUrl
+        - gender
+        - preferredGender
+        - districtKeyword
+        - maxBudget
+        - sleepSchedule
+        - smoking
+        - hasPets
+        - cookingFrequency
+        - noiseLevel
+        - university
+        - major
+        - hometown
+        - bio
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          example: "Nguyễn Văn An"
+        avatarUrl:
+          type:
+            - string
+            - 'null'
+          example: null
+        gender:
+          $ref: '#/components/schemas/RoommateGender'
+        preferredGender:
+          $ref: '#/components/schemas/PreferredGender'
+        districtKeyword:
+          type: string
+          example: "Thủ Đức, Quận 9"
+        maxBudget:
+          type: number
+          example: 3500000
+        sleepSchedule:
+          $ref: '#/components/schemas/SleepSchedule'
+        smoking:
+          type: boolean
+        hasPets:
+          type: boolean
+        cookingFrequency:
+          $ref: '#/components/schemas/CookingFrequency'
+        noiseLevel:
+          $ref: '#/components/schemas/NoiseLevel'
+        university:
+          type:
+            - string
+            - 'null'
+        major:
+          type:
+            - string
+            - 'null'
+        hometown:
+          type:
+            - string
+            - 'null'
+        bio:
+          type:
+            - string
+            - 'null'
+        status:
+          $ref: '#/components/schemas/RoommateProfileStatus'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CompatibilityFactor:
+      type: object
+      required:
+        - key
+        - label
+        - score
+        - maxScore
+        - matched
+      properties:
+        key:
+          $ref: '#/components/schemas/CompatibilityFactorKey'
+        label:
+          type: string
+          example: "Khu vực mong muốn"
+        score:
+          type: integer
+          minimum: 0
+          maximum: 20
+          example: 20
+        maxScore:
+          type: integer
+          minimum: 10
+          maximum: 20
+          example: 20
+        matched:
+          type: boolean
+          example: true
+
+    RoommateCandidateSummary:
+      type: object
+      required:
+        - id
+        - userId
+        - displayName
+        - avatarUrl
+        - gender
+        - preferredGender
+        - districtKeyword
+        - maxBudget
+        - sleepSchedule
+        - smoking
+        - hasPets
+        - cookingFrequency
+        - noiseLevel
+        - university
+        - major
+        - hometown
+        - bio
+        - status
+        - matchScore
+        - isPhoneUnlocked
+        - phone
+        - email
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          description: Tên hiển thị đầy đủ từ `user.fullName` (BR-22).
+          example: "Trần Minh Quân"
+        avatarUrl:
+          type:
+            - string
+            - 'null'
+        gender:
+          $ref: '#/components/schemas/RoommateGender'
+        preferredGender:
+          $ref: '#/components/schemas/PreferredGender'
+        districtKeyword:
+          type: string
+        maxBudget:
+          type: number
+        sleepSchedule:
+          $ref: '#/components/schemas/SleepSchedule'
+        smoking:
+          type: boolean
+        hasPets:
+          type: boolean
+        cookingFrequency:
+          $ref: '#/components/schemas/CookingFrequency'
+        noiseLevel:
+          $ref: '#/components/schemas/NoiseLevel'
+        university:
+          type:
+            - string
+            - 'null'
+        major:
+          type:
+            - string
+            - 'null'
+        hometown:
+          type:
+            - string
+            - 'null'
+        bio:
+          type:
+            - string
+            - 'null'
+        status:
+          $ref: '#/components/schemas/RoommateProfileStatus'
+        matchScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+          example: 85
+        isPhoneUnlocked:
+          type: boolean
+          const: false
+          description: Trên danh sách ứng viên luôn ẩn thông tin liên hệ.
+        phone:
+          type: 'null'
+        email:
+          type: 'null'
+        updatedAt:
+          type: string
+          format: date-time
+
+    RoommateCandidateDetail:
+      type: object
+      required:
+        - id
+        - userId
+        - displayName
+        - avatarUrl
+        - gender
+        - preferredGender
+        - districtKeyword
+        - maxBudget
+        - sleepSchedule
+        - smoking
+        - hasPets
+        - cookingFrequency
+        - noiseLevel
+        - university
+        - major
+        - hometown
+        - bio
+        - status
+        - matchScore
+        - factors
+        - isPhoneUnlocked
+        - phone
+        - email
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          example: "Trần Minh Quân"
+        avatarUrl:
+          type:
+            - string
+            - 'null'
+        gender:
+          $ref: '#/components/schemas/RoommateGender'
+        preferredGender:
+          $ref: '#/components/schemas/PreferredGender'
+        districtKeyword:
+          type: string
+        maxBudget:
+          type: number
+        sleepSchedule:
+          $ref: '#/components/schemas/SleepSchedule'
+        smoking:
+          type: boolean
+        hasPets:
+          type: boolean
+        cookingFrequency:
+          $ref: '#/components/schemas/CookingFrequency'
+        noiseLevel:
+          $ref: '#/components/schemas/NoiseLevel'
+        university:
+          type:
+            - string
+            - 'null'
+        major:
+          type:
+            - string
+            - 'null'
+        hometown:
+          type:
+            - string
+            - 'null'
+        bio:
+          type:
+            - string
+            - 'null'
+        status:
+          $ref: '#/components/schemas/RoommateProfileStatus'
+        matchScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        factors:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompatibilityFactor'
+        isPhoneUnlocked:
+          type: boolean
+          description: Chỉ `true` khi đã `ACCEPTED` hoặc cùng `RoommateGroup` active (`leftAt IS NULL`).
+        phone:
+          type:
+            - string
+            - 'null'
+          description: Số điện thoại thật khi `isPhoneUnlocked = true`, ngược lại `null`.
+        email:
+          type: 'null'
+          description: Luôn giữ `null` theo quy tắc bảo mật BR-22.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    RoommateCompatibilityResponse:
+      type: object
+      required:
+        - targetProfileId
+        - matchScore
+        - factors
+      properties:
+        targetProfileId:
+          type: string
+          format: uuid
+        matchScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+          example: 85
+        factors:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items:
+            $ref: '#/components/schemas/CompatibilityFactor'
+
+    PaginatedRoommateCandidates:
+      type: object
+      required:
+        - items
+        - page
+        - pageSize
+        - totalItems
+        - totalPages
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateCandidateSummary'
+        page:
+          type: integer
+          minimum: 1
+          example: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 50
+          example: 10
+        totalItems:
+          type: integer
+          minimum: 0
+          example: 24
+        totalPages:
+          type: integer
+          minimum: 0
+          example: 3
+
+    RoommateConnectionDirection:
+      type: string
+      enum:
+        - SENT
+        - RECEIVED
+        - ALL
+
+    RoommateConnectionItemDirection:
+      type: string
+      enum:
+        - SENT
+        - RECEIVED
+
+    RoommateConnectionStatus:
+      type: string
+      enum:
+        - PENDING
+        - ACCEPTED
+        - REJECTED
+        - CANCELLED
+
+    CreateRoommateConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - receiverProfileId
+      properties:
+        receiverProfileId:
+          type: string
+          format: uuid
+          description: UUID của `RoommateProfile` ứng viên nhận lời mời.
+        message:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
+          description: Lời nhắn tùy chọn gửi kèm (trim rỗng sẽ chuyển thành `null`).
+
+    RoommateConnectionCounterpart:
+      type: object
+      required:
+        - profileId
+        - userId
+        - displayName
+        - avatarUrl
+        - gender
+        - preferredGender
+        - districtKeyword
+        - maxBudget
+        - sleepSchedule
+        - smoking
+        - hasPets
+        - cookingFrequency
+        - noiseLevel
+        - university
+        - major
+        - hometown
+        - bio
+        - profileStatus
+        - isPhoneUnlocked
+        - phone
+        - email
+      properties:
+        profileId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        avatarUrl:
+          type:
+            - string
+            - 'null'
+        gender:
+          $ref: '#/components/schemas/RoommateGender'
+        preferredGender:
+          $ref: '#/components/schemas/PreferredGender'
+        districtKeyword:
+          type: string
+        maxBudget:
+          type: number
+        sleepSchedule:
+          $ref: '#/components/schemas/SleepSchedule'
+        smoking:
+          type: boolean
+        hasPets:
+          type: boolean
+        cookingFrequency:
+          $ref: '#/components/schemas/CookingFrequency'
+        noiseLevel:
+          $ref: '#/components/schemas/NoiseLevel'
+        university:
+          type:
+            - string
+            - 'null'
+        major:
+          type:
+            - string
+            - 'null'
+        hometown:
+          type:
+            - string
+            - 'null'
+        bio:
+          type:
+            - string
+            - 'null'
+        profileStatus:
+          $ref: '#/components/schemas/RoommateProfileStatus'
+        isPhoneUnlocked:
+          type: boolean
+          description: Chỉ `true` khi `status === 'ACCEPTED'`.
+        phone:
+          type:
+            - string
+            - 'null'
+          description: Số điện thoại thật khi `isPhoneUnlocked = true`, ngược lại `null`.
+        email:
+          type: 'null'
+          description: Luôn giữ `null` theo quy tắc bảo mật BR-22.
+
+    RoommateConnection:
+      type: object
+      required:
+        - id
+        - senderProfileId
+        - receiverProfileId
+        - direction
+        - status
+        - matchScore
+        - message
+        - counterpart
+        - createdAt
+        - respondedAt
+        - acceptedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        senderProfileId:
+          type: string
+          format: uuid
+        receiverProfileId:
+          type: string
+          format: uuid
+        direction:
+          $ref: '#/components/schemas/RoommateConnectionItemDirection'
+        status:
+          $ref: '#/components/schemas/RoommateConnectionStatus'
+        matchScore:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 100
+        message:
+          type:
+            - string
+            - 'null'
+        counterpart:
+          $ref: '#/components/schemas/RoommateConnectionCounterpart'
+        createdAt:
+          type: string
+          format: date-time
+        respondedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        acceptedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+
+    PaginatedRoommateConnections:
+      type: object
+      required:
+        - items
+        - page
+        - pageSize
+        - totalItems
+        - totalPages
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateConnection'
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 50
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    ApiErrorResponse:
+      type: object
+      required:
+        - success
+        - code
+        - message
+        - traceId
+      properties:
+        success:
+          type: boolean
+          const: false
+        code:
+          type: string
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          example: "Dữ liệu đầu vào không hợp lệ"
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        traceId:
+          type: string
+          format: uuid
+
+    CreateRoommateGroupRequest:
+      type: object
+      required:
+        - name
+        - districtKeyword
+        - budgetPerPerson
+        - maxMembers
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          type:
+            - string
+            - "null"
+          maxLength: 1000
+        districtKeyword:
+          type: string
+          minLength: 1
+          maxLength: 180
+        budgetPerPerson:
+          type: number
+          exclusiveMinimum: 0
+        maxMembers:
+          type: integer
+          minimum: 2
+          maximum: 6
+
+    CreateGroupInvitationRequest:
+      type: object
+      required:
+        - invitedProfileId
+      properties:
+        invitedProfileId:
+          type: string
+          format: uuid
+        message:
+          type:
+            - string
+            - "null"
+          maxLength: 500
+
+    RespondGroupInvitationRequest:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [ACCEPTED, REJECTED, CANCELLED]
+
+    JoinGroupByCodeRequest:
+      type: object
+      required:
+        - groupCode
+      properties:
+        groupCode:
+          type: string
+          minLength: 8
+          maxLength: 8
+
+    TransferGroupLeaderRequest:
+      type: object
+      required:
+        - targetProfileId
+      properties:
+        targetProfileId:
+          type: string
+          format: uuid
+
+    RoommateGroupMemberDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        profileId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        phone:
+          type: string
+        avatarUrl:
+          type:
+            - string
+            - "null"
+        gender:
+          $ref: '#/components/schemas/RoommateGender'
+        sleepSchedule:
+          $ref: '#/components/schemas/SleepSchedule'
+        smoking:
+          type: boolean
+        hasPets:
+          type: boolean
+        university:
+          type:
+            - string
+            - "null"
+        major:
+          type:
+            - string
+            - "null"
+        hometown:
+          type:
+            - string
+            - "null"
+        role:
+          type: string
+          enum: [LEADER, MEMBER]
+        joinedAt:
+          type: string
+          format: date-time
+
+    RoommateGroupRentalRequestDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        roomCode:
+          type: string
+        maxOccupants:
+          type: integer
+        propertyId:
+          type: string
+          format: uuid
+        propertyName:
+          type: string
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED, CANCELLED]
+        desiredStartDate:
+          type: string
+          format: date
+        durationMonths:
+          type:
+            - integer
+            - "null"
+        createdAt:
+          type: string
+          format: date-time
+
+    RoommateGroupDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type:
+            - string
+            - "null"
+        groupCode:
+          type: string
+        leaderProfileId:
+          type: string
+          format: uuid
+        districtKeyword:
+          type: string
+        budgetPerPerson:
+          type: number
+        maxMembers:
+          type: integer
+          minimum: 2
+          maximum: 6
+        activeMemberCount:
+          type: integer
+        status:
+          type: string
+          enum: [OPEN, FULL, LOCKED_IN_RENTAL, DISSOLVED]
+        conversationId:
+          type:
+            - string
+            - "null"
+          format: uuid
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateGroupMemberDTO'
+        rentalRequests:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateGroupRentalRequestDTO'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    RoommateGroupInvitationDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        groupId:
+          type: string
+          format: uuid
+        groupName:
+          type: string
+        groupCode:
+          type:
+            - string
+            - "null"
+          description: Chỉ trả về khi người xem là thành viên/trưởng nhóm đang hoạt động hoặc lời mời đã ở trạng thái `ACCEPTED`; trả `null` cho lời mời `RECEIVED` ở trạng thái `PENDING`, `REJECTED`, hoặc `CANCELLED`.
+        districtKeyword:
+          type: string
+        budgetPerPerson:
+          type: number
+        maxMembers:
+          type: integer
+        groupStatus:
+          type: string
+          enum: [OPEN, FULL, LOCKED_IN_RENTAL, DISSOLVED]
+        invitedProfileId:
+          type: string
+          format: uuid
+        invitedByProfileId:
+          type: string
+          format: uuid
+        invitedUser:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            fullName:
+              type: string
+            avatarUrl:
+              type:
+                - string
+                - "null"
+        invitedByUser:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            fullName:
+              type: string
+            avatarUrl:
+              type:
+                - string
+                - "null"
+        message:
+          type:
+            - string
+            - "null"
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, REJECTED, CANCELLED]
+        createdAt:
+          type: string
+          format: date-time
+        respondedAt:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    PaginatedGroupInvitationsDTO:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoommateGroupInvitationDTO'
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        totalItems:
+          type: integer
+        totalPages:
+          type: integer
+
+    RespondGroupInvitationResponse:
+      type: object
+      required:
+        - invitation
+      properties:
+        invitation:
+          $ref: '#/components/schemas/RoommateGroupInvitationDTO'
+        group:
+          $ref: '#/components/schemas/RoommateGroupDTO'
+
+    LeaveGroupResultDTO:
+      type: object
+      properties:
+        groupId:
+          type: string
+          format: uuid
+        leftAt:
+          type: string
+          format: date-time
+        dissolved:
+          type: boolean
+        groupStatus:
+          type: string
+          enum: [OPEN, FULL, LOCKED_IN_RENTAL, DISSOLVED]
+
+    RemoveGroupMemberResultDTO:
+      type: object
+      properties:
+        groupId:
+          type: string
+          format: uuid
+        memberId:
+          type: string
+          format: uuid
+        removedProfileId:
+          type: string
+          format: uuid
+        leftAt:
+          type: string
+          format: date-time
+        groupStatus:
+          type: string
+          enum: [OPEN, FULL, LOCKED_IN_RENTAL, DISSOLVED]
+
+  responses:
+    ValidationError:
+      description: Dữ liệu đầu vào hoặc tham số truy vấn không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "VALIDATION_ERROR"
+            message: "Dữ liệu đầu vào không hợp lệ"
+            errors:
+              maxBudget:
+                - "Ngân sách tối đa phải lớn hơn 0"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789abc"
+
+    Unauthorized:
+      description: Thiếu hoặc JWT Access Token không hợp lệ / hết hạn
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNAUTHORIZED"
+            message: "Cần access token"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789abf"
+
+    ForbiddenOrLocked:
+      description: Không có quyền TENANT (`403 FORBIDDEN`) hoặc tài khoản đã bị khóa/chưa kích hoạt (`403 ACCOUNT_LOCKED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            forbiddenRole:
+              summary: Tài khoản LANDLORD hoặc ADMIN gọi endpoint Roommate
+              value:
+                success: false
+                code: "FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac0"
+            accountLocked:
+              summary: Tài khoản không ở trạng thái ACTIVE
+              value:
+                success: false
+                code: "ACCOUNT_LOCKED"
+                message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac1"
+
+    ProfileNotFound:
+      description: Người dùng hiện tại chưa tạo hồ sơ ở ghép
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_PROFILE_NOT_FOUND"
+            message: "Bạn chưa tạo hồ sơ ở ghép"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac2"
+
+    ProfileRequired:
+      description: Yêu cầu tạo hồ sơ ở ghép trước khi thực hiện thao tác
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_PROFILE_REQUIRED"
+            message: "Vui lòng tạo hồ sơ ở ghép trước khi tìm kiếm hoặc cập nhật trạng thái"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac3"
+
+    VisibilityProfileUnprocessable:
+      description: Chưa có hồ sơ ở ghép (`ROOMMATE_PROFILE_REQUIRED`) hoặc hồ sơ chưa đủ thông tin tối thiểu để bật `SEARCHING` (`ROOMMATE_PROFILE_INCOMPLETE`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            profileRequired:
+              summary: Chưa tạo hồ sơ ở ghép
+              value:
+                success: false
+                code: "ROOMMATE_PROFILE_REQUIRED"
+                message: "Vui lòng tạo hồ sơ ở ghép trước khi tìm kiếm hoặc cập nhật trạng thái"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac3"
+            profileIncomplete:
+              summary: Hồ sơ thiếu ngân sách hợp lệ hoặc từ khóa khu vực khi bật SEARCHING
+              value:
+                success: false
+                code: "ROOMMATE_PROFILE_INCOMPLETE"
+                message: "Hồ sơ ở ghép chưa đủ thông tin tối thiểu (ngân sách và khu vực) để bật tìm kiếm"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac6"
+
+    CandidateNotFound:
+      description: Ứng viên không tồn tại, đang PAUSED, bị khóa hoặc không đạt lọc cứng 2 chiều
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_CANDIDATE_NOT_FOUND"
+            message: "Hồ sơ ứng viên không tồn tại hoặc không khả dụng"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac4"
+
+    ConnectionNotFound:
+      description: Kết nối không tồn tại hoặc người gọi không thuộc cặp kết nối (Anti-IDOR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ROOMMATE_CONNECTION_NOT_FOUND"
+            message: "Kết nối ở ghép không tồn tại"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac6"
+
+    ConnectionForbidden:
+      description: Không có quyền TENANT / tài khoản bị khóa hoặc gọi sai vai trò trong cặp kết nối
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            wrongActionRole:
+              summary: Thành viên trong cặp gọi sai hành động (VD sender tự accept/reject hoặc receiver hủy PENDING)
+              value:
+                success: false
+                code: "ROOMMATE_CONNECTION_FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này trên lời mời kết nối"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac7"
+            forbiddenRole:
+              summary: Vai trò không phải TENANT (LANDLORD hoặc ADMIN)
+              value:
+                success: false
+                code: "FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac1"
+            accountLocked:
+              summary: Tài khoản bị khóa hoặc chưa kích hoạt
+              value:
+                success: false
+                code: "ACCOUNT_LOCKED"
+                message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac2"
+
+    ConnectionAlreadyExists:
+      description: Giữa hai hồ sơ đã tồn tại kết nối ở trạng thái PENDING hoặc ACCEPTED (cả 2 chiều)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "CONNECTION_ALREADY_EXISTS"
+            message: "Giữa hai hồ sơ đã tồn tại lời mời đang chờ hoặc kết nối đang hoạt động"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac8"
+
+    ConnectionInvalidStatus:
+      description: Trạng thái hiện tại của kết nối không hợp lệ cho thao tác yêu cầu
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "CONNECTION_INVALID_STATUS"
+            message: "Trạng thái kết nối hiện tại không cho phép thực hiện thao tác này"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac9"
+
+    ConnectionAcceptConflict:
+      description: Kết nối không còn ở trạng thái PENDING hoặc tài khoản đối phương không còn ACTIVE
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            invalidStatus:
+              summary: Kết nối đã được xử lý trước đó
+              value:
+                success: false
+                code: "CONNECTION_INVALID_STATUS"
+                message: "Lời mời kết nối không còn ở trạng thái chờ phản hồi"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789aca"
+            counterpartInactive:
+              summary: Tài khoản đối phương không còn hoạt động
+              value:
+                success: false
+                code: "ROOMMATE_COUNTERPART_INACTIVE"
+                message: "Tài khoản đối phương hiện không còn hoạt động"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789acb"
+
+    ConnectionCreateUnprocessable:
+      description: Chưa có hồ sơ, hồ sơ đang PAUSED hoặc không vượt qua lọc cứng 2 chiều (BR-20)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            profileRequired:
+              summary: Chưa tạo hồ sơ ở ghép
+              value:
+                success: false
+                code: "ROOMMATE_PROFILE_REQUIRED"
+                message: "Vui lòng tạo hồ sơ ở ghép trước khi gửi lời mời kết nối"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789acc"
+            profilePaused:
+              summary: Hồ sơ đang ở trạng thái PAUSED
+              value:
+                success: false
+                code: "ROOMMATE_PROFILE_PAUSED"
+                message: "Vui lòng bật trạng thái đang tìm bạn (SEARCHING) trước khi gửi lời mời kết nối"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789acd"
+            hardFilterMismatch:
+              summary: Không đạt tiêu chí lọc cứng 2 chiều (BR-20)
+              value:
+                success: false
+                code: "ROOMMATE_HARD_FILTER_MISMATCH"
+                message: "Hồ sơ của bạn và ứng viên không đáp ứng tiêu chí lọc cứng 2 chiều"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ace"
+
+    InternalError:
+      description: Lỗi hệ thống không mong đợi
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INTERNAL_ERROR"
+            message: "Lỗi hệ thống"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac5"
