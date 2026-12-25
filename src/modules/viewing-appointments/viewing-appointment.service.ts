@@ -11,14 +11,20 @@ import {
 } from './viewing-appointment.mapper';
 import {
   DEFAULT_VIEWING_DURATION_MINUTES,
+  VIEWING_SOURCE,
   VIEWING_STATUS,
   type CreateViewingAppointmentInput,
+  type CreateExternalViewingAppointmentInput,
   type ConfirmViewingAppointmentInput,
+  type RescheduleViewingAppointmentInput,
   type RejectViewingAppointmentInput,
   type CancelViewingAppointmentInput,
   type ViewingAppointmentListQuery,
   type CreateViewingAppointmentResponseDTO,
+  type CreateExternalViewingAppointmentResponseDTO,
   type ConfirmViewingAppointmentResponseDTO,
+  type RescheduleViewingAppointmentResponseDTO,
+  type CompleteViewingAppointmentResponseDTO,
   type RejectViewingAppointmentResponseDTO,
   type CancelViewingAppointmentResponseDTO,
   type PaginatedViewingAppointmentsDTO,
@@ -183,7 +189,7 @@ export class ViewingAppointmentService {
     // Người thuê chỉ xem lịch do mình tạo
     const isLandlordOwner =
       user.role === 'LANDLORD' && appointment.room?.property?.landlordId === user.id;
-    const isTenantOwner = appointment.tenantId === user.id;
+    const isTenantOwner = appointment.tenantId !== null && appointment.tenantId === user.id;
 
     if (!isLandlordOwner && !isTenantOwner) {
       throw new ApiError(
@@ -306,20 +312,22 @@ export class ViewingAppointmentService {
             txAppointment.room?.roomCode,
             txAppointment.room?.property?.name,
           );
-          await createNotification(tx, {
-            recipientId: txAppointment.tenantId,
-            title: 'Lịch hẹn xem phòng đã được xác nhận',
-            eventType: NOTIFICATION_EVENT_TYPE.VIEWING_APPOINTMENT_CONFIRMED,
-            payload: buildViewingNotificationPayload(
-              appointmentId,
-              `Chủ trọ đã xác nhận lịch hẹn xem ${roomLabel}.`,
-              `/viewing-appointments/${appointmentId}`,
-              {
-                selectedSlotId: input.selectedSlotId,
-                startAt: chosenSlot.startAt.toISOString(),
-              },
-            ),
-          });
+          if (txAppointment.tenantId) {
+            await createNotification(tx, {
+              recipientId: txAppointment.tenantId,
+              title: 'Lịch hẹn xem phòng đã được xác nhận',
+              eventType: NOTIFICATION_EVENT_TYPE.VIEWING_APPOINTMENT_CONFIRMED,
+              payload: buildViewingNotificationPayload(
+                appointmentId,
+                `Chủ trọ đã xác nhận lịch hẹn xem ${roomLabel}.`,
+                `/viewing-appointments/${appointmentId}`,
+                {
+                  selectedSlotId: input.selectedSlotId,
+                  startAt: chosenSlot.startAt.toISOString(),
+                },
+              ),
+            });
+          }
 
           return confirmed;
         },
@@ -344,6 +352,236 @@ export class ViewingAppointmentService {
       appointmentId: updated.id,
       status: VIEWING_STATUS.CONFIRMED,
       selectedSlot: mapToViewingSlotDTO(updated.selectedSlot!),
+    };
+  }
+
+  /**
+   * Chủ trọ tạo lịch hẹn cho khách vãng lai (EXTERNAL) ở trạng thái CONFIRMED
+   */
+  public static async createExternalAppointment(
+    landlordId: string,
+    input: CreateExternalViewingAppointmentInput,
+  ): Promise<CreateExternalViewingAppointmentResponseDTO> {
+    const slotStart = new Date(input.slotStartAt);
+    const durationMs = DEFAULT_VIEWING_DURATION_MINUTES * 60 * 1000;
+
+    try {
+      const created = await prisma.$transaction(
+        async (tx) => {
+          const room = await ViewingAppointmentRepository.findRoomOwnedByLandlord(
+            input.roomId,
+            landlordId,
+            tx,
+          );
+          if (!room) {
+            throw new ApiError(
+              404,
+              'ROOM_NOT_FOUND',
+              'Phòng trọ không tồn tại hoặc không thuộc quyền quản lý của bạn',
+            );
+          }
+
+          const conflict = await ViewingAppointmentRepository.findConflictingConfirmedAppointment(
+            null,
+            input.roomId,
+            new Date(slotStart.getTime() - durationMs),
+            new Date(slotStart.getTime() + durationMs),
+            tx,
+          );
+          if (conflict) {
+            throw new ApiError(
+              409,
+              'SLOT_CONFLICT',
+              'Khung giờ này đã bị trùng với một lịch hẹn khác đã xác nhận cho phòng này',
+            );
+          }
+
+          return ViewingAppointmentRepository.createExternalAppointmentWithSlot(
+            landlordId,
+            input,
+            tx,
+          );
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+
+      return {
+        appointmentId: created.id,
+        status: VIEWING_STATUS.CONFIRMED,
+        source: VIEWING_SOURCE.EXTERNAL,
+        guestName: created.guestName ?? input.guestName,
+        contactPhone: created.contactPhone,
+        selectedSlot: mapToViewingSlotDTO(created.selectedSlot!),
+      };
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2034') {
+        throw new ApiError(
+          409,
+          'SLOT_CONFLICT',
+          'Khung giờ này vừa được xác nhận cho một lịch hẹn khác của phòng',
+        );
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Chủ trọ đổi khung giờ xem phòng (PENDING/CONFIRMED -> CONFIRMED)
+   */
+  public static async rescheduleAppointment(
+    landlordId: string,
+    appointmentId: string,
+    input: RescheduleViewingAppointmentInput,
+  ): Promise<RescheduleViewingAppointmentResponseDTO> {
+    const slotStart = new Date(input.slotStartAt);
+    const durationMs = DEFAULT_VIEWING_DURATION_MINUTES * 60 * 1000;
+
+    try {
+      const updated = await prisma.$transaction(
+        async (tx) => {
+          const txAppointment = await ViewingAppointmentRepository.findAppointmentById(
+            appointmentId,
+            tx,
+          );
+          if (!txAppointment || txAppointment.room?.property?.landlordId !== landlordId) {
+            throw new ApiError(
+              404,
+              'APPOINTMENT_NOT_FOUND',
+              'Lịch hẹn không tồn tại hoặc bạn không có quyền truy cập',
+            );
+          }
+
+          if (
+            txAppointment.status !== VIEWING_STATUS.PENDING &&
+            txAppointment.status !== VIEWING_STATUS.CONFIRMED
+          ) {
+            throw new ApiError(
+              409,
+              'CONFLICT',
+              `Không thể dời lịch hẹn ở trạng thái ${txAppointment.status}`,
+            );
+          }
+
+          const conflict = await ViewingAppointmentRepository.findConflictingConfirmedAppointment(
+            appointmentId,
+            txAppointment.roomId,
+            new Date(slotStart.getTime() - durationMs),
+            new Date(slotStart.getTime() + durationMs),
+            tx,
+          );
+          if (conflict) {
+            throw new ApiError(
+              409,
+              'SLOT_CONFLICT',
+              'Khung giờ này đã bị trùng với một lịch hẹn khác đã xác nhận cho phòng này',
+            );
+          }
+
+          const rescheduled = await ViewingAppointmentRepository.rescheduleAppointmentSlot(
+            appointmentId,
+            landlordId,
+            input.slotStartAt,
+            input.note,
+            tx,
+          );
+
+          if (txAppointment.tenantId) {
+            const roomLabel = formatRoomLabel(
+              txAppointment.room?.roomCode,
+              txAppointment.room?.property?.name,
+            );
+            await createNotification(tx, {
+              recipientId: txAppointment.tenantId,
+              title: 'Lịch hẹn xem phòng đã được đổi giờ',
+              eventType: NOTIFICATION_EVENT_TYPE.VIEWING_APPOINTMENT_RESCHEDULED,
+              payload: buildViewingNotificationPayload(
+                appointmentId,
+                `Chủ trọ đã cập nhật khung giờ xem ${roomLabel}.`,
+                `/viewing-appointments/${appointmentId}`,
+                { startAt: slotStart.toISOString() },
+              ),
+            });
+          }
+
+          return rescheduled;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+
+      return {
+        appointmentId: updated.id,
+        status: VIEWING_STATUS.CONFIRMED,
+        selectedSlot: mapToViewingSlotDTO(updated.selectedSlot!),
+        note: updated.note ?? null,
+      };
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2034') {
+        const current = await ViewingAppointmentRepository.findAppointmentStatusById(appointmentId);
+        if (
+          current &&
+          current.status !== VIEWING_STATUS.PENDING &&
+          current.status !== VIEWING_STATUS.CONFIRMED
+        ) {
+          throw new ApiError(409, 'CONFLICT', 'Lịch hẹn đã được xử lý bởi một yêu cầu đồng thời khác');
+        }
+        throw new ApiError(
+          409,
+          'SLOT_CONFLICT',
+          'Khung giờ này vừa được xác nhận cho một lịch hẹn khác của phòng',
+        );
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Chủ trọ đánh dấu hoàn tất buổi xem phòng (CONFIRMED -> COMPLETED)
+   */
+  public static async completeAppointment(
+    landlordId: string,
+    appointmentId: string,
+  ): Promise<CompleteViewingAppointmentResponseDTO> {
+    const appointment = await ViewingAppointmentRepository.findAppointmentById(appointmentId);
+    if (!appointment || appointment.room?.property?.landlordId !== landlordId) {
+      throw new ApiError(
+        404,
+        'APPOINTMENT_NOT_FOUND',
+        'Lịch hẹn không tồn tại hoặc bạn không có quyền truy cập',
+      );
+    }
+
+    if (appointment.status !== VIEWING_STATUS.CONFIRMED) {
+      throw new ApiError(
+        409,
+        'CONFLICT',
+        'Chỉ có thể hoàn tất lịch hẹn đang ở trạng thái CONFIRMED',
+      );
+    }
+
+    const roomLabel = formatRoomLabel(appointment.room?.roomCode, appointment.room?.property?.name);
+    await prisma.$transaction(async (tx) => {
+      const result = await ViewingAppointmentRepository.completeAppointment(appointmentId, tx);
+      if (result.count === 0) {
+        throw new ApiError(409, 'CONFLICT', 'Lịch hẹn không còn ở trạng thái CONFIRMED');
+      }
+
+      if (appointment.tenantId) {
+        await createNotification(tx, {
+          recipientId: appointment.tenantId,
+          title: 'Buổi xem phòng đã hoàn tất',
+          eventType: NOTIFICATION_EVENT_TYPE.VIEWING_APPOINTMENT_COMPLETED,
+          payload: buildViewingNotificationPayload(
+            appointmentId,
+            `Chủ trọ đã đánh dấu hoàn tất buổi xem ${roomLabel}.`,
+            `/viewing-appointments/${appointmentId}`,
+          ),
+        });
+      }
+    });
+
+    return {
+      appointmentId,
+      status: VIEWING_STATUS.COMPLETED,
     };
   }
 
@@ -442,7 +680,7 @@ export class ViewingAppointmentService {
     // Chủ trọ chỉ được hủy lịch thuộc phòng do mình sở hữu
     const isLandlordOwner =
       user.role === 'LANDLORD' && appointment.room?.property?.landlordId === user.id;
-    const isTenantOwner = appointment.tenantId === user.id;
+    const isTenantOwner = appointment.tenantId !== null && appointment.tenantId === user.id;
 
     if (!isLandlordOwner && !isTenantOwner) {
       throw new ApiError(
