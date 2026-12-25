@@ -101,6 +101,24 @@ export class PropertyController {
   }
 
   /**
+   * PATCH /api/v1/landlord/properties/:propertyId/unarchive
+   */
+  public static async unarchiveProperty(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const landlordId = res.locals.userId as string;
+      const propertyId = validatePropertyId(req.params.propertyId);
+      await PropertyService.unarchiveProperty(landlordId, propertyId);
+      res.status(200).json({ success: true, message: 'Khôi phục khu trọ thành công' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * GET /api/v1/properties/:propertyId
    */
   public static async getPublicPropertyDetail(
