@@ -182,6 +182,7 @@ function emitWithAck(
 
 describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
   const previousJwtSecret = process.env.JWT_SECRET;
+  const previousCorsOrigins = process.env.CORS_ORIGINS;
   const undo: Array<() => void> = [];
   const clients: ClientSocket[] = [];
   let httpServer: HttpServer | null = null;
@@ -198,6 +199,7 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
 
   beforeEach(async () => {
     process.env.JWT_SECRET = TEST_JWT_SECRET;
+    process.env.CORS_ORIGINS = 'http://localhost:5173';
     isLocked = false;
 
     const users = new Map([
@@ -241,8 +243,9 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
     });
     stub(conversationRepository, 'markAsRead', async () => new Date('2026-12-19T04:31:00.000Z'));
     stub(conversationRepository, 'deleteConversationAndCollectAttachments', async () => ({
+      hardDeleted: true,
       attachmentPublicIds: [],
-      participantIds: [TENANT_ID, LANDLORD_ID],
+      participantIds: [TENANT_ID],
     }));
 
     httpServer = createServer(app);
@@ -284,6 +287,11 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
       delete process.env.JWT_SECRET;
     } else {
       process.env.JWT_SECRET = previousJwtSecret;
+    }
+    if (previousCorsOrigins === undefined) {
+      delete process.env.CORS_ORIGINS;
+    } else {
+      process.env.CORS_ORIGINS = previousCorsOrigins;
     }
   });
 
@@ -385,17 +393,14 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
     assert.equal(readEvent.userId, LANDLORD_ID);
     assert.equal(readEvent.unreadCount, 0);
 
-    // 3. DELETE on locked conversation emits conversation:deleted to both participants, NOT outsider
-    //    and force-leaves sockets from conversation:{id}
+    // 3. DELETE by last active participant hard-deletes conversation, emits to caller only,
+    //    NOT outsider (partner already deleted earlier), and force-leaves sockets from conversation:{id}
     isLocked = true;
     const tenantDeletedPromise = waitForEvent<ConversationDeletedEvent>(
       tenantSocket,
       SOCKET_EVENTS.CONVERSATION_DELETED,
     );
-    const landlordDeletedPromise = waitForEvent<ConversationDeletedEvent>(
-      landlordSocket,
-      SOCKET_EVENTS.CONVERSATION_DELETED,
-    );
+    const landlordNoDelete = expectNoEvent(landlordSocket, SOCKET_EVENTS.CONVERSATION_DELETED);
     const outsiderNoDelete = expectNoEvent(outsiderSocket, SOCKET_EVENTS.CONVERSATION_DELETED);
 
     const deleteRes = await fetch(`${baseUrl}/api/v1/conversations/${CONV_ID}`, {
@@ -407,16 +412,78 @@ describe('REST -> Socket.IO Realtime E2E (BE-P5-05 Stage 2)', () => {
     assert.equal(deleteBody.conversationId, CONV_ID);
     assert.equal(deleteBody.deleted, true);
 
-    const [tenantDeleted, landlordDeleted] = await Promise.all([
-      tenantDeletedPromise,
-      landlordDeletedPromise,
-    ]);
+    const tenantDeleted = await tenantDeletedPromise;
     assert.equal(tenantDeleted.conversationId, CONV_ID);
-    assert.equal(landlordDeleted.conversationId, CONV_ID);
-    await outsiderNoDelete;
+    assert.equal(tenantDeleted.hardDeleted, true);
+    await Promise.all([landlordNoDelete, outsiderNoDelete]);
 
     const remainingInRoom = getSocketServer()?.sockets.adapter.rooms.get(conversationRoom(CONV_ID));
     assert.equal(remainingInRoom ? remainingInRoom.size : 0, 0);
+  });
+
+  test('1-sided DELETE evicts only caller and messages:read reaches inbox-only participant; CORS exposes Retry-After', async () => {
+    const tenantToken = signAccessToken(TENANT_ID);
+    const landlordToken = signAccessToken(LANDLORD_ID);
+
+    const tenantSocket = await connectClient(baseUrl, tenantToken);
+    const landlordSocket = await connectClient(baseUrl, landlordToken);
+    clients.push(tenantSocket, landlordSocket);
+
+    // Tenant joins conversation room; landlord stays inbox-only (only user:{landlordId})
+    const joinAck = await emitWithAck(tenantSocket, SOCKET_EVENTS.CONVERSATION_JOIN, {
+      conversationId: CONV_ID,
+    });
+    assert.equal(joinAck.ok, true);
+
+    // 1. messages:read emitted by tenant reaches inbox-only landlord via user:{landlordId}
+    const landlordReadPromise = waitForEvent<MessagesReadEvent>(
+      landlordSocket,
+      SOCKET_EVENTS.MESSAGES_READ,
+    );
+    const readRes = await fetch(`${baseUrl}/api/v1/conversations/${CONV_ID}/read`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${tenantToken}`,
+        Origin: 'http://localhost:5173',
+      },
+    });
+    assert.equal(readRes.status, 200);
+    assert.equal(readRes.headers.get('access-control-expose-headers'), 'Retry-After');
+    const landlordReadEvent = await landlordReadPromise;
+    assert.equal(landlordReadEvent.conversationId, CONV_ID);
+    assert.equal(landlordReadEvent.userId, TENANT_ID);
+
+    // 2. 1-sided DELETE by tenant evicts tenant only, leaving landlord in conversation room
+    await emitWithAck(landlordSocket, SOCKET_EVENTS.CONVERSATION_JOIN, {
+      conversationId: CONV_ID,
+    });
+    stub(conversationRepository, 'deleteConversationAndCollectAttachments', async () => ({
+      hardDeleted: false,
+      attachmentPublicIds: [],
+      participantIds: [TENANT_ID],
+    }));
+
+    const tenantDeletedPromise = waitForEvent<ConversationDeletedEvent>(
+      tenantSocket,
+      SOCKET_EVENTS.CONVERSATION_DELETED,
+    );
+    const landlordNoDelete = expectNoEvent(landlordSocket, SOCKET_EVENTS.CONVERSATION_DELETED);
+
+    isLocked = true;
+    const deleteRes = await fetch(`${baseUrl}/api/v1/conversations/${CONV_ID}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+    });
+    assert.equal(deleteRes.status, 200);
+
+    const tenantDeleted = await tenantDeletedPromise;
+    assert.equal(tenantDeleted.conversationId, CONV_ID);
+    assert.equal(tenantDeleted.removedUserId, TENANT_ID);
+    assert.equal(tenantDeleted.hardDeleted, false);
+    await landlordNoDelete;
+
+    const remainingInRoom = getSocketServer()?.sockets.adapter.rooms.get(conversationRoom(CONV_ID));
+    assert.equal(remainingInRoom ? remainingInRoom.size : 0, 1);
   });
 
   test('conversation:typing kiểm tra canSend qua ConversationService thật và chặn khi hội thoại bị khóa', async () => {

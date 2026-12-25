@@ -104,14 +104,30 @@ export class ConversationService {
     }
 
     // Nếu hội thoại đã tồn tại thì trả về idempotent (200 OK)
-    const existing = await this.repository.findByRelatedContext(
+    let existing = await this.repository.findByRelatedContext(
       input.relatedType,
       input.relatedId,
     );
     if (existing) {
-      const me = existing.participants.find((p) => p.userId === userId);
+      let me = existing.participants.find((p) => p.userId === userId);
+      if (!me) {
+        // Người dùng đã xóa mềm 1 chiều trước đó: chặn mở lại nếu ngữ cảnh đã khóa,
+        // ngược lại khôi phục khi ngữ cảnh mở lại (vd: EXPIRED -> LIQUIDATING).
+        if (context.isLocked || !context.eligibleToOpen) {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+        }
+        const restored = await this.repository.restoreParticipant(existing.id, userId);
+        if (!restored) {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+        }
+        existing = restored;
+        me = existing.participants.find((p) => p.userId === userId);
+        if (!me) {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+        }
+      }
       const unreadMap = await this.repository.getUnreadCountsByConversation(userId, [
-        { id: existing.id, lastReadAt: me?.lastReadAt ?? null },
+        { id: existing.id, lastReadAt: me.lastReadAt ?? null },
       ]);
       return {
         conversation: toConversationSummaryDto(
@@ -132,7 +148,7 @@ export class ConversationService {
       );
     }
 
-    const { conversation, created } = await this.repository.createWithParticipants({
+    const { conversation: rawConversation, created } = await this.repository.createWithParticipants({
       category: context.category,
       relatedType: context.relatedType,
       relatedId: context.relatedId,
@@ -142,6 +158,14 @@ export class ConversationService {
       participantIds: context.participantIds,
       creatorUserId: userId,
     });
+    let conversation = rawConversation;
+    if (!created && !conversation.participants.some((p) => p.userId === userId)) {
+      const restored = await this.repository.restoreParticipant(conversation.id, userId);
+      if (!restored || !restored.participants.some((p) => p.userId === userId)) {
+        throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
+      }
+      conversation = restored;
+    }
 
     const summary = toConversationSummaryDto(conversation, context, 0);
 
@@ -351,17 +375,19 @@ export class ConversationService {
       );
     }
 
-    const { attachmentPublicIds, participantIds } =
+    const { hardDeleted, attachmentPublicIds, participantIds } =
       await this.repository.deleteConversationAndCollectAttachments(conversationId, userId);
 
-    // Dọn ảnh đính kèm trên Cloudinary best-effort (không fail request nếu xóa lỗi)
-    if (attachmentPublicIds.length > 0) {
+    // Dọn ảnh đính kèm trên Cloudinary best-effort chỉ khi hội thoại bị xóa cứng (0 người dùng còn active)
+    if (hardDeleted && attachmentPublicIds.length > 0) {
       void cleanupConversationAttachments(attachmentPublicIds);
     }
 
     conversationEvents.emitConversationDeleted({
       conversationId,
       participantIds,
+      hardDeleted,
+      ...(hardDeleted ? {} : { removedUserId: userId }),
       deletedAt: new Date().toISOString(),
     });
 

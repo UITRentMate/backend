@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import {
   ROOMMATE_GROUP_STATUS,
 } from '../../common/constants/roommate.constants';
+import { unlockGroupIfNoActiveRentalRequests as unlockGroupIfNoActive } from '../../common/utils/roommate-group-lock.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { RentalRequestFilterQuery } from './rental-request.types';
 
@@ -104,45 +105,7 @@ export class RentalRequestRepository {
     tx: Prisma.TransactionClient,
     groupId: string,
   ): Promise<void> {
-    const locked = await tx.$queryRaw<
-      Array<{ id: string; status: string; maxMembers: number }>
-    >`
-      SELECT
-        id,
-        status,
-        max_members AS "maxMembers"
-      FROM roommate_groups
-      WHERE id = ${groupId}::uuid
-      FOR UPDATE
-    `;
-    const group = locked[0];
-    if (!group || group.status !== ROOMMATE_GROUP_STATUS.LOCKED_IN_RENTAL) {
-      return;
-    }
-
-    const activeRequestCount = await tx.rentalRequest.count({
-      where: {
-        roommateGroupId: groupId,
-        status: { in: ['PENDING', 'APPROVED'] },
-      },
-    });
-    if (activeRequestCount > 0) {
-      return;
-    }
-
-    const activeMemberCount = await tx.roommateGroupMember.count({
-      where: { groupId, leftAt: null },
-    });
-
-    const nextStatus =
-      activeMemberCount >= group.maxMembers
-        ? ROOMMATE_GROUP_STATUS.FULL
-        : ROOMMATE_GROUP_STATUS.OPEN;
-
-    await tx.roommateGroup.update({
-      where: { id: groupId },
-      data: { status: nextStatus },
-    });
+    await unlockGroupIfNoActive(tx, groupId);
   }
 
   public static holdRoom(tx: Prisma.TransactionClient, roomId: string) {

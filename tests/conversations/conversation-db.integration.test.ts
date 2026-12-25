@@ -201,11 +201,47 @@ describe('Conversations PostgreSQL Integration', { skip: !isIsolatedTestDb }, ()
         },
       );
 
-      const deleted = await service.deleteConversation(tenant.id, convId);
-      assert.equal(deleted.deleted, true);
+      const tenantDeleted = await service.deleteConversation(tenant.id, convId);
+      assert.equal(tenantDeleted.deleted, true);
 
-      const remaining = await prisma.conversation.findUnique({ where: { id: convId } });
-      assert.equal(remaining, null);
+      // First DELETE is 1-sided soft-delete: row & message remain for landlord (read-only)
+      const convAfterFirstDelete = await prisma.conversation.findUnique({
+        where: { id: convId },
+        include: { participants: true, messages: true },
+      });
+      assert.ok(convAfterFirstDelete);
+      assert.equal(convAfterFirstDelete.messages.length, 2);
+      const tenantPart = convAfterFirstDelete.participants.find((p) => p.userId === tenant.id);
+      const landlordPart = convAfterFirstDelete.participants.find((p) => p.userId === landlord.id);
+      assert.ok(tenantPart?.deletedAt);
+      assert.equal(landlordPart?.deletedAt, null);
+
+      await assert.rejects(
+        () => service.getConversationDetail(tenant.id, convId, { limit: 20 }),
+        (error: unknown) => error instanceof ApiError && error.statusCode === 404,
+      );
+      await assert.rejects(
+        () =>
+          service.openOrGetConversation(tenant.id, {
+            relatedType: 'VIEWING_APPOINTMENT',
+            relatedId: appointment.id,
+          }),
+        (error: unknown) => error instanceof ApiError && error.statusCode === 404,
+      );
+      const landlordView = await service.getConversationDetail(landlord.id, convId, { limit: 20 });
+      assert.equal(landlordView.messages.length, 2);
+      assert.equal(landlordView.isLocked, true);
+      assert.equal(landlordView.canDelete, true);
+
+      // Second DELETE (last active participant) hard-deletes conversation & messages
+      const landlordDeleted = await service.deleteConversation(landlord.id, convId);
+      assert.equal(landlordDeleted.deleted, true);
+      const convAfterSecondDelete = await prisma.conversation.findUnique({
+        where: { id: convId },
+      });
+      assert.equal(convAfterSecondDelete, null);
+      const remainingMessages = await prisma.message.count({ where: { conversationId: convId } });
+      assert.equal(remainingMessages, 0);
     } finally {
       await cleanupAll(ids);
     }
@@ -350,8 +386,47 @@ describe('Conversations PostgreSQL Integration', { skip: !isIsolatedTestDb }, ()
         },
       );
 
-      const deleted = await service.deleteConversation(tenant.id, convId);
-      assert.equal(deleted.deleted, true);
+      const tenantDeleted = await service.deleteConversation(tenant.id, convId);
+      assert.equal(tenantDeleted.deleted, true);
+
+      // First DELETE is 1-sided soft-delete: row & message remain for landlord (read-only)
+      const convAfterFirstDelete = await prisma.conversation.findUnique({
+        where: { id: convId },
+        include: { participants: true, messages: true },
+      });
+      assert.ok(convAfterFirstDelete);
+      assert.equal(convAfterFirstDelete.messages.length, 1);
+      const tenantPart = convAfterFirstDelete.participants.find((p) => p.userId === tenant.id);
+      const landlordPart = convAfterFirstDelete.participants.find((p) => p.userId === landlord.id);
+      assert.ok(tenantPart?.deletedAt);
+      assert.equal(landlordPart?.deletedAt, null);
+
+      await assert.rejects(
+        () => service.getConversationDetail(tenant.id, convId, { limit: 20 }),
+        (error: unknown) => error instanceof ApiError && error.statusCode === 404,
+      );
+      await assert.rejects(
+        () =>
+          service.openOrGetConversation(tenant.id, {
+            relatedType: 'CONTRACT',
+            relatedId: contract.id,
+          }),
+        (error: unknown) => error instanceof ApiError && error.statusCode === 404,
+      );
+      const landlordView = await service.getConversationDetail(landlord.id, convId, { limit: 20 });
+      assert.equal(landlordView.messages.length, 1);
+      assert.equal(landlordView.isLocked, true);
+      assert.equal(landlordView.canDelete, true);
+
+      // Second DELETE (last active participant) hard-deletes conversation & messages
+      const landlordDeleted = await service.deleteConversation(landlord.id, convId);
+      assert.equal(landlordDeleted.deleted, true);
+      const convAfterSecondDelete = await prisma.conversation.findUnique({
+        where: { id: convId },
+      });
+      assert.equal(convAfterSecondDelete, null);
+      const remainingMessages = await prisma.message.count({ where: { conversationId: convId } });
+      assert.equal(remainingMessages, 0);
     } finally {
       await cleanupAll(ids);
     }

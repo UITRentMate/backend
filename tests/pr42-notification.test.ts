@@ -11,7 +11,15 @@ test('creating a rental request notifies the landlord in the transaction', async
   const originalPending = RentalRequestRepository.findPendingByTenantAndRoom;
   const originalCreate = RentalRequestRepository.createRentalRequest;
   let notification: any;
-  const tx = { $queryRaw: async () => [], notification: { create: async (args: any) => { notification = args.data; } } };
+  const tx = {
+    $queryRaw: async () => [],
+    notification: {
+      create: async (args: any) => {
+        notification = args.data;
+        return { id: 'notif-1', ...args.data, isRead: false, createdAt: new Date() };
+      },
+    },
+  };
   prisma.$transaction = (async (fn: any) => fn(tx)) as any;
   prisma.contract.findMany = (async () => []) as any;
   RentalRequestRepository.findEligiblePublicRoom = (async () => ({ id: 'room', roomCode: 'A', property: { name: 'House', landlordId: 'owner' } })) as any;

@@ -849,15 +849,46 @@ export class ConversationRepository {
     return now;
   }
 
+  async restoreParticipant(
+    conversationId: string,
+    userId: string,
+  ): Promise<RawConversation | null> {
+    await prisma.conversationParticipant.updateMany({
+      where: {
+        conversationId,
+        userId,
+        deletedAt: { not: null },
+      },
+      data: {
+        deletedAt: null,
+      },
+    });
+    return this.findById(conversationId);
+  }
+
   async deleteConversationAndCollectAttachments(
     conversationId: string,
     userId: string,
-  ): Promise<{ attachmentPublicIds: string[]; participantIds: string[] }> {
+  ): Promise<{ hardDeleted: boolean; attachmentPublicIds: string[]; participantIds: string[] }> {
     try {
       return await prisma.$transaction(async (tx) => {
+        // Khóa dòng conversation FOR UPDATE để tránh 2 request DELETE đồng thời
+        // cùng nhìn thấy remainingActiveCount > 0 rồi bỏ sót bản ghi mồ côi.
+        await tx.$queryRaw`SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;
+
         const conversation = await tx.conversation.findUnique({
           where: { id: conversationId },
-          include: CONVERSATION_INCLUDE,
+          select: {
+            id: true,
+            relatedType: true,
+            relatedId: true,
+            participants: {
+              select: {
+                userId: true,
+                deletedAt: true,
+              },
+            },
+          },
         });
         if (!conversation) {
           throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy cuộc trò chuyện');
@@ -882,6 +913,26 @@ export class ConversationRepository {
           );
         }
 
+        await tx.conversationParticipant.update({
+          where: {
+            conversationId_userId: { conversationId, userId },
+          },
+          data: {
+            deletedAt: new Date(),
+          },
+        });
+
+        const remainingActiveCount = conversation.participants.filter(
+          (p) => p.userId !== userId && p.deletedAt === null,
+        ).length;
+        if (remainingActiveCount > 0) {
+          return {
+            hardDeleted: false,
+            attachmentPublicIds: [],
+            participantIds: [userId],
+          };
+        }
+
         const messagesWithAttachments = await tx.message.findMany({
           where: {
             conversationId,
@@ -894,13 +945,15 @@ export class ConversationRepository {
           .map((m) => m.attachmentPublicId)
           .filter((id): id is string => Boolean(id));
 
-        const participantIds = conversation.participants.map((p) => p.userId);
-
         await tx.conversation.delete({
           where: { id: conversationId },
         });
 
-        return { attachmentPublicIds, participantIds };
+        return {
+          hardDeleted: true,
+          attachmentPublicIds,
+          participantIds: [userId],
+        };
       });
     } catch (error) {
       if (

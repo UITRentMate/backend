@@ -9,6 +9,7 @@ import {
 } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS, REPAIR_TICKET_STATUS } from '../../common/constants/phase3-status';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
+import { unlockGroupByRentalRequestId } from '../../common/utils/roommate-group-lock.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
 
@@ -182,7 +183,7 @@ export async function closeContractAndReleaseRoom(
   const contract = await tx.contract.update({
     where: { id: contractId },
     data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
-    select: { tenantId: true },
+    select: { tenantId: true, rentalRequestId: true },
   });
   await tx.contractResident.updateMany({
     where: { contractId, leftAt: null },
@@ -196,6 +197,7 @@ export async function closeContractAndReleaseRoom(
     where: { contractId, status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
     data: { status: TERMINATION_NOTICE_STATUS.COMPLETED },
   });
+  await unlockGroupByRentalRequestId(tx, contract.rentalRequestId);
 
   if (closeOldInvoices) {
     // Đóng các hóa đơn cũ đã gộp vào oldDebt của bảng thanh lý để tránh thu trùng & kẹt hasBadDebt.

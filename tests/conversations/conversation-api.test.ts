@@ -473,6 +473,7 @@ describe('Conversations REST API (HTTP)', () => {
     conversationRepository.resolveContext = async () =>
       makeContext({ isLocked: true, relatedStatus: 'CANCELLED' });
     conversationRepository.deleteConversationAndCollectAttachments = async () => ({
+      hardDeleted: true,
       attachmentPublicIds: [],
       participantIds: [USER_A, USER_B],
     });
