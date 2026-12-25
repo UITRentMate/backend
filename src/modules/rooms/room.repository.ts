@@ -4,17 +4,19 @@ import { prisma } from '../../infrastructure/database/prisma';
 import { type SearchRoomsQuery, type SortByOption } from './room.types';
 
 /**
- * 5 Điều kiện lọc hiển thị công khai bắt buộc của Phase 1:
+ * 6 Điều kiện lọc hiển thị công khai bắt buộc (BR-05 & BP-03):
  * 1. Room.occupancyStatus = 'VACANT'
  * 2. Room.visibilityStatus = 'VISIBLE'
  * 3. Room.isArchived = false
- * 4. Property.status = 'ACTIVE'
- * 5. Property.landlord.accountStatus = 'ACTIVE'
+ * 4. Room.adminLocked = false
+ * 5. Property.status = 'ACTIVE'
+ * 6. Property.landlord.accountStatus = 'ACTIVE'
  */
 export const PUBLIC_ROOM_VISIBILITY_WHERE: Prisma.RoomWhereInput = {
   occupancyStatus: 'VACANT',
   visibilityStatus: 'VISIBLE',
   isArchived: false,
+  adminLocked: false,
   property: {
     status: 'ACTIVE',
     landlord: {

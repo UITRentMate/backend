@@ -1,0 +1,730 @@
+openapi: 3.1.0
+info:
+  title: RentMate API — Hợp đồng và tiền cọc
+  version: 1.0.0
+servers:
+  - url: http://localhost:5000
+paths:
+  /api/v1/contracts:
+    get:
+      tags: [Contracts]
+      summary: Danh sách hợp đồng của tôi
+      operationId: listMyContracts
+      description: |
+        Chủ trọ thấy hợp đồng thuộc khu trọ mình sở hữu; người thuê thấy hợp đồng đứng tên hoặc là người ở cùng đang cư trú (`leftAt IS NULL`).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [DRAFT, PENDING_TENANT_CONFIRMATION, AWAITING_DEPOSIT, DEPOSIT_CONFIRMED, ACTIVE, RENEWED, LIQUIDATING, TERMINATED, CANCELLED, EXPIRED]
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+      responses:
+        '200':
+          description: Danh sách hợp đồng phân trang
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedContracts'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}:
+    get:
+      tags: [Contracts]
+      summary: Chi tiết hợp đồng
+      operationId: getContractDetail
+      description: Trả về chi tiết hợp đồng kèm phí dịch vụ và biên bản bàn giao (nếu có). Tự động kiểm tra hết hạn giữ chỗ.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Chi tiết hợp đồng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContractDetail'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+    put:
+      tags: [Contracts]
+      summary: Chỉnh sửa điều khoản hợp đồng nháp
+      operationId: updateContractDraft
+      description: Chỉ chủ phòng được chỉnh sửa khi hợp đồng ở trạng thái DRAFT. Thời hạn tối thiểu 1 tháng.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startDate, endDate, serviceFees]
+              additionalProperties: false
+              properties:
+                startDate: { type: string, format: date }
+                endDate: { type: string, format: date }
+                serviceFees:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [feeName, monthlyAmount]
+                    additionalProperties: false
+                    properties:
+                      feeName: { type: string, minLength: 1, maxLength: 100 }
+                      monthlyAmount: { type: number, minimum: 0, maximum: 999999999999.99 }
+      responses:
+        '200':
+          description: Hợp đồng đã cập nhật
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contract'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_CONTRACT_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/send:
+    patch:
+      tags: [Contracts]
+      summary: Gửi hợp đồng nháp cho người thuê xác nhận
+      operationId: sendContractDraft
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Hợp đồng đã chuyển sang PENDING_TENANT_CONFIRMATION
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Contract'
+                  - properties:
+                      status: { type: string, enum: [PENDING_TENANT_CONFIRMATION] }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_CONTRACT_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/accept:
+    patch:
+      tags: [Contracts]
+      summary: Người thuê đồng ý điều khoản hợp đồng
+      operationId: acceptContractTerms
+      description: Đặt acceptedAt; chuyển sang AWAITING_DEPOSIT (+72h) nếu có cọc, hoặc thẳng DEPOSIT_CONFIRMED nếu depositSnapshot == 0.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Hợp đồng đã được chấp nhận
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Contract'
+                  - properties:
+                      status: { type: string, enum: [AWAITING_DEPOSIT, DEPOSIT_CONFIRMED] }
+                      acceptedAt: { type: string, format: date-time }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_CONTRACT_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/request-revision:
+    patch:
+      tags: [Contracts]
+      summary: Người thuê yêu cầu chỉnh sửa hợp đồng nháp
+      operationId: requestContractRevision
+      description: Chuyển hợp đồng về DRAFT, lưu tenantNote và gia hạn holdExpiresAt ít nhất 24 giờ.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties:
+                note: { type: string, minLength: 5, maxLength: 1000 }
+      responses:
+        '200':
+          description: Đã chuyển hợp đồng về DRAFT kèm ghi chú
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Contract'
+                  - properties:
+                      status: { type: string, enum: [DRAFT] }
+                      tenantNote: { type: string }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_CONTRACT_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/handover:
+    post:
+      tags: [Contracts]
+      summary: Lập biên bản bàn giao phòng (E0/W0)
+      operationId: recordContractHandover
+      description: Chủ phòng nhập chỉ số điện nước đầu kỳ và tải lên 2 ảnh công tơ khi hợp đồng ở DEPOSIT_CONFIRMED.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [electricityE0, waterW0, electricPhoto, waterPhoto]
+              properties:
+                electricityE0: { type: string, pattern: '^[0-9]{1,9}(\.[0-9]{1,3})?$' }
+                waterW0: { type: string, pattern: '^[0-9]{1,9}(\.[0-9]{1,3})?$' }
+                electricPhoto: { type: string, format: binary }
+                waterPhoto: { type: string, format: binary }
+      responses:
+        '201':
+          description: Đã lập biên bản bàn giao
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverRecord'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_CONTRACT_STATUS hoặc HANDOVER_ALREADY_RECORDED
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '413':
+          description: FILE_TOO_LARGE khi ảnh vượt 5 MiB
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '502':
+          description: CLOUDINARY_UPLOAD_FAILED
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/activate:
+    patch:
+      tags: [Contracts]
+      summary: Kích hoạt hợp đồng thuê
+      operationId: activateContract
+      description: Kiểm tra đủ điều kiện BR-13 (acceptedAt, cọc xác nhận nếu > 0, HandoverRecord, không có hợp đồng ACTIVE/LIQUIDATING khác) rồi chuyển Contract -> ACTIVE, Room -> RENTED.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Hợp đồng đã kích hoạt
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Contract'
+                  - properties:
+                      status: { type: string, enum: [ACTIVE] }
+                      acceptedAt: { type: string, format: date-time }
+                      activatedAt: { type: string, format: date-time }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_CONTRACT_STATUS, CONTRACT_NOT_ACCEPTED, DEPOSIT_NOT_CONFIRMED, HANDOVER_RECORD_REQUIRED hoặc ROOM_ALREADY_OCCUPIED
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/cancel-hold:
+    patch:
+      summary: Hủy giữ chỗ
+      operationId: cancelContractHold
+      description: |
+        Chủ phòng hoặc người thuê đứng tên có thể hủy ở DRAFT, PENDING_TENANT_CONFIRMATION và AWAITING_DEPOSIT.
+        Chủ phòng phải xử lý biên lai PENDING trước khi hủy ở AWAITING_DEPOSIT. Phòng chỉ được giải phóng khi không còn hợp đồng live.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: contractId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string, minLength: 10, maxLength: 500, description: Lý do sau khi bỏ khoảng trắng hai đầu }
+      responses:
+        '200':
+          description: Hợp đồng đã hủy
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Contract'
+                  - properties:
+                      status: { type: string, enum: [CANCELLED] }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          description: NOT_FOUND nếu hợp đồng không tồn tại hoặc nằm ngoài phạm vi quyền
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '409':
+          description: CANNOT_CANCEL_AFTER_DEPOSIT_CONFIRMED, PENDING_DEPOSIT_RECEIPT_EXISTS hoặc INVALID_CONTRACT_STATUS
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/contracts/{contractId}/deposit-receipts:
+    parameters:
+      - name: contractId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Nộp biên nhận tiền cọc
+      operationId: submitDepositReceipt
+      tags: [Deposits]
+      description: |
+        Người thuê đứng tên nộp một ảnh biên nhận JPEG, PNG hoặc WebP (tối đa 5 MiB).
+        Số tiền phải đạt mức cọc đã chốt. Mỗi hợp đồng chỉ có một biên nhận PENDING.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [amount, proof]
+              properties:
+                amount:
+                  type: string
+                  pattern: '^[0-9]{1,12}(\.[0-9]{1,2})?$'
+                  not: { pattern: '^0+(\.0+)?$' }
+                  description: Số tiền thập phân dương với tối đa hai chữ số lẻ
+                  example: '2000000.00'
+                proof:
+                  type: string
+                  format: binary
+            encoding:
+              proof:
+                contentType: image/jpeg, image/png, image/webp
+      responses:
+        '201':
+          description: Biên nhận đã được ghi nhận với trạng thái PENDING
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepositReceipt'
+        '400':
+          description: VALIDATION_ERROR, FILE_REQUIRED, INVALID_FILE_UPLOAD hoặc INSUFFICIENT_DEPOSIT_AMOUNT
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          description: INVALID_CONTRACT_STATUS, DEPOSIT_DEADLINE_EXPIRED hoặc DEPOSIT_RECEIPT_ALREADY_PENDING
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '413':
+          description: FILE_TOO_LARGE khi ảnh vượt giới hạn tải lên
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+        '502':
+          description: CLOUDINARY_UPLOAD_FAILED khi dịch vụ lưu ảnh không thể tiếp nhận ảnh
+          content:
+            application/json:
+              schema:
+                $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+    get:
+      summary: Xem lịch sử biên nhận tiền cọc
+      operationId: listDepositReceipts
+      tags: [Deposits]
+      description: Người thuê đứng tên hoặc chủ phòng xem toàn bộ lịch sử, mới nhất trước.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Danh sách biên nhận
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DepositReceipt'
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/deposit-receipts/{receiptId}/confirm:
+    patch:
+      summary: Xác nhận đã nhận tiền cọc
+      operationId: confirmDepositReceipt
+      tags: [Deposits]
+      description: Chủ phòng xác nhận biên nhận PENDING. Hợp đồng chuyển sang DEPOSIT_CONFIRMED và phòng tiếp tục được giữ chỗ.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DepositReceiptId'
+      responses:
+        '200':
+          description: Biên nhận và khoản cọc đã xác nhận
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DepositReview'
+                  - properties:
+                      contractStatus: { const: DEPOSIT_CONFIRMED }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          $ref: '#/components/responses/DepositReviewConflict'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+  /api/v1/deposit-receipts/{receiptId}/reject:
+    patch:
+      summary: Từ chối biên nhận tiền cọc
+      operationId: rejectDepositReceipt
+      tags: [Deposits]
+      description: Chủ phòng từ chối biên nhận PENDING. Hạn nộp lại là mốc muộn hơn giữa hạn cũ và 12 giờ kể từ lúc từ chối.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DepositReceiptId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rejectionReason]
+              properties:
+                rejectionReason: { type: string, minLength: 10, maxLength: 1000, description: Lý do sau khi bỏ khoảng trắng hai đầu }
+      responses:
+        '200':
+          description: Biên nhận đã từ chối và hạn nộp lại
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DepositReview'
+                  - properties:
+                      contractStatus: { const: AWAITING_DEPOSIT }
+                      depositDeadlineAt: { type: string, format: date-time }
+        '400':
+          $ref: './rental-requests.yaml#/components/responses/ValidationError'
+        '401':
+          $ref: './rental-requests.yaml#/components/responses/UnauthorizedError'
+        '403':
+          $ref: './rental-requests.yaml#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/DepositNotFound'
+        '409':
+          $ref: '#/components/responses/DepositReviewConflict'
+        '500':
+          $ref: './rental-requests.yaml#/components/responses/InternalError'
+components:
+  parameters:
+    ContractId:
+      name: contractId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DepositReceiptId:
+      name: receiptId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    DepositNotFound:
+      description: NOT_FOUND khi hợp đồng hoặc biên nhận không tồn tại hay ngoài phạm vi quyền
+      content:
+        application/json:
+          schema:
+            $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+    DepositReviewConflict:
+      description: INVALID_CONTRACT_STATUS hoặc INVALID_DEPOSIT_RECEIPT_STATUS
+      content:
+        application/json:
+          schema:
+            $ref: './rental-requests.yaml#/components/schemas/ApiErrorResponse'
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    DepositReview:
+      type: object
+      required: [receipt, contractStatus, depositDeadlineAt]
+      properties:
+        receipt:
+          $ref: '#/components/schemas/DepositReceipt'
+        contractStatus: { type: string, enum: [AWAITING_DEPOSIT, DEPOSIT_CONFIRMED] }
+        depositDeadlineAt: { type: [string, "null"], format: date-time }
+    DepositReceipt:
+      type: object
+      required: [id, contractId, amount, proofUrl, status, submittedAt, confirmedById, confirmedAt, rejectionReason]
+      properties:
+        id: { type: string, format: uuid }
+        contractId: { type: string, format: uuid }
+        amount: { type: string, pattern: '^[0-9]{1,12}\.[0-9]{2}$', example: '2000000.00' }
+        proofUrl: { type: string, format: uri }
+        status: { type: string, enum: [PENDING, CONFIRMED, REJECTED] }
+        submittedAt: { type: string, format: date-time }
+        confirmedById: { type: [string, "null"], format: uuid }
+        confirmedAt: { type: [string, "null"], format: date-time }
+        rejectionReason: { type: [string, "null"] }
+    Contract:
+      type: object
+      required: [id, roomId, tenantId, rentalRequestId, startDate, endDate, status, rentSnapshot, depositSnapshot, electricityRate, waterRate, holdExpiresAt, depositDeadlineAt, cancellationReason, serviceFees]
+      properties:
+        id: { type: string, format: uuid }
+        roomId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        rentalRequestId: { type: [string, "null"], format: uuid }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        status:
+          type: string
+          enum: [DRAFT, PENDING_TENANT_CONFIRMATION, AWAITING_DEPOSIT, DEPOSIT_CONFIRMED, ACTIVE, RENEWED, LIQUIDATING, TERMINATED, CANCELLED, EXPIRED]
+        rentSnapshot: { type: number }
+        depositSnapshot: { type: number }
+        electricityRate: { type: number }
+        waterRate: { type: number }
+        holdExpiresAt: { type: [string, "null"], format: date-time }
+        depositDeadlineAt: { type: [string, "null"], format: date-time }
+        cancellationReason: { type: [string, "null"] }
+        serviceFees:
+          type: array
+          items:
+            type: object
+            required: [feeName, monthlyAmount]
+            properties:
+              feeName: { type: string }
+              monthlyAmount: { type: number }
+    HandoverRecord:
+      type: object
+      required: [id, contractId, handoverAt, electricityE0, waterW0, electricPhotoUrl, waterPhotoUrl]
+      properties:
+        id: { type: string, format: uuid }
+        contractId: { type: string, format: uuid }
+        handoverAt: { type: string, format: date-time }
+        electricityE0: { type: number }
+        waterW0: { type: number }
+        electricPhotoUrl: { type: string, format: uri }
+        waterPhotoUrl: { type: string, format: uri }
+    ContractDetail:
+      allOf:
+        - $ref: '#/components/schemas/Contract'
+        - type: object
+          required: [renewedFromId, pendingMoveout, depositCarried, tenantNote, acceptedAt, activatedAt, handoverRecord, depositReceipts, residents, room]
+          properties:
+            renewedFromId: { type: [string, "null"], format: uuid }
+            pendingMoveout: { type: boolean }
+            depositCarried: { type: number }
+            tenantNote: { type: [string, "null"] }
+            acceptedAt: { type: [string, "null"], format: date-time }
+            activatedAt: { type: [string, "null"], format: date-time }
+            handoverRecord:
+              oneOf:
+                - $ref: '#/components/schemas/HandoverRecord'
+                - type: "null"
+            depositReceipts:
+              type: array
+              items:
+                type: object
+                required: [id, amount, proofUrl, status, submittedAt, confirmedById, confirmedAt, rejectionReason]
+                properties:
+                  id: { type: string, format: uuid }
+                  amount: { type: string, pattern: '^[0-9]{1,12}\.[0-9]{2}$' }
+                  proofUrl: { type: string, format: uri }
+                  status: { type: string, enum: [PENDING, CONFIRMED, REJECTED] }
+                  submittedAt: { type: string, format: date-time }
+                  confirmedById: { type: [string, "null"], format: uuid }
+                  confirmedAt: { type: [string, "null"], format: date-time }
+                  rejectionReason: { type: [string, "null"] }
+            residents:
+              type: array
+              items:
+                type: object
+                required: [id, fullName, avatarUrl, role, joinedAt]
+                properties:
+                  id: { type: string, format: uuid }
+                  fullName: { type: string }
+                  avatarUrl: { type: [string, "null"] }
+                  role: { type: string, enum: [PRIMARY_TENANT, CO_RESIDENT] }
+                  joinedAt: { type: [string, "null"], format: date-time }
+            room:
+              type: object
+              required: [id, roomCode, property]
+              properties:
+                id: { type: string, format: uuid }
+                roomCode: { type: string }
+                property:
+                  type: object
+                  required: [id, name]
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
+    PaginatedContracts:
+      type: object
+      required: [items, page, pageSize, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContractDetail'
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalItems: { type: integer }
+        totalPages: { type: integer }

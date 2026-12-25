@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   extractCloudinaryPublicId,
+  buildLandlordVerificationPublicId,
   buildPropertyCoverPublicId,
   buildRoomImagePublicId,
+  buildUserAvatarPublicId,
   validateImageBufferMagicBytes,
   validateUploadedImageFile,
 } from '../../src/common/utils/cloudinary.util';
@@ -34,6 +36,28 @@ describe('Cloudinary Utilities', () => {
   test('buildRoomImagePublicId creates structured path with room and image ids', () => {
     const publicId = buildRoomImagePublicId('room-123', 'img-456');
     assert.equal(publicId, 'rentmate/rooms/room-123/img-456');
+  });
+
+  test('buildUserAvatarPublicId creates structured path with user id prefix and random suffix', () => {
+    const publicId1 = buildUserAvatarPublicId('user-123');
+    const publicId2 = buildUserAvatarPublicId('user-123');
+    assert.match(publicId1, /^rentmate\/avatars\/user-123\/avatar_\d+_[0-9a-f]{8}$/);
+    assert.match(publicId2, /^rentmate\/avatars\/user-123\/avatar_\d+_[0-9a-f]{8}$/);
+    assert.notEqual(publicId1, publicId2);
+  });
+
+  test('buildLandlordVerificationPublicId creates structured path per docType with random suffix', () => {
+    const docTypes = ['cccd_front', 'cccd_back', 'ownership_proof'] as const;
+    for (const docType of docTypes) {
+      const publicId1 = buildLandlordVerificationPublicId('user-123', docType);
+      const publicId2 = buildLandlordVerificationPublicId('user-123', docType);
+      const pattern = new RegExp(
+        `^rentmate\\/verifications\\/user-123\\/${docType}_\\d+_[0-9a-f]{8}$`,
+      );
+      assert.match(publicId1, pattern);
+      assert.match(publicId2, pattern);
+      assert.notEqual(publicId1, publicId2);
+    }
   });
 
   test('validateImageBufferMagicBytes detects valid JPEG, PNG, WEBP', () => {

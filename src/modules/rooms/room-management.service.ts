@@ -420,9 +420,14 @@ export class RoomManagementService {
       );
     }
 
-    // Điều kiện 5 [DEFERRED - Ghi chú đặc tả §3.2]: Admin áp dụng khóa hiển thị phòng.
-    // Hiện tại schema CSDL (PostgreSQL / Prisma schema Phase 2) chưa có cột adminLock / moderation trên bảng rooms.
-    // Ràng buộc này được ghi nhận DEFERRED và sẽ được kích hoạt khi phát triển Module Quản trị viên (Admin Moderation).
+    // Điều kiện 5 [BP-03]: Phòng đang bị Quản trị viên khóa kiểm duyệt thì không thể bật VISIBLE.
+    if (room.adminLocked === true) {
+      throw new ApiError(
+        409,
+        'CANNOT_PUBLISH_ROOM',
+        'Không thể bật hiển thị phòng đang bị Quản trị viên khóa kiểm duyệt',
+      );
+    }
 
     const updatedRoom = await RoomManagementRepository.updateVisibility(
       roomId,

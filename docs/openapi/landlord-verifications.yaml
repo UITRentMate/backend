@@ -1,0 +1,789 @@
+openapi: 3.1.0
+info:
+  title: RentMate — Landlord Verification API Specification
+  version: 1.0.0
+  description: |
+    Tài liệu đặc tả API (OpenAPI 3.1 Contract) cho phân hệ **Xác minh Chủ trọ (BE-P3-03 / Issue #32)**.
+    Bao gồm các endpoint cho phép người thuê (`TENANT` `ACTIVE`) nộp hồ sơ xác minh kèm 3 tài liệu hình ảnh (`cccdFront`, `cccdBack`, `ownershipProof`),
+    xem lại lịch sử nộp hồ sơ cá nhân, và cho phép Quản trị viên (`ADMIN` `ACTIVE`) xem danh sách, xem chi tiết, phê duyệt nâng quyền lên `LANDLORD` hoặc từ chối kèm lý do.
+
+    ### 1. Quy tắc bảo mật & toàn vẹn dữ liệu
+    - Toàn bộ endpoint yêu cầu Bearer JWT hợp lệ của tài khoản đang ở trạng thái `ACTIVE`.
+    - `POST /api/v1/landlord-verifications` bắt buộc upload đủ 3 file ảnh thật qua `multipart/form-data` (tối đa 5MB/file, kiểm tra MIME + Magic Bytes JPEG/PNG/WebP), tuyệt đối không nhận URL chuỗi từ body.
+    - Mỗi người dùng chỉ được tồn tại tối đa 1 hồ sơ ở trạng thái `PENDING` (khóa `FOR UPDATE` + partial unique index `uq_landlord_applications_pending_user`).
+    - Khi Admin phê duyệt (`LAND-06`), hồ sơ phải ở trạng thái `PENDING` và người nộp phải còn ở trạng thái `TENANT` `ACTIVE`; hệ thống cập nhật trạng thái hồ sơ, nâng `User.role = 'LANDLORD'`, ghi `AuditLog` và tạo `Notification` nguyên tử trong cùng PostgreSQL transaction.
+  contact:
+    name: RentMate Engineering Team (SE100 - Nhóm 15)
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:5000
+    description: Máy chủ phát triển cục bộ (Local Development)
+  - url: https://api.rentmate.vn
+    description: Máy chủ chính thức (Production)
+
+tags:
+  - name: Landlord Verifications
+    description: API nộp và theo dõi hồ sơ xác minh Chủ trọ của người dùng hiện tại.
+  - name: Admin Landlord Verifications
+    description: API quản trị viên xem xét, phê duyệt và từ chối hồ sơ xác minh Chủ trọ.
+
+paths:
+  /api/v1/landlord-verifications:
+    post:
+      tags:
+        - Landlord Verifications
+      summary: Nộp hồ sơ xác minh Chủ trọ (LAND-01)
+      description: |
+        Người thuê (`TENANT` `ACTIVE`) nộp hồ sơ xác minh Chủ trọ gồm 3 ảnh tài liệu pháp lý qua `multipart/form-data`:
+        - `cccdFront`: Ảnh CCCD mặt trước.
+        - `cccdBack`: Ảnh CCCD mặt sau.
+        - `ownershipProof`: Giấy tờ chứng minh quyền sở hữu/cho thuê.
+        - Nếu người dùng đã là `LANDLORD` -> `409 ALREADY_LANDLORD`.
+        - Nếu đã có hồ sơ `PENDING` -> `409 VERIFICATION_ALREADY_PENDING` (không upload Cloudinary).
+        - Nếu upload dở dang hoặc DB transaction lỗi, toàn bộ ảnh vừa upload sẽ được rollback xóa trên Cloudinary.
+      operationId: submitLandlordVerification
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - cccdFront
+                - cccdBack
+                - ownershipProof
+              properties:
+                cccdFront:
+                  type: string
+                  format: binary
+                  description: Ảnh CCCD mặt trước (JPEG, PNG hoặc WebP, tối đa 5MB).
+                cccdBack:
+                  type: string
+                  format: binary
+                  description: Ảnh CCCD mặt sau (JPEG, PNG hoặc WebP, tối đa 5MB).
+                ownershipProof:
+                  type: string
+                  format: binary
+                  description: Ảnh giấy tờ chứng minh quyền sở hữu/cho thuê (JPEG, PNG hoặc WebP, tối đa 5MB).
+      responses:
+        '201':
+          description: Nộp hồ sơ xác minh Chủ trọ thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LandlordVerificationDTO'
+        '400':
+          $ref: '#/components/responses/SubmitBadRequestError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/SubmitForbiddenError'
+        '409':
+          $ref: '#/components/responses/SubmitConflictError'
+        '413':
+          $ref: '#/components/responses/FileTooLargeError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/landlord-verifications/me:
+    get:
+      tags:
+        - Landlord Verifications
+      summary: Xem lịch sử nộp hồ sơ xác minh Chủ trọ của bản thân (LAND-02)
+      description: |
+        Trả về toàn bộ lịch sử hồ sơ xác minh Chủ trọ của người dùng hiện tại, sắp xếp mới nhất trước (`submittedAt DESC, id DESC`),
+        bao gồm cả hồ sơ `REJECTED` trước đó và hồ sơ `PENDING`/`APPROVED` hiện tại.
+      operationId: getMyLandlordVerifications
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Lấy lịch sử hồ sơ xác minh thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LandlordVerificationHistoryDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/landlord-verifications:
+    get:
+      tags:
+        - Admin Landlord Verifications
+      summary: Admin xem danh sách hồ sơ xác minh Chủ trọ (LAND-04)
+      description: |
+        Chỉ `ADMIN` `ACTIVE` được truy cập. Hỗ trợ lọc theo `status` (`PENDING`, `APPROVED`, `REJECTED`) và phân trang (`page`, `limit` hoặc alias `pageSize`).
+      operationId: listAdminLandlordVerifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/LandlordApplicationStatus'
+          description: Lọc theo trạng thái xử lý của hồ sơ.
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10000
+            default: 1
+          description: Số trang (từ 1 đến 10000).
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+          description: Số lượng bản ghi mỗi trang (từ 1 đến 50).
+        - name: pageSize
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+          description: Alias tương thích ngược cho `limit` (dùng khi `limit` không truyền).
+      responses:
+        '200':
+          description: Lấy danh sách hồ sơ xác minh thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminLandlordVerificationListDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/landlord-verifications/{applicationId}:
+    get:
+      tags:
+        - Admin Landlord Verifications
+      summary: Admin xem chi tiết một hồ sơ xác minh Chủ trọ (LAND-05)
+      operationId: getAdminLandlordVerificationDetail
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationIdParam'
+      responses:
+        '200':
+          description: Lấy chi tiết hồ sơ xác minh thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminLandlordVerificationDTO'
+        '400':
+          $ref: '#/components/responses/InvalidApplicationIdError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbiddenError'
+        '404':
+          $ref: '#/components/responses/ApplicationNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/landlord-verifications/{applicationId}/approve:
+    patch:
+      tags:
+        - Admin Landlord Verifications
+      summary: Admin phê duyệt hồ sơ xác minh Chủ trọ (LAND-06)
+      description: |
+        Phê duyệt hồ sơ đang ở trạng thái `PENDING` và nâng quyền tài khoản người nộp từ `TENANT` lên `LANDLORD` trong một transaction nguyên tử:
+        - Khóa hồ sơ và user bằng `FOR UPDATE` để chống race condition duyệt đồng thời.
+        - Ghi nhận `AuditLog` (`LANDLORD_VERIFICATION_APPROVED`) và tạo `Notification` (`LANDLORD_VERIFICATION_APPROVED`).
+        - Nếu hồ sơ không còn `PENDING` -> `409 INVALID_APPLICATION_STATUS`.
+        - Nếu tài khoản người nộp không còn ở trạng thái `TENANT` `ACTIVE` -> `409 APPLICANT_NOT_ELIGIBLE`.
+      operationId: approveLandlordVerification
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationIdParam'
+      responses:
+        '200':
+          description: Phê duyệt hồ sơ xác minh và nâng quyền Chủ trọ thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminLandlordVerificationDTO'
+              example:
+                id: "44444444-4444-4444-8444-444444444444"
+                userId: "22222222-2222-4222-8222-222222222222"
+                status: "APPROVED"
+                cccdFrontUrl: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/cccd_front.webp"
+                cccdBackUrl: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/cccd_back.webp"
+                ownershipProofUrl: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/ownership_proof.webp"
+                rejectionReason: null
+                submittedAt: "2026-11-27T10:00:00.000Z"
+                reviewedAt: "2026-11-27T12:15:00.000Z"
+                applicant:
+                  id: "22222222-2222-4222-8222-222222222222"
+                  fullName: "Nguyễn Văn A"
+                  email: "tenant@rentmate.vn"
+                  phone: "0901234567"
+                  role: "LANDLORD"
+                  accountStatus: "ACTIVE"
+                reviewer:
+                  id: "11111111-1111-4111-8111-111111111111"
+                  fullName: "Quản trị viên RentMate"
+        '400':
+          $ref: '#/components/responses/InvalidApplicationIdError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbiddenError'
+        '404':
+          $ref: '#/components/responses/ApplicationNotFound'
+        '409':
+          $ref: '#/components/responses/AdminReviewConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/landlord-verifications/{applicationId}/reject:
+    patch:
+      tags:
+        - Admin Landlord Verifications
+      summary: Admin từ chối hồ sơ xác minh Chủ trọ (LAND-07)
+      description: |
+        Từ chối hồ sơ đang ở trạng thái `PENDING` kèm lý do bắt buộc (từ 10 đến 1000 ký tự).
+        - Giữ nguyên `User.role = 'TENANT'` để người dùng có thể nộp lại hồ sơ mới sau khi khắc phục.
+        - Ghi nhận `AuditLog` (`LANDLORD_VERIFICATION_REJECTED`) và tạo `Notification` (`LANDLORD_VERIFICATION_REJECTED`) chứa `rejectionReason`.
+      operationId: rejectLandlordVerification
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectLandlordApplicationRequest'
+            example:
+              rejectionReason: "Ảnh CCCD mặt sau bị lóa sáng và giấy tờ sở hữu thiếu trang giáp lai."
+      responses:
+        '200':
+          description: Từ chối hồ sơ xác minh thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminLandlordVerificationDTO'
+              example:
+                id: "44444444-4444-4444-8444-444444444444"
+                userId: "22222222-2222-4222-8222-222222222222"
+                status: "REJECTED"
+                cccdFrontUrl: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/cccd_front.webp"
+                cccdBackUrl: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/cccd_back.webp"
+                ownershipProofUrl: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/ownership_proof.webp"
+                rejectionReason: "Ảnh CCCD mặt sau bị lóa sáng và giấy tờ sở hữu thiếu trang giáp lai."
+                submittedAt: "2026-11-27T10:00:00.000Z"
+                reviewedAt: "2026-11-27T12:20:00.000Z"
+                applicant:
+                  id: "22222222-2222-4222-8222-222222222222"
+                  fullName: "Nguyễn Văn A"
+                  email: "tenant@rentmate.vn"
+                  phone: "0901234567"
+                  role: "TENANT"
+                  accountStatus: "ACTIVE"
+                reviewer:
+                  id: "11111111-1111-4111-8111-111111111111"
+                  fullName: "Quản trị viên RentMate"
+        '400':
+          $ref: '#/components/responses/RejectBadRequestError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbiddenError'
+        '404':
+          $ref: '#/components/responses/ApplicationNotFound'
+        '409':
+          $ref: '#/components/responses/InvalidApplicationStatusError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ApplicationIdParam:
+      name: applicationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: UUID của hồ sơ xác minh Chủ trọ.
+
+  schemas:
+    LandlordApplicationStatus:
+      type: string
+      enum:
+        - PENDING
+        - APPROVED
+        - REJECTED
+      example: "PENDING"
+
+    LandlordVerificationDTO:
+      type: object
+      required:
+        - id
+        - userId
+        - status
+        - cccdFrontUrl
+        - cccdBackUrl
+        - ownershipProofUrl
+        - rejectionReason
+        - submittedAt
+        - reviewedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "44444444-4444-4444-8444-444444444444"
+        userId:
+          type: string
+          format: uuid
+          example: "22222222-2222-4222-8222-222222222222"
+        status:
+          $ref: '#/components/schemas/LandlordApplicationStatus'
+        cccdFrontUrl:
+          type: string
+          format: uri
+          example: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/cccd_front.webp"
+        cccdBackUrl:
+          type: string
+          format: uri
+          example: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/cccd_back.webp"
+        ownershipProofUrl:
+          type: string
+          format: uri
+          example: "https://res.cloudinary.com/demo/image/upload/v1/rentmate/verifications/2222/ownership_proof.webp"
+        rejectionReason:
+          type:
+            - string
+            - 'null'
+          example: null
+        submittedAt:
+          type: string
+          format: date-time
+          example: "2026-11-27T10:00:00.000Z"
+        reviewedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          example: null
+
+    LandlordVerificationHistoryDTO:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LandlordVerificationDTO'
+
+    LandlordVerificationApplicantDTO:
+      type: object
+      required:
+        - id
+        - fullName
+        - email
+        - phone
+        - role
+        - accountStatus
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        role:
+          type: string
+          enum:
+            - TENANT
+            - LANDLORD
+            - ADMIN
+        accountStatus:
+          type: string
+          enum:
+            - ACTIVE
+            - LOCKED
+            - INACTIVE
+
+    LandlordVerificationReviewerDTO:
+      type: object
+      required:
+        - id
+        - fullName
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+
+    AdminLandlordVerificationDTO:
+      allOf:
+        - $ref: '#/components/schemas/LandlordVerificationDTO'
+        - type: object
+          required:
+            - applicant
+            - reviewer
+          properties:
+            applicant:
+              $ref: '#/components/schemas/LandlordVerificationApplicantDTO'
+            reviewer:
+              oneOf:
+                - $ref: '#/components/schemas/LandlordVerificationReviewerDTO'
+                - type: 'null'
+
+    PaginationMeta:
+      type: object
+      required:
+        - page
+        - limit
+        - total
+        - totalPages
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          example: 1
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          example: 20
+        total:
+          type: integer
+          minimum: 0
+          example: 1
+        totalPages:
+          type: integer
+          minimum: 0
+          example: 1
+
+    AdminLandlordVerificationListDTO:
+      type: object
+      required:
+        - items
+        - pagination
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminLandlordVerificationDTO'
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    RejectLandlordApplicationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - rejectionReason
+      properties:
+        rejectionReason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+          description: Lý do từ chối hồ sơ xác minh (10 đến 1000 ký tự).
+          example: "Ảnh CCCD mặt sau bị lóa sáng và giấy tờ sở hữu thiếu trang giáp lai."
+
+    ApiErrorResponse:
+      type: object
+      required:
+        - success
+        - code
+        - message
+        - traceId
+      properties:
+        success:
+          type: boolean
+          enum:
+            - false
+          example: false
+        code:
+          type: string
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        traceId:
+          type: string
+          format: uuid
+          example: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+  responses:
+    ValidationError:
+      description: Tham số truy vấn hoặc dữ liệu đầu vào không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "VALIDATION_ERROR"
+            message: "Tham số truy vấn danh sách hồ sơ xác minh không hợp lệ"
+            errors:
+              page:
+                - "page phải lớn hơn hoặc bằng 1"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    InvalidApplicationIdError:
+      description: Mã hồ sơ xác minh không đúng định dạng UUID
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "VALIDATION_ERROR"
+            message: "Mã hồ sơ xác minh không đúng định dạng UUID"
+            errors:
+              applicationId:
+                - "Mã hồ sơ xác minh không đúng định dạng UUID"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    SubmitBadRequestError:
+      description: Thiếu file tải lên, sai tên field hoặc file không đúng định dạng ảnh JPEG/PNG/WebP
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            missingDocuments:
+              summary: Thiếu một hoặc nhiều tài liệu bắt buộc
+              value:
+                success: false
+                code: "VALIDATION_ERROR"
+                message: "Thiếu tài liệu xác minh bắt buộc: ownershipProof"
+                errors:
+                  ownershipProof:
+                    - "Vui lòng tải lên Giấy tờ chứng minh quyền sở hữu/cho thuê (ownershipProof)"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+            invalidImageFormat:
+              summary: Sai định dạng MIME hoặc Magic Bytes
+              value:
+                success: false
+                code: "INVALID_IMAGE_FORMAT"
+                message: "Định dạng ảnh tài liệu không hợp lệ (ownershipProof: Nội dung file không đúng định dạng ảnh hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP))"
+                errors:
+                  ownershipProof:
+                    - "Nội dung file không đúng định dạng ảnh hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP)"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+            unexpectedFileField:
+              summary: Sai tên trường multipart hoặc vượt số lượng file
+              value:
+                success: false
+                code: "INVALID_FILE_UPLOAD"
+                message: "Trường tải file không hợp lệ hoặc vượt quá số lượng cho phép: \"extraDoc\""
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    RejectBadRequestError:
+      description: applicationId hoặc lý do từ chối không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "VALIDATION_ERROR"
+            message: "Dữ liệu từ chối hồ sơ không hợp lệ"
+            errors:
+              rejectionReason:
+                - "Lý do từ chối phải có ít nhất 10 ký tự"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    Unauthorized:
+      description: Thiếu hoặc sai Bearer JWT Access Token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNAUTHORIZED"
+            message: "Cần access token"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    AccountLocked:
+      description: Tài khoản bị khóa hoặc chưa kích hoạt
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "ACCOUNT_LOCKED"
+            message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    SubmitForbiddenError:
+      description: Tài khoản bị khóa hoặc không phải TENANT (ví dụ ADMIN)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            accountLocked:
+              summary: Tài khoản bị khóa
+              value:
+                success: false
+                code: "ACCOUNT_LOCKED"
+                message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+            forbiddenRole:
+              summary: Vai trò không phải TENANT (ADMIN)
+              value:
+                success: false
+                code: "FORBIDDEN"
+                message: "Chỉ người thuê (TENANT) mới được nộp hồ sơ xác minh Chủ trọ"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    AdminForbiddenError:
+      description: Tài khoản bị khóa hoặc không có quyền ADMIN
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            forbidden:
+              summary: Không phải ADMIN
+              value:
+                success: false
+                code: "FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+            accountLocked:
+              summary: Tài khoản bị khóa
+              value:
+                success: false
+                code: "ACCOUNT_LOCKED"
+                message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    ApplicationNotFound:
+      description: Không tìm thấy hồ sơ xác minh Chủ trọ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "NOT_FOUND"
+            message: "Không tìm thấy hồ sơ xác minh Chủ trọ"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    SubmitConflictError:
+      description: Người dùng đã là LANDLORD hoặc đã có hồ sơ PENDING
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            alreadyLandlord:
+              summary: Tài khoản đã là Chủ trọ
+              value:
+                success: false
+                code: "ALREADY_LANDLORD"
+                message: "Tài khoản của bạn đã là Chủ trọ"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+            alreadyPending:
+              summary: Đang có hồ sơ chờ duyệt
+              value:
+                success: false
+                code: "VERIFICATION_ALREADY_PENDING"
+                message: "Bạn đang có một hồ sơ xác minh Chủ trọ chờ duyệt"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    InvalidApplicationStatusError:
+      description: Hồ sơ không còn ở trạng thái PENDING
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INVALID_APPLICATION_STATUS"
+            message: "Hồ sơ xác minh đã được xử lý trước đó"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    AdminReviewConflictError:
+      description: Hồ sơ đã được xử lý hoặc người nộp không còn đủ điều kiện TENANT ACTIVE
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            invalidStatus:
+              summary: Hồ sơ đã được xử lý trước đó
+              value:
+                success: false
+                code: "INVALID_APPLICATION_STATUS"
+                message: "Hồ sơ xác minh đã được xử lý trước đó"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+            applicantNotEligible:
+              summary: Người nộp không còn ở trạng thái TENANT ACTIVE
+              value:
+                success: false
+                code: "APPLICANT_NOT_ELIGIBLE"
+                message: "Tài khoản người nộp không còn ở trạng thái TENANT ACTIVE nên không thể phê duyệt"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    FileTooLargeError:
+      description: Dung lượng một hoặc nhiều file ảnh vượt quá 5MB
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "FILE_TOO_LARGE"
+            message: "Dung lượng mỗi file ảnh không được vượt quá giới hạn tối đa 5MB"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    InternalError:
+      description: Lỗi hệ thống nội bộ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INTERNAL_ERROR"
+            message: "Lỗi hệ thống"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"

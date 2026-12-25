@@ -3,17 +3,11 @@ info:
   title: RentMate — Rental Requests API Specification
   version: 1.0.0
   description: |
-    Tài liệu đặc tả API (OpenAPI 3.1 Contract) cho phân hệ **Yêu cầu thuê phòng (BE-P2-06 / Issue #19)** thuộc nền tảng RentMate.
-    Bao gồm các endpoint gửi yêu cầu thuê phòng công khai, xem danh sách, xem chi tiết và chủ trọ từ chối yêu cầu.
+    Tài liệu đặc tả API (OpenAPI 3.1 Contract) cho phân hệ **Yêu cầu thuê phòng (BE-P2-06 / BE-P3-04)** thuộc nền tảng RentMate.
+    Bao gồm gửi, xem, duyệt và từ chối yêu cầu thuê. Khi duyệt, phòng được giữ chỗ và hợp đồng nháp được tạo.
 
-    ### Vòng đời trạng thái (State Machine):
-    ```text
-    PENDING ──► REJECTED (Chỉ chủ trọ sở hữu phòng được phép từ chối kèm lý do)
-    ```
-    - Trong Phase 2, chỉ cho phép chuyển trạng thái `PENDING -> REJECTED`.
-    - Trạng thái `PENDING` được giữ nguyên cho tới khi có thao tác từ chối hợp lệ hoặc xử lý ở phase sau.
-    - Loại trừ rõ ràng khỏi Phase 2: Phê duyệt (`/approve`), giữ phòng (`HELD`), hợp đồng, đặt cọc và các nghiệp vụ tài chính.
-    - Tạo hoặc từ chối yêu cầu thuê **không thay đổi** `Room.occupancyStatus` và không đồng nghĩa với giữ phòng.
+    ### Vòng đời trạng thái
+    Yêu cầu PENDING có thể chuyển sang APPROVED hoặc REJECTED bởi chủ trọ sở hữu phòng.
 
     ### Rào chắn bảo mật & Phân quyền (Data Scopes):
     - **Người thuê (`TENANT`):** Chỉ được gửi yêu cầu cho phòng công khai (`VACANT`, `VISIBLE`, `isArchived=false`, `Property.status=ACTIVE`, `Landlord.accountStatus=ACTIVE`); chỉ xem được danh sách và chi tiết yêu cầu do chính mình tạo (`tenantId`).
@@ -100,7 +94,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [PENDING, REJECTED]
+            enum: [PENDING, APPROVED, REJECTED]
           description: Lọc theo trạng thái yêu cầu thuê
         - name: roomId
           in: query
@@ -227,6 +221,59 @@ paths:
           $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/rental-requests/{requestId}/approve:
+    patch:
+      tags: [Rental Requests]
+      summary: Duyệt yêu cầu thuê và giữ chỗ 48 giờ (RENT-04)
+      description: |
+        Chủ phòng duyệt yêu cầu PENDING, chuyển phòng VACANT thành HELD và tạo hợp đồng DRAFT với đơn giá và phí hiện hành.
+        Các yêu cầu PENDING cạnh tranh bị từ chối. Ngày hợp đồng lấy từ yêu cầu thuê, thời hạn mặc định là 6 tháng nếu bỏ trống.
+      operationId: approveRentalRequest
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Yêu cầu đã duyệt và hợp đồng nháp đã tạo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rentalRequestId, status, reviewedAt, contract]
+                properties:
+                  rentalRequestId: { type: string, format: uuid }
+                  status: { type: string, enum: [APPROVED] }
+                  reviewedAt: { type: string, format: date-time }
+                  contract:
+                    allOf:
+                      - $ref: './contracts-and-deposits.yaml#/components/schemas/Contract'
+                      - properties:
+                          status: { type: string, enum: [DRAFT] }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: NOT_FOUND nếu yêu cầu không tồn tại hoặc thuộc phòng của chủ trọ khác
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: INVALID_RENTAL_REQUEST_STATUS hoặc ROOM_ALREADY_HELD (phòng không đủ điều kiện giữ chỗ)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -410,7 +457,7 @@ components:
           example: "550e8400-e29b-41d4-a716-446655440000"
         status:
           type: string
-          enum: [PENDING, REJECTED]
+          enum: [PENDING, APPROVED, REJECTED]
           example: "PENDING"
         desiredMoveInDate:
           type: string
@@ -477,7 +524,7 @@ components:
           example: "770e8400-e29b-41d4-a716-446655440002"
         status:
           type: string
-          enum: [PENDING, REJECTED]
+          enum: [PENDING, APPROVED, REJECTED]
           example: "PENDING"
         desiredMoveInDate:
           type: string

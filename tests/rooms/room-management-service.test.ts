@@ -623,6 +623,26 @@ describe('RoomManagementService Unit Tests', () => {
       );
     });
 
+    test('bật VISIBLE: ném 409 CANNOT_PUBLISH_ROOM nếu phòng đang bị adminLocked = true', async () => {
+      stub(RoomManagementRepository, 'findLandlordRoomById', async () => ({
+        ...mockRawRoom,
+        adminLocked: true,
+      }));
+
+      await assert.rejects(
+        () =>
+          RoomManagementService.updateVisibility(mockLandlordId, mockRoomId, {
+            visibilityStatus: 'VISIBLE',
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.statusCode, 409);
+          assert.equal(err.code, 'CANNOT_PUBLISH_ROOM');
+          return true;
+        },
+      );
+    });
+
     test('bật VISIBLE: thành công khi thỏa mãn toàn bộ 5 điều kiện Phase 1', async () => {
       stub(RoomManagementRepository, 'findLandlordRoomById', async () => mockRawRoom);
       stub(RoomManagementRepository, 'updateVisibility', async () => ({

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 /**
  * Trích xuất public_id từ URL Cloudinary
  * Ví dụ:
@@ -60,6 +62,25 @@ export function extractCloudinaryPublicId(url: string): string | null {
  */
 export function buildPropertyCoverPublicId(propertyId: string): string {
   return `rentmate/properties/${propertyId}/cover_${Date.now()}`;
+}
+
+/**
+ * Tạo public_id cho ảnh đại diện người dùng
+ */
+export function buildUserAvatarPublicId(userId: string): string {
+  return `rentmate/avatars/${userId}/avatar_${Date.now()}_${randomUUID().slice(0, 8)}`;
+}
+
+export type LandlordVerificationDocType = 'cccd_front' | 'cccd_back' | 'ownership_proof';
+
+/**
+ * Tạo public_id cho tài liệu xác minh Chủ trọ (CCCD mặt trước, CCCD mặt sau, giấy tờ sở hữu)
+ */
+export function buildLandlordVerificationPublicId(
+  userId: string,
+  docType: LandlordVerificationDocType,
+): string {
+  return `rentmate/verifications/${userId}/${docType}_${Date.now()}_${randomUUID().slice(0, 8)}`;
 }
 
 /**

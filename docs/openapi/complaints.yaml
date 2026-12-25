@@ -1,0 +1,1255 @@
+openapi: 3.1.0
+info:
+  title: RentMate — Complaints, Liquidation Disputes & 72h Repair Escalation API Specification
+  version: 1.0.0
+  description: |
+    Tài liệu đặc tả API chuẩn **OpenAPI 3.1 (Approved — Refine Final 2026-12-05)** cho phân hệ
+    **Quản lý Khiếu nại, Tranh chấp Thanh lý & Leo thang Sự cố 72h (`BE-P4-03` / Issue #53 / UC-26)**.
+    Bao gồm 7 endpoints P0 thực thi quy trình `BP-08`, `BP-13`, quy tắc nghiệp vụ `BR-04`, `BR-23` và Use Case `UC-26`,
+    đồng thời cung cấp hàm dùng chung `hasOpenComplaintForContract(contractId, db?)` cho phân hệ Thanh lý (`BE-P4-07`).
+
+    ### 1. Vòng đời Trạng thái (`Complaint` State Machine)
+    ```text
+    SUBMITTED ──(Admin PATCH /investigate)──► INVESTIGATING ◄──(Party POST /evidence khi NEED_MORE_INFO)── NEED_MORE_INFO
+         │                                         │    ▲                                                       ▲
+         │                                         └────┴──(Admin POST /evidence-requests)──────────────────────┘
+         ▼                                         ▼
+    (Admin PATCH /resolution) ────────────────► RESOLVED / REJECTED (Terminal — AuditLog + Notification 2 bên)
+    ```
+
+    ### 2. Quy tắc Phân nhánh Đối tượng & Chống trùng lặp (Q1, Q2, Q3)
+    - `POST /api/v1/complaints` yêu cầu tối thiểu 1 trong 4 trường mục tiêu (`originTicketId`, `contractId`, `targetRoomId`, `targetUserId`) và **cấm truyền đồng thời** `originTicketId` với `contractId` (`400 VALIDATION_ERROR`).
+    - Backend tự suy ra `targetRoomId` / `targetUserId` (và tự gắn `contractId` hiện tại khi leo thang sự cố phòng riêng); từ chối `400 VALIDATION_ERROR` nếu client gửi lệch giá trị suy diễn.
+    - `reason` bắt buộc thuộc enum 6 mã `COMPLAINT_REASON_CODE`; ảnh `evidence` là **tùy chọn (0..1 ảnh)** cho mọi loại khiếu nại (hỗ trợ cả `multipart/form-data` và `application/json`).
+    - Chống trùng lặp `409 DUPLICATE_OPEN_COMPLAINT` (khóa hàng `SELECT ... FOR UPDATE`): tối đa 1 khiếu nại mở cho cùng `originTicketId` và tối đa 1 khiếu nại mở cho cùng `(reporterId, contractId, reason)`.
+
+    ### 3. Bảo mật, Anti-IDOR & Bảo toàn Chứng cứ (`BR-04`, `BR-23`, `BP-05`, Q4–Q7)
+    - **Anti-IDOR (`404 NOT_FOUND`):** Người ngoài vụ việc không phân biệt được bản ghi không tồn tại với bản ghi ngoài phạm vi quyền.
+    - **Tài khoản `LOCKED` (Q5 / `BP-05`):** Caller không ở trạng thái `ACTIVE` nhận `403 ACCOUNT_LOCKED`; tuy nhiên user `ACTIVE` vẫn được tạo khiếu nại nhắm vào `targetUser` / chủ phòng / chủ hợp đồng đang `LOCKED`.
+    - **Privacy-by-Default (Q7):** Mọi vai trò (kể cả `ADMIN`) nhận `UserSummary = { id, fullName, avatarUrl, role }`; tuyệt đối không bao giờ lộ `passwordHash`, `password_hash`, `email`, `phone`, CCCD.
+    - **Bảo toàn chứng cứ nhiều vòng (Q4):** `POST /evidence` tuyệt đối không ghi đè `evidenceUrl` gốc và không xóa ảnh `extraEvidenceUrl` cũ trên Cloudinary; mọi vòng yêu cầu/nộp chứng cứ được ghi bất biến vào `AuditLog` và trả qua mảng `evidenceHistory[]` trong `GET /complaints/{complaintId}`.
+    - **Upload Ảnh An toàn:** Tối đa 1 ảnh `evidence` mỗi request (≤ 5MB, xác thực MIME + Magic Bytes `JPEG/PNG/WebP`), upload Cloudinary ngoài transaction và tự động xóa rollback nếu DB transaction thất bại.
+  contact:
+    name: RentMate Engineering Team (SE100 - Nhóm 15)
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:5000
+    description: Máy chủ phát triển cục bộ (Local Development)
+  - url: https://api.rentmate.vn
+    description: Máy chủ chính thức (Production)
+
+tags:
+  - name: Complaints
+    description: Tạo, tra cứu và bổ sung bằng chứng khiếu nại/tranh chấp dành cho Người thuê, Chủ trọ và Admin.
+  - name: Admin Complaints
+    description: Quy trình thụ lý, yêu cầu bổ sung bằng chứng và ra quyết định xử lý khiếu nại dành riêng cho Admin.
+
+paths:
+  /api/v1/complaints:
+    post:
+      tags:
+        - Complaints
+      summary: Tạo khiếu nại, tranh chấp thanh lý hoặc leo thang sự cố quá 72 giờ (COMP-01)
+      description: |
+        Người dùng `TENANT` hoặc `LANDLORD` đang `ACTIVE` gửi đơn khiếu nại mới theo 1 trong 4 nhánh mục tiêu:
+        1. **Leo thang sự cố (`originTicketId`):** Chỉ `TENANT` là cư dân hợp pháp của phiếu (`createdById` hoặc `contract.tenantId` / `CO_RESIDENT` `leftAt IS NULL` trên HĐ `ACTIVE | LIQUIDATING` đối với sự cố phòng riêng; hoặc `createdById` / cư dân `ACTIVE | LIQUIDATING` tại `propertyId` đối với sự cố khu vực chung `roomId == null`). Phiếu phải đang ở trạng thái `OPEN` (`422 REPAIR_TICKET_NOT_ESCALATABLE` nếu khác `OPEN`) và quá **72 giờ** (`createdAt + 72h <= now`, ngược lại trả `422 REPAIR_ESCALATION_TOO_EARLY`). Backend tự suy ra `targetRoomId`, `targetUserId = property.landlordId` và `contractId` hiện tại của phòng riêng (nếu có). Chặn trùng `409 DUPLICATE_OPEN_COMPLAINT` nếu ticket đã có khiếu nại mở.
+        2. **Tranh chấp hợp đồng / thanh lý (`contractId`):** Chỉ `contract.tenantId` hoặc `property.landlordId` (`CO_RESIDENT` và người ngoài nhận `404 CONTRACT_NOT_FOUND`), áp dụng cho mọi trạng thái hợp đồng trừ `DRAFT` (`422 INVALID_CONTRACT_STATUS`). Backend tự suy ra `targetRoomId = contract.roomId` và `targetUserId` là bên đối lập. Chặn trùng `409 DUPLICATE_OPEN_COMPLAINT` theo `(reporterId, contractId, reason)`.
+        3. **Khiếu nại phòng trọ (`targetRoomId`):** Phòng phải tồn tại (`404 ROOM_NOT_FOUND`); Backend tự suy ra `targetUserId = room.property.landlordId` và chặn tự khiếu nại phòng của chính mình (`422 CANNOT_COMPLAINT_SELF`).
+        4. **Khiếu nại người dùng (`targetUserId`):** Người dùng phải tồn tại (`404 USER_NOT_FOUND`), khác chính mình (`422 CANNOT_COMPLAINT_SELF`) và không phải `ADMIN` (`422 CANNOT_COMPLAINT_ADMIN`). Vẫn cho phép khiếu nại tài khoản đang `LOCKED` (`BP-05`).
+
+        - Hỗ trợ cả `multipart/form-data` (kèm 0..1 ảnh `evidence` ≤ 5MB, JPEG/PNG/WebP xác thực Magic Bytes) và `application/json` (khi không đính kèm ảnh).
+        - Khởi tạo `status = 'SUBMITTED'`, ghi `AuditLog` (`COMPLAINT_SUBMITTED`) và gửi `Notification` (`COMPLAINT_SUBMITTED`) cho `targetUserId` (nếu có) và toàn bộ `ADMIN` đang `ACTIVE`.
+      operationId: createComplaint
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateComplaintMultipartRequest'
+            encoding:
+              evidence:
+                contentType: image/jpeg, image/png, image/webp
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateComplaintJsonRequest'
+            examples:
+              escalateRepair72h:
+                summary: Leo thang sự cố chưa được tiếp nhận sau 72h
+                value:
+                  originTicketId: "11111111-2222-4333-8444-555555555555"
+                  reason: "UNRESOLVED_REPAIR_72H"
+                  subject: "Sự cố máy lạnh chảy nước quá 72 giờ chưa được tiếp nhận"
+                  description: "Tôi đã gửi phiếu báo hỏng máy lạnh hơn 72 giờ nhưng chủ trọ chưa phản hồi phương án sửa chữa."
+              liquidationDispute:
+                summary: Khiếu nại tranh chấp bảng thanh lý hợp đồng
+                value:
+                  contractId: "22222222-3333-4444-8555-666666666666"
+                  reason: "LIQUIDATION_DISPUTE"
+                  subject: "Khấu trừ tiền cọc hư hỏng không có bằng chứng"
+                  description: "Chủ trọ khấu trừ 2.000.000đ tiền sơn tường nhưng tường đã có vết ố từ lúc bàn giao phòng."
+      responses:
+        '201':
+          description: Tạo khiếu nại thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplaintDetail'
+        '400':
+          $ref: '#/components/responses/UploadOrValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TargetEntityNotFound'
+        '409':
+          $ref: '#/components/responses/DuplicateOpenComplaint'
+        '413':
+          $ref: '#/components/responses/FileTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ComplaintBusinessRuleError'
+        '502':
+          $ref: '#/components/responses/CloudinaryUploadFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags:
+        - Complaints
+      summary: Lấy danh sách khiếu nại theo phạm vi phân quyền (COMP-02)
+      description: |
+        Trả về danh sách khiếu nại phân trang, sắp xếp mới nhất trước (`createdAt DESC, id DESC`):
+        - **`ADMIN`:** Xem toàn bộ khiếu nại trong hệ thống.
+        - **`TENANT` / `LANDLORD`:** Chỉ xem các khiếu nại có `reporterId === userId`, HOẶC `targetUserId === userId`, HOẶC thuộc phòng/hợp đồng do mình sở hữu/đứng tên hợp đồng (`contract.tenantId` hoặc `property.landlordId`).
+        - Truyền `contractId` hoặc `originTicketId` ngoài phạm vi sẽ trả danh sách rỗng (`items: [], total: 0`) để chống dò ID (Anti-IDOR).
+      operationId: listComplaints
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Lọc theo trạng thái khiếu nại (từ chối tham số rỗng `?status=`)
+          schema:
+            $ref: '#/components/schemas/ComplaintStatus'
+        - name: contractId
+          in: query
+          required: false
+          description: Lọc theo mã hợp đồng (UUID)
+          schema:
+            type: string
+            format: uuid
+        - name: originTicketId
+          in: query
+          required: false
+          description: Lọc theo mã phiếu sự cố gốc (UUID)
+          schema:
+            type: string
+            format: uuid
+        - name: keyword
+          in: query
+          required: false
+          description: Từ khóa tìm kiếm không phân biệt hoa thường trên `subject`, `description`, `reason`, `resolution` (1..100 ký tự, từ chối `?keyword=`)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: page
+          in: query
+          required: false
+          description: Số thứ tự trang (1..10000, mặc định 1)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10000
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          description: Số bản ghi mỗi trang (1..50, mặc định 20). Ưu tiên `limit` nếu truyền kèm `pageSize`.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: pageSize
+          in: query
+          required: false
+          description: Alias tương thích ngược cho `limit` (1..50)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+      responses:
+        '200':
+          description: Lấy danh sách khiếu nại thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedComplaintsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/complaints/{complaintId}:
+    get:
+      tags:
+        - Complaints
+      summary: Xem chi tiết khiếu nại, đối tượng liên quan, bằng chứng và kết quả xử lý (COMP-03)
+      description: |
+        Trả về chi tiết đầy đủ của một khiếu nại bao gồm thông tin người gửi, bên bị khiếu nại, Admin thụ lý,
+        đối tượng liên quan (`targetRoom`, `originTicket`, `contract` kèm trạng thái `liquidation` nếu có),
+        bằng chứng ban đầu (`evidenceUrl`), yêu cầu bổ sung gần nhất (`evidenceRequestMessage`), bằng chứng bổ sung mới nhất (`extraEvidenceUrl`, `evidenceNote`)
+        và toàn bộ lịch sử yêu cầu/nộp bổ sung chứng cứ (`evidenceHistory[]` trích từ `AuditLog` theo thứ tự thời gian tăng dần).
+        Người ngoài vụ việc nhận `404 COMPLAINT_NOT_FOUND` (Anti-IDOR).
+      operationId: getComplaintDetail
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ComplaintIdParam'
+      responses:
+        '200':
+          description: Lấy chi tiết khiếu nại thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplaintDetail'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ComplaintNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/complaints/{complaintId}/evidence:
+    post:
+      tags:
+        - Complaints
+      summary: Bổ sung ảnh hoặc giải trình bằng chứng cho khiếu nại (COMP-04)
+      description: |
+        Chỉ **người gửi (`reporterId`)** hoặc **bên bị khiếu nại (`targetUserId`)** được gọi khi khiếu nại đang mở
+        (`SUBMITTED | INVESTIGATING | NEED_MORE_INFO`). Người ngoài nhận `404 COMPLAINT_NOT_FOUND`; khiếu nại đã đóng (`RESOLVED | REJECTED`) nhận `409 COMPLAINT_ALREADY_CLOSED`.
+        - Bắt buộc cung cấp ít nhất 1 trong 2: file ảnh `evidence` (≤ 5MB, JPEG/PNG/WebP xác thực Magic Bytes) HOẶC `evidenceNote` (5..2000 ký tự).
+        - **Không bao giờ ghi đè `evidenceUrl` gốc ban đầu** và **không xóa ảnh `extraEvidenceUrl` cũ trên Cloudinary**; toàn bộ lịch sử nộp bổ sung được ghi bất biến vào `AuditLog` (`COMPLAINT_EVIDENCE_SUBMITTED`).
+        - Nếu trạng thái hiện tại là `NEED_MORE_INFO`, tự động chuyển sang `INVESTIGATING`; nếu đang `SUBMITTED` hoặc `INVESTIGATING`, giữ nguyên trạng thái.
+        - Gửi `Notification` (`COMPLAINT_EVIDENCE_SUBMITTED`) cho `handledById` (nếu đã phân công, ngược lại toàn bộ `ADMIN` `ACTIVE`) và bên đối lập trong `{ reporterId, targetUserId }`.
+      operationId: submitComplaintEvidence
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ComplaintIdParam'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SubmitComplaintEvidenceMultipartRequest'
+            encoding:
+              evidence:
+                contentType: image/jpeg, image/png, image/webp
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitComplaintEvidenceJsonRequest'
+            examples:
+              noteOnly:
+                summary: Bổ sung giải trình bằng văn bản
+                value:
+                  evidenceNote: "Tôi xin bổ sung thêm sao kê chuyển khoản tiền cọc ngày 01/05/2026 đã gửi qua tin nhắn cho chủ trọ."
+      responses:
+        '200':
+          description: Bổ sung bằng chứng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplaintDetail'
+        '400':
+          $ref: '#/components/responses/UploadOrValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ComplaintNotFound'
+        '409':
+          $ref: '#/components/responses/ComplaintStatusConflict'
+        '413':
+          $ref: '#/components/responses/FileTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/CloudinaryUploadFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/complaints/{complaintId}/investigate:
+    patch:
+      tags:
+        - Admin Complaints
+      summary: Admin tiếp nhận thụ lý khiếu nại (SUBMITTED → INVESTIGATING)
+      description: |
+        Chỉ dành cho `ADMIN` đang `ACTIVE`. Chuyển khiếu nại từ `SUBMITTED` sang `INVESTIGATING`,
+        gán `handledById = currentAdmin.id`, ghi `AuditLog` (`COMPLAINT_INVESTIGATED`) và gửi `Notification` (`COMPLAINT_INVESTIGATING`) cho `reporterId` và `targetUserId` (nếu có).
+        Khóa hàng `complaints FOR UPDATE`; nếu đã `RESOLVED | REJECTED` trả `409 COMPLAINT_ALREADY_CLOSED`, nếu `INVESTIGATING | NEED_MORE_INFO` trả `409 COMPLAINT_INVALID_STATUS`.
+      operationId: investigateComplaint
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ComplaintIdParam'
+      responses:
+        '200':
+          description: Tiếp nhận thụ lý khiếu nại thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplaintDetail'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ComplaintNotFound'
+        '409':
+          $ref: '#/components/responses/ComplaintStatusConflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/complaints/{complaintId}/evidence-requests:
+    post:
+      tags:
+        - Admin Complaints
+      summary: Admin yêu cầu bổ sung thông tin / bằng chứng (→ NEED_MORE_INFO)
+      description: |
+        Chỉ dành cho `ADMIN` đang `ACTIVE` khi khiếu nại đang mở (`SUBMITTED | INVESTIGATING | NEED_MORE_INFO`).
+        - `recipientUserId` bắt buộc phải là `reporterId` hoặc `targetUserId` của khiếu nại (ngược lại trả `422 INVALID_EVIDENCE_RECIPIENT`).
+        - Lưu `evidenceRequestMessage = message`, cập nhật `handledById = currentAdmin.id`, chuyển `status = 'NEED_MORE_INFO'`.
+        - Ghi `AuditLog` (`COMPLAINT_EVIDENCE_REQUESTED`) và gửi `Notification` (`COMPLAINT_EVIDENCE_REQUESTED`) cho `recipientUserId`.
+      operationId: requestComplaintEvidence
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ComplaintIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestComplaintEvidenceRequest'
+            examples:
+              requestTenantProof:
+                summary: Yêu cầu người thuê bổ sung biên bản bàn giao phòng
+                value:
+                  recipientUserId: "aaaa1111-bbbb-4ccc-8ddd-eeee11111111"
+                  message: "Vui lòng tải lên ảnh chụp biên bản bàn giao phòng ban đầu để Admin đối chiếu tình trạng tường."
+      responses:
+        '200':
+          description: Gửi yêu cầu bổ sung bằng chứng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplaintDetail'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ComplaintNotFound'
+        '409':
+          $ref: '#/components/responses/ComplaintStatusConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/InvalidEvidenceRecipient'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/complaints/{complaintId}/resolution:
+    patch:
+      tags:
+        - Admin Complaints
+      summary: Admin ra quyết định cuối giải quyết hoặc bác bỏ khiếu nại (COMP-05)
+      description: |
+        Chỉ dành cho `ADMIN` đang `ACTIVE` khi khiếu nại đang mở (`SUBMITTED | INVESTIGATING | NEED_MORE_INFO`).
+        - Chuyển trạng thái sang `RESOLVED` hoặc `REJECTED`, lưu `handledById = currentAdmin.id` và `resolution` (10..2000 ký tự).
+        - Ghi `AuditLog` (`COMPLAINT_RESOLVED`) và gửi `Notification` (`COMPLAINT_RESOLVED` khi `RESOLVED`, `COMPLAINT_REJECTED` khi `REJECTED`) cho cả `reporterId` và `targetUserId` (nếu có).
+        - Nếu khiếu nại gắn với `contractId` đang có `Liquidation.status === 'DISPUTED'`, thông báo kết quả tự động đính kèm ngữ cảnh thanh lý (`metadata.liquidationId`, `liquidationStatus: 'DISPUTED'`, `liquidationFollowUpRequired: true`) để hai bên tiếp tục cập nhật/chốt thanh lý tại phân hệ `BE-P4-07` (không tự ý đổi `Liquidation.status`).
+      operationId: resolveComplaint
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ComplaintIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveComplaintRequest'
+            examples:
+              resolveWithAction:
+                summary: Chấp nhận khiếu nại và kết luận hướng xử lý
+                value:
+                  status: "RESOLVED"
+                  resolution: "Sau khi đối chiếu ảnh bàn giao, vết ố tường đã tồn tại trước khi thuê. Đề nghị chủ trọ điều chỉnh lại bảng thanh lý loại bỏ khoản khấu trừ 2.000.000đ."
+              rejectComplaint:
+                summary: Bác bỏ khiếu nại do thiếu căn cứ
+                value:
+                  status: "REJECTED"
+                  resolution: "Chủ trọ đã cung cấp hóa đơn sửa chữa hợp lệ và ảnh xác nhận hư hỏng phát sinh trong kỳ thuê. Khiếu nại không đủ căn cứ chấp nhận."
+      responses:
+        '200':
+          description: Ra quyết định xử lý khiếu nại thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplaintDetail'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ComplaintNotFound'
+        '409':
+          $ref: '#/components/responses/ComplaintStatusConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access Token JWT cấp bởi phân hệ Auth (`/api/v1/auth/login`).
+
+  parameters:
+    ComplaintIdParam:
+      name: complaintId
+      in: path
+      required: true
+      description: Mã định danh khiếu nại (UUID)
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    ComplaintStatus:
+      type: string
+      enum:
+        - SUBMITTED
+        - INVESTIGATING
+        - NEED_MORE_INFO
+        - RESOLVED
+        - REJECTED
+
+    ComplaintResolutionStatus:
+      type: string
+      enum:
+        - RESOLVED
+        - REJECTED
+
+    ComplaintReasonCode:
+      type: string
+      description: Mã lý do khiếu nại chuẩn theo `COMPLAINT_REASON_CODE`.
+      enum:
+        - UNRESOLVED_REPAIR_72H
+        - LIQUIDATION_DISPUTE
+        - FRAUD
+        - ILLEGAL_PRICE_CHANGE
+        - PROPERTY_MISREPRESENTATION
+        - OTHER
+
+    UserRole:
+      type: string
+      enum:
+        - TENANT
+        - LANDLORD
+        - ADMIN
+
+    ComplaintUserSummary:
+      type: object
+      description: Thông tin tối giản người dùng theo chuẩn Privacy-by-Default (tuyệt đối không chứa `passwordHash`, `email`, `phone`, CCCD).
+      required:
+        - id
+        - fullName
+        - avatarUrl
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+          maxLength: 150
+        avatarUrl:
+          type:
+            - string
+            - 'null'
+          format: uri
+        role:
+          $ref: '#/components/schemas/UserRole'
+
+    ComplaintRoomSummary:
+      type: object
+      required:
+        - id
+        - roomCode
+        - property
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomCode:
+          type: string
+          maxLength: 50
+        property:
+          type: object
+          required:
+            - id
+            - name
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+              maxLength: 200
+
+    ComplaintOriginTicketSummary:
+      type: object
+      required:
+        - id
+        - title
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 200
+        status:
+          type: string
+          enum:
+            - OPEN
+            - IN_PROGRESS
+            - AWAITING_CONFIRMATION
+            - CLOSED
+        createdAt:
+          type: string
+          format: date-time
+
+    ComplaintLiquidationSummary:
+      type: object
+      required:
+        - id
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - PENDING_TENANT_CONFIRMATION
+            - DISPUTED
+            - AWAITING_PAYMENT
+            - AWAITING_REFUND
+            - AWAITING_REFUND_CONFIRMATION
+            - CONFIRMED
+            - UNILATERALLY_LIQUIDATED
+
+    ComplaintContractSummary:
+      type: object
+      required:
+        - id
+        - status
+        - startDate
+        - endDate
+        - liquidation
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - DRAFT
+            - PENDING_TENANT_CONFIRMATION
+            - AWAITING_DEPOSIT
+            - DEPOSIT_CONFIRMED
+            - ACTIVE
+            - RENEWED
+            - LIQUIDATING
+            - TERMINATED
+            - CANCELLED
+            - EXPIRED
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        liquidation:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintLiquidationSummary'
+            - type: 'null'
+
+    ComplaintEvidenceHistoryItem:
+      type: object
+      description: Mục lịch sử yêu cầu / nộp bổ sung bằng chứng trích từ `AuditLog` (`COMPLAINT_EVIDENCE_REQUESTED` và `COMPLAINT_EVIDENCE_SUBMITTED`).
+      required:
+        - type
+        - actorId
+        - recipientUserId
+        - message
+        - evidenceUrl
+        - createdAt
+      properties:
+        type:
+          type: string
+          enum:
+            - EVIDENCE_REQUESTED
+            - EVIDENCE_SUBMITTED
+        actorId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        recipientUserId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        message:
+          type:
+            - string
+            - 'null'
+        evidenceUrl:
+          type:
+            - string
+            - 'null'
+          format: uri
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateComplaintJsonRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+        - subject
+        - description
+      properties:
+        originTicketId:
+          type: string
+          format: uuid
+          description: Mã phiếu sự cố cần leo thang sau 72h (không truyền đồng thời với `contractId`)
+        contractId:
+          type: string
+          format: uuid
+          description: Mã hợp đồng liên quan đến tranh chấp (không truyền đồng thời với `originTicketId`)
+        targetRoomId:
+          type: string
+          format: uuid
+          description: Mã phòng trọ bị khiếu nại (tự suy ra nếu đã truyền `originTicketId` hoặc `contractId`)
+        targetUserId:
+          type: string
+          format: uuid
+          description: Mã người dùng bị khiếu nại (tự suy ra nếu đã truyền `originTicketId`, `contractId` hoặc `targetRoomId`)
+        reason:
+          $ref: '#/components/schemas/ComplaintReasonCode'
+        subject:
+          type: string
+          minLength: 5
+          maxLength: 150
+        description:
+          type: string
+          minLength: 10
+          maxLength: 2000
+
+    CreateComplaintMultipartRequest:
+      type: object
+      required:
+        - reason
+        - subject
+        - description
+      properties:
+        originTicketId:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        targetRoomId:
+          type: string
+          format: uuid
+        targetUserId:
+          type: string
+          format: uuid
+        reason:
+          $ref: '#/components/schemas/ComplaintReasonCode'
+        subject:
+          type: string
+          minLength: 5
+          maxLength: 150
+        description:
+          type: string
+          minLength: 10
+          maxLength: 2000
+        evidence:
+          type: string
+          format: binary
+          description: Ảnh bằng chứng ban đầu (tùy chọn, tối đa 1 ảnh ≤ 5MB, JPEG/PNG/WebP xác thực Magic Bytes)
+
+    SubmitComplaintEvidenceJsonRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - evidenceNote
+      properties:
+        evidenceNote:
+          type: string
+          minLength: 5
+          maxLength: 2000
+          description: Nội dung giải trình bổ sung
+
+    SubmitComplaintEvidenceMultipartRequest:
+      type: object
+      properties:
+        evidence:
+          type: string
+          format: binary
+          description: Ảnh bằng chứng bổ sung (tối đa 1 ảnh ≤ 5MB, JPEG/PNG/WebP). Bắt buộc có ít nhất `evidence` hoặc `evidenceNote`.
+        evidenceNote:
+          type: string
+          minLength: 5
+          maxLength: 2000
+          description: Ghi chú giải trình đi kèm ảnh (hoặc nộp riêng nếu không có ảnh).
+
+    RequestComplaintEvidenceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - recipientUserId
+        - message
+      properties:
+        recipientUserId:
+          type: string
+          format: uuid
+          description: UUID của `reporterId` hoặc `targetUserId` cần bổ sung bằng chứng
+        message:
+          type: string
+          minLength: 10
+          maxLength: 1000
+          description: Nội dung yêu cầu bổ sung bằng chứng/thông tin từ Admin
+
+    ResolveComplaintRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - resolution
+      properties:
+        status:
+          $ref: '#/components/schemas/ComplaintResolutionStatus'
+        resolution:
+          type: string
+          minLength: 10
+          maxLength: 2000
+          description: Kết luận và căn cứ giải quyết hoặc bác bỏ khiếu nại
+
+    ComplaintListItem:
+      type: object
+      required:
+        - id
+        - subject
+        - reason
+        - status
+        - reporter
+        - targetUser
+        - targetRoom
+        - originTicketId
+        - contractId
+        - handledBy
+        - hasEvidence
+        - hasExtraEvidence
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        subject:
+          type: string
+          maxLength: 150
+        reason:
+          type: string
+          maxLength: 60
+        status:
+          $ref: '#/components/schemas/ComplaintStatus'
+        reporter:
+          $ref: '#/components/schemas/ComplaintUserSummary'
+        targetUser:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintUserSummary'
+            - type: 'null'
+        targetRoom:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintRoomSummary'
+            - type: 'null'
+        originTicketId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        contractId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        handledBy:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintUserSummary'
+            - type: 'null'
+        hasEvidence:
+          type: boolean
+        hasExtraEvidence:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ComplaintDetail:
+      type: object
+      required:
+        - id
+        - subject
+        - reason
+        - description
+        - status
+        - reporter
+        - targetUser
+        - targetRoom
+        - originTicket
+        - contract
+        - evidenceUrl
+        - evidenceRequestMessage
+        - extraEvidenceUrl
+        - evidenceNote
+        - handledBy
+        - resolution
+        - evidenceHistory
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        subject:
+          type: string
+          maxLength: 150
+        reason:
+          type: string
+          maxLength: 60
+        description:
+          type:
+            - string
+            - 'null'
+        status:
+          $ref: '#/components/schemas/ComplaintStatus'
+        reporter:
+          $ref: '#/components/schemas/ComplaintUserSummary'
+        targetUser:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintUserSummary'
+            - type: 'null'
+        targetRoom:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintRoomSummary'
+            - type: 'null'
+        originTicket:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintOriginTicketSummary'
+            - type: 'null'
+        contract:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintContractSummary'
+            - type: 'null'
+        evidenceUrl:
+          type:
+            - string
+            - 'null'
+          format: uri
+        evidenceRequestMessage:
+          type:
+            - string
+            - 'null'
+        extraEvidenceUrl:
+          type:
+            - string
+            - 'null'
+          format: uri
+        evidenceNote:
+          type:
+            - string
+            - 'null'
+        handledBy:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintUserSummary'
+            - type: 'null'
+        resolution:
+          type:
+            - string
+            - 'null'
+        evidenceHistory:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplaintEvidenceHistoryItem'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PaginatedComplaintsResponse:
+      type: object
+      required:
+        - items
+        - total
+        - page
+        - limit
+        - totalPages
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplaintListItem'
+        total:
+          type: integer
+          minimum: 0
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        totalPages:
+          type: integer
+          minimum: 0
+
+    ApiErrorResponse:
+      type: object
+      required:
+        - success
+        - code
+        - message
+        - traceId
+      properties:
+        success:
+          type: boolean
+          enum:
+            - false
+          example: false
+        code:
+          type: string
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          example: "Dữ liệu đầu vào không hợp lệ"
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        traceId:
+          type: string
+          format: uuid
+          example: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+  responses:
+    ValidationError:
+      description: Dữ liệu đầu vào hoặc tham số truy vấn không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "VALIDATION_ERROR"
+            message: "Dữ liệu đầu vào không hợp lệ"
+            errors:
+              complaintId:
+                - "Mã khiếu nại phải là UUID hợp lệ"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f42"
+
+    UploadOrValidationError:
+      description: Dữ liệu đầu vào hoặc file tải lên không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            validationError:
+              summary: Lỗi validate trường dữ liệu
+              value:
+                success: false
+                code: "VALIDATION_ERROR"
+                message: "Dữ liệu đầu vào không hợp lệ"
+                errors:
+                  target:
+                    - "Cần cung cấp ít nhất một đối tượng khiếu nại (originTicketId, contractId, targetRoomId hoặc targetUserId)"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f43"
+            evidenceLimitExceeded:
+              summary: Vượt quá giới hạn 1 ảnh bằng chứng
+              value:
+                success: false
+                code: "EVIDENCE_LIMIT_EXCEEDED"
+                message: "Chỉ được tải lên tối đa 1 ảnh bằng chứng trong mỗi lần gửi"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f44"
+            invalidFileUpload:
+              summary: Tên trường file không hợp lệ
+              value:
+                success: false
+                code: "INVALID_FILE_UPLOAD"
+                message: "Tên trường dữ liệu file không hợp lệ. Yêu cầu tên trường là \"evidence\""
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f45"
+
+    Unauthorized:
+      description: Chưa xác thực (thiếu, sai hoặc hết hạn Bearer JWT Token)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNAUTHORIZED"
+            message: "Cần access token"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f46"
+
+    Forbidden:
+      description: Tài khoản bị khóa hoặc vai trò không được phép thực hiện thao tác này
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            forbiddenRole:
+              value:
+                success: false
+                code: "FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f47"
+            accountLocked:
+              value:
+                success: false
+                code: "ACCOUNT_LOCKED"
+                message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f48"
+
+    ComplaintNotFound:
+      description: Khiếu nại không tồn tại hoặc người gọi không có quyền truy cập (Anti-IDOR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "COMPLAINT_NOT_FOUND"
+            message: "Khiếu nại không tồn tại hoặc bạn không có quyền truy cập"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f49"
+
+    TargetEntityNotFound:
+      description: Đối tượng bị khiếu nại không tồn tại hoặc ngoài phạm vi quyền truy cập (Anti-IDOR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            repairTicketNotFound:
+              value:
+                success: false
+                code: "REPAIR_TICKET_NOT_FOUND"
+                message: "Phiếu sự cố không tồn tại hoặc bạn không có quyền truy cập"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f4a"
+            contractNotFound:
+              value:
+                success: false
+                code: "CONTRACT_NOT_FOUND"
+                message: "Hợp đồng không tồn tại hoặc bạn không có quyền truy cập"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f4b"
+            roomNotFound:
+              value:
+                success: false
+                code: "ROOM_NOT_FOUND"
+                message: "Phòng trọ không tồn tại"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f4c"
+            userNotFound:
+              value:
+                success: false
+                code: "USER_NOT_FOUND"
+                message: "Người dùng không tồn tại"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f4d"
+
+    DuplicateOpenComplaint:
+      description: Đã tồn tại khiếu nại đang mở trùng lặp cho cùng `originTicketId` hoặc `(reporterId, contractId, reason)`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "DUPLICATE_OPEN_COMPLAINT"
+            message: "Đã tồn tại khiếu nại đang mở cho đối tượng này"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f4e"
+
+    ComplaintStatusConflict:
+      description: Trạng thái hiện tại của khiếu nại không cho phép thực hiện thao tác
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            invalidStatus:
+              value:
+                success: false
+                code: "COMPLAINT_INVALID_STATUS"
+                message: "Trạng thái hiện tại của khiếu nại không cho phép thực hiện thao tác này"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f4f"
+            alreadyClosed:
+              value:
+                success: false
+                code: "COMPLAINT_ALREADY_CLOSED"
+                message: "Khiếu nại đã được đóng trước đó"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f50"
+
+    ComplaintBusinessRuleError:
+      description: Vi phạm quy tắc nghiệp vụ khi tạo khiếu nại (chưa đủ 72h, hợp đồng DRAFT, tự khiếu nại chính mình, khiếu nại ADMIN)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            repairEscalationTooEarly:
+              summary: Sự cố chưa quá 72 giờ kể từ lúc tạo
+              value:
+                success: false
+                code: "REPAIR_ESCALATION_TOO_EARLY"
+                message: "Chỉ có thể leo thang khiếu nại khi phiếu sự cố ở trạng thái OPEN quá 72 giờ chưa được tiếp nhận"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f51"
+            repairTicketNotEscalatable:
+              summary: Sự cố đã được tiếp nhận hoặc đã đóng
+              value:
+                success: false
+                code: "REPAIR_TICKET_NOT_ESCALATABLE"
+                message: "Phiếu sự cố không còn ở trạng thái OPEN để leo thang khiếu nại"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f52"
+            invalidContractStatus:
+              summary: Hợp đồng đang ở trạng thái nháp DRAFT
+              value:
+                success: false
+                code: "INVALID_CONTRACT_STATUS"
+                message: "Không thể gửi khiếu nại cho hợp đồng đang ở trạng thái nháp (DRAFT)"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f53"
+            cannotComplaintSelf:
+              summary: Tự khiếu nại chính mình
+              value:
+                success: false
+                code: "CANNOT_COMPLAINT_SELF"
+                message: "Không thể gửi khiếu nại đối với chính tài khoản hoặc phòng trọ của mình"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f54"
+            cannotComplaintAdmin:
+              summary: Khiếu nại tài khoản Admin
+              value:
+                success: false
+                code: "CANNOT_COMPLAINT_ADMIN"
+                message: "Không thể gửi khiếu nại đối với tài khoản quản trị viên"
+                traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f55"
+
+    InvalidEvidenceRecipient:
+      description: Người nhận yêu cầu bổ sung bằng chứng không thuộc hai bên của khiếu nại
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INVALID_EVIDENCE_RECIPIENT"
+            message: "Người nhận yêu cầu bổ sung bằng chứng phải là người gửi hoặc bên bị khiếu nại"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f56"
+
+    FileTooLarge:
+      description: File ảnh bằng chứng vượt quá giới hạn 5MB
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "FILE_TOO_LARGE"
+            message: "Dung lượng file ảnh vượt quá giới hạn tối đa 5MB"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f57"
+
+    UnsupportedMediaType:
+      description: Định dạng file hoặc Content-Type không hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNSUPPORTED_MEDIA_TYPE"
+            message: "Nội dung file không đúng định dạng ảnh hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP)"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f58"
+
+    CloudinaryUploadFailed:
+      description: Tải ảnh bằng chứng lên Cloudinary thất bại
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "CLOUDINARY_UPLOAD_FAILED"
+            message: "Không thể tải ảnh bằng chứng lên hệ thống lưu trữ, vui lòng thử lại"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f59"
+
+    InternalError:
+      description: Lỗi máy chủ nội bộ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INTERNAL_ERROR"
+            message: "Lỗi hệ thống"
+            traceId: "d3b07384-d113-469b-bb9b-b0b3d8705f5a"

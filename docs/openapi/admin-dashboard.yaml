@@ -1,0 +1,819 @@
+openapi: 3.1.0
+info:
+  title: RentMate — Admin Operations Dashboard & Trends API Specification
+  version: 1.0.0
+  description: |
+    Tài liệu đặc tả API chuẩn **OpenAPI 3.1 (Approved — Refine Final 2026-12-06, Q1–Q8 = Option A)** cho phân hệ
+    **Admin Dashboard Tổng quan & Xu hướng Vận hành (`BE-P4-08` / Issue #58 / `UC-38` / `API-16`)**.
+
+    ### 1. Phân quyền & Bảo mật (`requireRole('ADMIN')`)
+    - Cả 2 endpoint chỉ dành riêng cho tài khoản Quản trị viên có `role = 'ADMIN'` và `accountStatus = 'ACTIVE'`.
+    - Người thuê (`TENANT`) và Chủ trọ (`LANDLORD`) truy cập bị chặn với `403 FORBIDDEN`.
+    - Tài khoản bị khóa hoặc chưa kích hoạt (`accountStatus !== 'ACTIVE'`) nhận `403 ACCOUNT_LOCKED`.
+    - Thiếu hoặc JWT Access Token không hợp lệ / hết hạn nhận `401 UNAUTHORIZED`.
+    - Response luôn gắn `Cache-Control: no-store` và `X-Content-Type-Options: nosniff`.
+
+    ### 2. Ranh giới Nghiệp vụ & Privacy-by-Default (`UC-38`, `API-16`)
+    - Dashboard Admin chỉ cung cấp số liệu **vận hành, quy mô cung–cầu phòng, tiến độ duyệt/kích hoạt và an toàn/tranh chấp nền tảng**.
+    - **TUYỆT ĐỐI KHÔNG** chứa bất kỳ chỉ số tài chính/doanh thu nào (giá phòng, doanh thu, số tiền hóa đơn, số tiền cọc VND, chi phí sửa chữa) và **TUYỆT ĐỐI KHÔNG** chứa PII nhạy cảm (`passwordHash`, `email`, `phone`, `idCardNumber`, `dateOfBirth`).
+
+    ### 3. Quy ước Múi giờ & Bộ lọc (Đã chốt Cổng duyệt #1 — Q1–Q8 = Option A)
+    - Mọi ngày `from`, `to` định dạng `YYYY-MM-DD` được quy đổi theo lịch dương Việt Nam **`Asia/Ho_Chi_Minh` (`UTC+7`)**: nửa khoảng `[from 00:00:00+07:00, nextDay(to) 00:00:00+07:00)`.
+    - Khoảng truy vấn hợp lệ tối đa **365 ngày dương lịch** (`from <= to`).
+    - Trên `GET /api/v1/admin/dashboard`: bỏ trống cả `from` và `to` mặc định lấy **30 ngày dương lịch gần nhất (inclusive)** (`to = today(UTC+7)`, `from = to - 29 ngày`); chỉ truyền 1 trong 2 trả `400 VALIDATION_ERROR`.
+    - Trên `GET /api/v1/admin/dashboard/trends`: hỗ trợ preset `period` (`LAST_7_DAYS | LAST_30_DAYS | LAST_6_MONTHS`, mặc định `LAST_30_DAYS`) **hoặc** cặp `from` + `to` tùy chọn (cấm truyền đồng thời cả `period` và `from`/`to` → `400 VALIDATION_ERROR`).
+    - Chuỗi thời gian luôn được lấp đầy giá trị `0` cho mọi mốc ngày/tháng không có phát sinh (không thủng trục biểu đồ).
+    - Bộ lọc `locationKeyword` tìm kiếm không phân biệt hoa thường trên `Property.address` (escape ký tự đại diện `%`, `_`, `\`) và chỉ áp dụng cho các nhóm chỉ số có quan hệ `Property`; các chỉ số cấp toàn nền tảng (`userMetrics`, `pendingLandlordVerifications`, `badDebtUsers`, `userGrowth`) luôn giữ số liệu global (được mô tả minh bạch trong `filterScope`).
+  contact:
+    name: RentMate Engineering Team (SE100 - Nhóm 15)
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:5000
+    description: Máy chủ phát triển cục bộ (Local Development)
+  - url: https://api.rentmate.vn
+    description: Máy chủ chính thức (Production)
+
+tags:
+  - name: Admin Dashboard
+    description: Thống kê tổng quan vận hành, an toàn nền tảng và chuỗi xu hướng dành riêng cho Admin (UC-38 / API-16).
+
+paths:
+  /api/v1/admin/dashboard:
+    get:
+      tags:
+        - Admin Dashboard
+      summary: Lấy các chỉ số tổng quan vận hành & an toàn nền tảng (DASH-01)
+      description: |
+        Trả về 4 nhóm chỉ số vận hành cho Admin (`userMetrics`, `propertyMetrics`, `workflowMetrics`, `safetyMetrics`),
+        kèm `appliedFilters`, `filterScope` và `generatedAt`.
+        - Chỉ số snapshot hiện tại (không lọc `from..to`): `userMetrics` (trừ `newUsersInPeriod`), `propertyMetrics`, `workflowMetrics.pendingLandlordVerifications`, và `safetyMetrics`.
+        - Chỉ số theo kỳ `from..to` (`UTC+7`): `userMetrics.newUsersInPeriod`, `workflowMetrics.newActiveContracts`, `workflowMetrics.confirmedDepositCount`.
+        - Chỉ số chịu tác động `locationKeyword` (`Property.address ILIKE %keyword% ESCAPE '\'`): `propertyMetrics`, `workflowMetrics.newActiveContracts`, `workflowMetrics.confirmedDepositCount`, `safetyMetrics.pendingComplaints` (qua `targetRoom` / `originTicket` / `contract`), và `safetyMetrics.openRepairTickets` (qua `propertyId`, bao gồm cả sự cố khu vực chung `roomId = null`).
+        - Phòng có `isArchived = true` và khu trọ có `Property.status = 'ARCHIVED'` luôn bị loại trừ khỏi `propertyMetrics`.
+        - Tuyệt đối không trả doanh thu, giá phòng, tiền cọc VND hay PII người dùng.
+      operationId: getAdminDashboardOverview
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FromDateQuery'
+        - $ref: '#/components/parameters/ToDateQuery'
+        - $ref: '#/components/parameters/LocationKeywordQuery'
+      responses:
+        '200':
+          description: Lấy số liệu tổng quan Admin Dashboard thành công
+          headers:
+            Cache-Control:
+              description: Ngăn lưu cache số liệu quản trị nội bộ
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDashboardOverviewResponse'
+              examples:
+                defaultOverview:
+                  summary: Tổng quan toàn hệ thống (mặc định 30 ngày gần nhất)
+                  value:
+                    appliedFilters:
+                      from: "2026-11-07"
+                      to: "2026-12-06"
+                      timezone: "Asia/Ho_Chi_Minh"
+                      locationKeyword: null
+                    filterScope:
+                      locationScopedMetrics:
+                        - propertyMetrics
+                        - workflowMetrics.newActiveContracts
+                        - workflowMetrics.confirmedDepositCount
+                        - safetyMetrics.pendingComplaints
+                        - safetyMetrics.openRepairTickets
+                      globalOnlyMetrics:
+                        - userMetrics
+                        - workflowMetrics.pendingLandlordVerifications
+                        - safetyMetrics.badDebtUsers
+                    userMetrics:
+                      totalUsers: 420
+                      activeTenants: 345
+                      approvedLandlords: 58
+                      lockedUsers: 12
+                      newUsersInPeriod: 37
+                    propertyMetrics:
+                      totalProperties: 64
+                      totalRooms: 512
+                      vacantRooms: 88
+                      heldRooms: 14
+                      rentedRooms: 392
+                      maintenanceRooms: 18
+                      adminLockedRooms: 5
+                      occupancyRate: 76.56
+                    workflowMetrics:
+                      pendingLandlordVerifications: 6
+                      newActiveContracts: 41
+                      confirmedDepositCount: 38
+                    safetyMetrics:
+                      pendingComplaints: 4
+                      openRepairTickets: 15
+                      badDebtUsers: 3
+                    generatedAt: "2026-12-06T03:30:00.000Z"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/dashboard/trends:
+    get:
+      tags:
+        - Admin Dashboard
+      summary: Lấy chuỗi dữ liệu biểu đồ xu hướng vận hành & tỷ lệ lấp đầy theo khu vực (DASH-02)
+      description: |
+        Trả về các chuỗi thời gian liền mạch theo lịch Việt Nam (`UTC+7`) không bị khuyết mốc giá trị `0`
+        (`userGrowth`, `contractActivations`, `complaintAndRepairTrends`) cùng thống kê tỷ lệ lấp đầy phòng theo từng khu trọ (`occupancyByArea`).
+        - Hỗ trợ chọn nhanh `period` (`LAST_7_DAYS | LAST_30_DAYS | LAST_6_MONTHS`, mặc định `LAST_30_DAYS`) **hoặc** cặp `from` + `to` (tối đa 365 ngày).
+        - Không được truyền đồng thời `period` và `from`/`to` (`400 VALIDATION_ERROR`).
+        - Độ phân giải (`granularity`): `DAY` (`YYYY-MM-DD`) cho `LAST_7_DAYS`, `LAST_30_DAYS`, và `from..to <= 90 ngày`; `MONTH` (`YYYY-MM`) cho `LAST_6_MONTHS` và `from..to` từ `91..365 ngày`.
+        - `occupancyByArea` trả về tối đa Top 20 khu trọ `ACTIVE` sắp xếp theo `occupancyRate DESC, totalRooms DESC, propertyName ASC, propertyId ASC`, kèm `totalMatchedProperties` (không kèm giá tiền hay doanh thu).
+      operationId: getAdminDashboardTrends
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: period
+          in: query
+          required: false
+          description: |
+            Khung thời gian dựng sẵn theo múi giờ Việt Nam (`UTC+7`). Mặc định là `LAST_30_DAYS` khi không truyền cả `period` lẫn `from`/`to`.
+            Không được truyền đồng thời cùng `from` hoặc `to` (`400 VALIDATION_ERROR`).
+          schema:
+            $ref: '#/components/schemas/DashboardTrendPeriod'
+          example: LAST_30_DAYS
+        - $ref: '#/components/parameters/FromDateQuery'
+        - $ref: '#/components/parameters/ToDateQuery'
+        - $ref: '#/components/parameters/LocationKeywordQuery'
+      responses:
+        '200':
+          description: Lấy dữ liệu biểu đồ xu hướng và tỷ lệ lấp đầy theo khu vực thành công
+          headers:
+            Cache-Control:
+              description: Ngăn lưu cache số liệu quản trị nội bộ
+              schema:
+                type: string
+                enum:
+                  - no-store
+            X-Content-Type-Options:
+              description: Ngăn MIME sniffing trên trình duyệt
+              schema:
+                type: string
+                enum:
+                  - nosniff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDashboardTrendsResponse'
+              examples:
+                last7DaysFiltered:
+                  summary: Xu hướng 7 ngày gần nhất lọc theo khu vực Thủ Đức
+                  value:
+                    appliedFilters:
+                      period: "LAST_7_DAYS"
+                      from: "2026-11-30"
+                      to: "2026-12-06"
+                      granularity: "DAY"
+                      timezone: "Asia/Ho_Chi_Minh"
+                      locationKeyword: "Thủ Đức"
+                    filterScope:
+                      locationScopedMetrics:
+                        - contractActivations
+                        - complaintAndRepairTrends
+                        - occupancyByArea
+                      globalOnlyMetrics:
+                        - userGrowth
+                    userGrowth:
+                      - label: "2026-11-30"
+                        count: 2
+                      - label: "2026-12-01"
+                        count: 0
+                      - label: "2026-12-02"
+                        count: 4
+                      - label: "2026-12-03"
+                        count: 1
+                      - label: "2026-12-04"
+                        count: 0
+                      - label: "2026-12-05"
+                        count: 3
+                      - label: "2026-12-06"
+                        count: 1
+                    contractActivations:
+                      - label: "2026-11-30"
+                        count: 1
+                      - label: "2026-12-01"
+                        count: 0
+                      - label: "2026-12-02"
+                        count: 2
+                      - label: "2026-12-03"
+                        count: 0
+                      - label: "2026-12-04"
+                        count: 1
+                      - label: "2026-12-05"
+                        count: 0
+                      - label: "2026-12-06"
+                        count: 1
+                    complaintAndRepairTrends:
+                      - label: "2026-11-30"
+                        complaintsCount: 0
+                        repairTicketsCount: 2
+                      - label: "2026-12-01"
+                        complaintsCount: 1
+                        repairTicketsCount: 0
+                      - label: "2026-12-02"
+                        complaintsCount: 0
+                        repairTicketsCount: 1
+                      - label: "2026-12-03"
+                        complaintsCount: 0
+                        repairTicketsCount: 0
+                      - label: "2026-12-04"
+                        complaintsCount: 1
+                        repairTicketsCount: 3
+                      - label: "2026-12-05"
+                        complaintsCount: 0
+                        repairTicketsCount: 0
+                      - label: "2026-12-06"
+                        complaintsCount: 0
+                        repairTicketsCount: 1
+                    totalMatchedProperties: 2
+                    occupancyByArea:
+                      - propertyId: "33333333-4444-4555-8666-777777777777"
+                        propertyName: "Nhà trọ Hoa Mai"
+                        address: "123 Đường D1, Phường Linh Trung, TP. Thủ Đức, TP.HCM"
+                        totalRooms: 20
+                        rentedRooms: 18
+                        vacantRooms: 1
+                        heldRooms: 1
+                        maintenanceRooms: 0
+                        adminLockedRooms: 0
+                        occupancyRate: 90
+                      - propertyId: "44444444-5555-4666-8777-888888888888"
+                        propertyName: "Khu trọ Sinh Viên Làng Đại Học"
+                        address: "45 Đường Võ Văn Ngân, TP. Thủ Đức, TP.HCM"
+                        totalRooms: 16
+                        rentedRooms: 12
+                        vacantRooms: 3
+                        heldRooms: 0
+                        maintenanceRooms: 1
+                        adminLockedRooms: 1
+                        occupancyRate: 75
+                    generatedAt: "2026-12-06T03:30:00.000Z"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "JWT Access Token cấp từ API Login/Refresh gửi qua header `Authorization: Bearer <token>`."
+
+  parameters:
+    FromDateQuery:
+      name: from
+      in: query
+      required: false
+      description: |
+        Ngày bắt đầu kỳ thống kê theo lịch Việt Nam (`UTC+7`), định dạng `YYYY-MM-DD` (tính từ `00:00:00+07:00`).
+        Bắt buộc đi kèm `to` nếu được truyền; phải thỏa `from <= to` và khoảng `from..to` tối đa 365 ngày dương lịch.
+        Truyền rỗng (`?from=`) sẽ trả `400 VALIDATION_ERROR`.
+      schema:
+        type: string
+        format: date
+        pattern: '^\d{4}-\d{2}-\d{2}$'
+      example: "2026-11-07"
+
+    ToDateQuery:
+      name: to
+      in: query
+      required: false
+      description: |
+        Ngày kết thúc kỳ thống kê theo lịch Việt Nam (`UTC+7`), định dạng `YYYY-MM-DD` (tính trọn đến `< nextDay(to) 00:00:00+07:00`).
+        Bắt buộc đi kèm `from` nếu được truyền; phải thỏa `from <= to` và khoảng `from..to` tối đa 365 ngày dương lịch.
+        Truyền rỗng (`?to=`) sẽ trả `400 VALIDATION_ERROR`.
+      schema:
+        type: string
+        format: date
+        pattern: '^\d{4}-\d{2}-\d{2}$'
+      example: "2026-12-06"
+
+    LocationKeywordQuery:
+      name: locationKeyword
+      in: query
+      required: false
+      description: |
+        Từ khóa khu vực tìm kiếm `contains` không phân biệt hoa thường trên `Property.address` (tối đa 100 ký tự sau khi trim, tự động escape ký tự đặc biệt `%`, `_`, `\`).
+        Truyền rỗng hoặc chỉ gồm khoảng trắng (`?locationKeyword=`) sẽ trả `400 VALIDATION_ERROR`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+        pattern: '[\s\S]*\S[\s\S]*'
+      example: "Thủ Đức"
+
+  schemas:
+    DashboardTrendPeriod:
+      type: string
+      enum:
+        - LAST_7_DAYS
+        - LAST_30_DAYS
+        - LAST_6_MONTHS
+      description: Khung thời gian dựng sẵn cho biểu đồ xu hướng Admin Dashboard.
+
+    DashboardTrendGranularity:
+      type: string
+      enum:
+        - DAY
+        - MONTH
+      description: Độ phân giải trục thời gian (`DAY` → `YYYY-MM-DD`, `MONTH` → `YYYY-MM`).
+
+    DashboardFilterScope:
+      type: object
+      additionalProperties: false
+      required:
+        - locationScopedMetrics
+        - globalOnlyMetrics
+      description: Khai báo minh bạch nhóm chỉ số nào chịu tác động bởi `locationKeyword` và nhóm nào luôn giữ số liệu toàn hệ thống.
+      properties:
+        locationScopedMetrics:
+          type: array
+          items:
+            type: string
+        globalOnlyMetrics:
+          type: array
+          items:
+            type: string
+
+    AdminDashboardOverviewFilters:
+      type: object
+      additionalProperties: false
+      required:
+        - from
+        - to
+        - timezone
+        - locationKeyword
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        timezone:
+          type: string
+          const: "Asia/Ho_Chi_Minh"
+        locationKeyword:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+
+    AdminDashboardTrendsFilters:
+      type: object
+      additionalProperties: false
+      required:
+        - period
+        - from
+        - to
+        - granularity
+        - timezone
+        - locationKeyword
+      properties:
+        period:
+          oneOf:
+            - $ref: '#/components/schemas/DashboardTrendPeriod'
+            - type: 'null'
+          description: Preset `period` đã áp dụng, hoặc `null` nếu truy vấn bằng cặp `from`/`to` tùy chọn.
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        granularity:
+          $ref: '#/components/schemas/DashboardTrendGranularity'
+        timezone:
+          type: string
+          const: "Asia/Ho_Chi_Minh"
+        locationKeyword:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+
+    DashboardUserMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - totalUsers
+        - activeTenants
+        - approvedLandlords
+        - lockedUsers
+        - newUsersInPeriod
+      description: Chỉ số tài khoản toàn hệ thống (không bị lọc bởi `locationKeyword`).
+      properties:
+        totalUsers:
+          type: integer
+          minimum: 0
+          description: Tổng số tài khoản trong bảng `users` (mọi vai trò và trạng thái).
+        activeTenants:
+          type: integer
+          minimum: 0
+          description: Số Người thuê (`role = 'TENANT'`) đang hoạt động (`accountStatus = 'ACTIVE'`).
+        approvedLandlords:
+          type: integer
+          minimum: 0
+          description: Số Chủ trọ đã được duyệt (`role = 'LANDLORD'`) đang hoạt động (`accountStatus = 'ACTIVE'`).
+        lockedUsers:
+          type: integer
+          minimum: 0
+          description: Số tài khoản đang bị khóa (`accountStatus = 'LOCKED'`).
+        newUsersInPeriod:
+          type: integer
+          minimum: 0
+          description: Số tài khoản người dùng nền tảng (`TENANT` + `LANDLORD`, loại trừ `ADMIN`) đăng ký mới trong kỳ `from..to` (`UTC+7`).
+
+    DashboardPropertyMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - totalProperties
+        - totalRooms
+        - vacantRooms
+        - heldRooms
+        - rentedRooms
+        - maintenanceRooms
+        - adminLockedRooms
+        - occupancyRate
+      description: Chỉ số quy mô khu trọ và trạng thái phòng hiện tại (lọc theo `locationKeyword` nếu có, loại trừ khu trọ `ARCHIVED` và phòng `isArchived = true`; không kèm giá tiền).
+      properties:
+        totalProperties:
+          type: integer
+          minimum: 0
+          description: Tổng số khu trọ đang hoạt động (`Property.status = 'ACTIVE'`).
+        totalRooms:
+          type: integer
+          minimum: 0
+          description: Tổng số phòng hợp lệ (`isArchived = false` thuộc khu trọ `ACTIVE`). Luôn bằng `vacantRooms + heldRooms + rentedRooms + maintenanceRooms`.
+        vacantRooms:
+          type: integer
+          minimum: 0
+          description: Số phòng đang trống (`occupancyStatus = 'VACANT'`).
+        heldRooms:
+          type: integer
+          minimum: 0
+          description: Số phòng đang giữ chỗ (`occupancyStatus = 'HELD'`).
+        rentedRooms:
+          type: integer
+          minimum: 0
+          description: Số phòng đang cho thuê (`occupancyStatus = 'RENTED'`).
+        maintenanceRooms:
+          type: integer
+          minimum: 0
+          description: Số phòng đang bảo trì (`occupancyStatus = 'MAINTENANCE'`).
+        adminLockedRooms:
+          type: integer
+          minimum: 0
+          description: Số phòng đang bị Admin khóa kiểm duyệt (`adminLocked = true`, đếm độc lập với `occupancyStatus`).
+        occupancyRate:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Tỷ lệ lấp đầy phòng theo phần trăm `0..100`, làm tròn 2 chữ số thập phân (`(rentedRooms / totalRooms) * 100`; trả `0` khi `totalRooms = 0`).
+
+    DashboardWorkflowMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - pendingLandlordVerifications
+        - newActiveContracts
+        - confirmedDepositCount
+      description: Chỉ số luồng duyệt hồ sơ, kích hoạt hợp đồng và xác nhận cọc (chỉ đếm số lượng, tuyệt đối không trả số tiền VND).
+      properties:
+        pendingLandlordVerifications:
+          type: integer
+          minimum: 0
+          description: Tổng số hồ sơ đăng ký Chủ trọ (`LandlordApplication`) đang chờ duyệt hiện tại (`status = 'PENDING'`, snapshot toàn hệ thống).
+        newActiveContracts:
+          type: integer
+          minimum: 0
+          description: Số hợp đồng được kích hoạt (`activatedAt` trong kỳ `from..to`, gồm cả hợp đồng gia hạn mới; lọc theo `locationKeyword` nếu có).
+        confirmedDepositCount:
+          type: integer
+          minimum: 0
+          description: Số lượng biên nhận cọc được xác nhận thành công (`DepositReceipt.status = 'CONFIRMED'` và `confirmedAt` trong kỳ `from..to`; lọc theo `locationKeyword` nếu có; không trả số tiền VND).
+
+    DashboardSafetyMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - pendingComplaints
+        - openRepairTickets
+        - badDebtUsers
+      description: Chỉ số an toàn và rủi ro đang tồn đọng hiện tại (snapshot, không bị cắt bởi `from..to`).
+      properties:
+        pendingComplaints:
+          type: integer
+          minimum: 0
+          description: Số khiếu nại đang mở (`SUBMITTED | INVESTIGATING | NEED_MORE_INFO`; lọc theo `locationKeyword` qua `targetRoom` / `originTicket` / `contract` nếu có).
+        openRepairTickets:
+          type: integer
+          minimum: 0
+          description: Số phiếu sự cố/sửa chữa chưa đóng (`OPEN | IN_PROGRESS | AWAITING_CONFIRMATION`; lọc theo `locationKeyword` qua `property.address` bao gồm cả sự cố khu vực chung `roomId = null`).
+        badDebtUsers:
+          type: integer
+          minimum: 0
+          description: Số tài khoản bị gắn cờ nợ xấu (`User.hasBadDebt = true`, toàn hệ thống).
+
+    AdminDashboardOverviewResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - appliedFilters
+        - filterScope
+        - userMetrics
+        - propertyMetrics
+        - workflowMetrics
+        - safetyMetrics
+        - generatedAt
+      properties:
+        appliedFilters:
+          $ref: '#/components/schemas/AdminDashboardOverviewFilters'
+        filterScope:
+          $ref: '#/components/schemas/DashboardFilterScope'
+        userMetrics:
+          $ref: '#/components/schemas/DashboardUserMetrics'
+        propertyMetrics:
+          $ref: '#/components/schemas/DashboardPropertyMetrics'
+        workflowMetrics:
+          $ref: '#/components/schemas/DashboardWorkflowMetrics'
+        safetyMetrics:
+          $ref: '#/components/schemas/DashboardSafetyMetrics'
+        generatedAt:
+          type: string
+          format: date-time
+          description: Thời điểm máy chủ tổng hợp số liệu (ISO-8601 UTC).
+
+    TrendCountPoint:
+      type: object
+      additionalProperties: false
+      required:
+        - label
+        - count
+      properties:
+        label:
+          type: string
+          description: Mốc thời gian `YYYY-MM-DD` (khi `granularity = DAY`) hoặc `YYYY-MM` (khi `granularity = MONTH`).
+        count:
+          type: integer
+          minimum: 0
+
+    ComplaintAndRepairTrendPoint:
+      type: object
+      additionalProperties: false
+      required:
+        - label
+        - complaintsCount
+        - repairTicketsCount
+      properties:
+        label:
+          type: string
+          description: Mốc thời gian `YYYY-MM-DD` (khi `granularity = DAY`) hoặc `YYYY-MM` (khi `granularity = MONTH`).
+        complaintsCount:
+          type: integer
+          minimum: 0
+          description: Số khiếu nại phát sinh (`Complaint.createdAt`) trong mốc thời gian.
+        repairTicketsCount:
+          type: integer
+          minimum: 0
+          description: Số phiếu sự cố/sửa chữa phát sinh (`RepairTicket.createdAt`) trong mốc thời gian.
+
+    OccupancyByAreaItem:
+      type: object
+      additionalProperties: false
+      required:
+        - propertyId
+        - propertyName
+        - address
+        - totalRooms
+        - rentedRooms
+        - vacantRooms
+        - heldRooms
+        - maintenanceRooms
+        - adminLockedRooms
+        - occupancyRate
+      description: Thống kê lấp đầy phòng theo từng khu trọ `ACTIVE` (không chứa giá tiền hay PII chủ trọ).
+      properties:
+        propertyId:
+          type: string
+          format: uuid
+        propertyName:
+          type: string
+          maxLength: 200
+        address:
+          type: string
+        totalRooms:
+          type: integer
+          minimum: 0
+        rentedRooms:
+          type: integer
+          minimum: 0
+        vacantRooms:
+          type: integer
+          minimum: 0
+        heldRooms:
+          type: integer
+          minimum: 0
+        maintenanceRooms:
+          type: integer
+          minimum: 0
+        adminLockedRooms:
+          type: integer
+          minimum: 0
+        occupancyRate:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Tỷ lệ lấp đầy phòng của khu trọ theo phần trăm `0..100` làm tròn 2 chữ số thập phân (`0` khi `totalRooms = 0`).
+
+    AdminDashboardTrendsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - appliedFilters
+        - filterScope
+        - userGrowth
+        - contractActivations
+        - complaintAndRepairTrends
+        - totalMatchedProperties
+        - occupancyByArea
+        - generatedAt
+      properties:
+        appliedFilters:
+          $ref: '#/components/schemas/AdminDashboardTrendsFilters'
+        filterScope:
+          $ref: '#/components/schemas/DashboardFilterScope'
+        userGrowth:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrendCountPoint'
+          description: Chuỗi số tài khoản mới (`TENANT` + `LANDLORD`) theo từng mốc thời gian (toàn hệ thống).
+        contractActivations:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrendCountPoint'
+          description: Chuỗi số hợp đồng được kích hoạt (`activatedAt`) theo từng mốc thời gian (lọc theo `locationKeyword` nếu có).
+        complaintAndRepairTrends:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplaintAndRepairTrendPoint'
+          description: Chuỗi số khiếu nại và sự cố mới phát sinh theo từng mốc thời gian (lọc theo `locationKeyword` nếu có).
+        totalMatchedProperties:
+          type: integer
+          minimum: 0
+          description: Tổng số khu trọ `ACTIVE` khớp `locationKeyword` (trước khi cắt Top 20 trong `occupancyByArea`).
+        occupancyByArea:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/OccupancyByAreaItem'
+          description: Danh sách Top 20 khu trọ `ACTIVE` theo `occupancyRate DESC, totalRooms DESC, propertyName ASC, propertyId ASC`.
+        generatedAt:
+          type: string
+          format: date-time
+          description: Thời điểm máy chủ tổng hợp số liệu (ISO-8601 UTC).
+
+    ApiErrorResponse:
+      type: object
+      required:
+        - success
+        - code
+        - message
+        - traceId
+      properties:
+        success:
+          type: boolean
+          const: false
+        code:
+          type: string
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          example: "Dữ liệu đầu vào không hợp lệ"
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        traceId:
+          type: string
+          format: uuid
+
+  responses:
+    ValidationError:
+      description: Tham số query không hợp lệ (`from > to`, vượt 365 ngày, truyền thiếu 1 đầu mút, xung đột `period` với `from`/`to`, ngày không tồn tại hoặc tham số thừa)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            invalidDateRange:
+              summary: Ngày bắt đầu lớn hơn ngày kết thúc
+              value:
+                success: false
+                code: "VALIDATION_ERROR"
+                message: "Dữ liệu đầu vào không hợp lệ"
+                errors:
+                  from:
+                    - "Ngày bắt đầu (from) không được lớn hơn ngày kết thúc (to)"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789abc"
+            rangeExceeds365Days:
+              summary: Khoảng thời gian vượt quá 365 ngày
+              value:
+                success: false
+                code: "VALIDATION_ERROR"
+                message: "Dữ liệu đầu vào không hợp lệ"
+                errors:
+                  to:
+                    - "Khoảng thời gian thống kê tối đa 365 ngày"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789abd"
+            conflictingPeriodAndRange:
+              summary: Truyền đồng thời period và from/to trên /trends
+              value:
+                success: false
+                code: "VALIDATION_ERROR"
+                message: "Dữ liệu đầu vào không hợp lệ"
+                errors:
+                  period:
+                    - "Không thể truyền đồng thời period và from/to"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789abe"
+
+    Unauthorized:
+      description: Thiếu hoặc JWT Access Token không hợp lệ / hết hạn
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "UNAUTHORIZED"
+            message: "Cần access token"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789abf"
+
+    ForbiddenOrLocked:
+      description: Không có quyền ADMIN (`403 FORBIDDEN`) hoặc tài khoản đã bị khóa/chưa kích hoạt (`403 ACCOUNT_LOCKED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            forbiddenRole:
+              summary: Tài khoản TENANT hoặc LANDLORD gọi endpoint Admin
+              value:
+                success: false
+                code: "FORBIDDEN"
+                message: "Bạn không có quyền thực hiện thao tác này"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac0"
+            accountLocked:
+              summary: Tài khoản không ở trạng thái ACTIVE
+              value:
+                success: false
+                code: "ACCOUNT_LOCKED"
+                message: "Tài khoản đã bị khóa hoặc chưa kích hoạt"
+                traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac1"
+
+    InternalError:
+      description: Lỗi hệ thống không mong đợi
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          example:
+            success: false
+            code: "INTERNAL_ERROR"
+            message: "Lỗi hệ thống"
+            traceId: "9f3c7e20-6f29-4a12-9b11-123456789ac2"

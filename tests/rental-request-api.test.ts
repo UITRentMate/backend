@@ -61,7 +61,7 @@ test('POST without authentication returns 401 UNAUTHORIZED', async () => {
     const response = await fetch(`${baseUrl}/api/v1/rental-requests`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, desiredMoveInDate: '2026-12-01' }),
+      body: JSON.stringify({ roomId, desiredMoveInDate: '2099-12-01' }),
     });
     const body = await response.json() as Record<string, unknown>;
     assert.equal(response.status, 401);
@@ -71,8 +71,11 @@ test('POST without authentication returns 401 UNAUTHORIZED', async () => {
 
 test('POST creates a PENDING request for an authenticated tenant', async () => {
   stub(prisma.user, 'findUnique', async () => tenant);
+  stub(prisma.contract, 'findMany', async () => []);
   stub(prisma, '$transaction', async (work: (tx: any) => Promise<unknown>) => work({
-    room: { findFirst: async ({ where }: any) => where.id === roomId ? { id: roomId } : null },
+    $queryRaw: async () => [],
+    room: { findFirst: async ({ where }: any) => where.id === roomId ? { id: roomId, roomCode: 'A1', property: { landlordId: landlord.id, name: 'Nhà trọ' } } : null },
+    notification: { create: async () => ({}) },
     rentalRequest: {
       findFirst: async () => null,
       create: async ({ data }: any) => ({
@@ -94,24 +97,25 @@ test('POST creates a PENDING request for an authenticated tenant', async () => {
     const response = await fetch(`${baseUrl}/api/v1/rental-requests`, {
       method: 'POST',
       headers: { ...auth(tenant.id), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, desiredMoveInDate: '2026-12-01', durationMonths: 12 }),
+      body: JSON.stringify({ roomId, desiredMoveInDate: '2099-12-01', durationMonths: 12 }),
     });
     const body = await response.json() as Record<string, unknown>;
     assert.equal(response.status, 201);
     assert.equal(body.status, 'PENDING');
-    assert.equal(body.desiredMoveInDate, '2026-12-01');
+    assert.equal(body.desiredMoveInDate, '2099-12-01');
   });
 });
 
 test('POST maps a concurrent duplicate insert to 409 DUPLICATE_RENTAL_REQUEST', async () => {
   stub(prisma.user, 'findUnique', async () => tenant);
+  stub(prisma.contract, 'findMany', async () => []);
   stub(prisma, '$transaction', async () => { throw { code: 'P2002' }; });
 
   await withApi(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/v1/rental-requests`, {
       method: 'POST',
       headers: { ...auth(tenant.id), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, desiredMoveInDate: '2026-12-01' }),
+      body: JSON.stringify({ roomId, desiredMoveInDate: '2099-12-01' }),
     });
     const body = await response.json() as Record<string, unknown>;
     assert.equal(response.status, 409);
@@ -137,7 +141,9 @@ test('GET detail returns scoped 404 for a request owned by another tenant', asyn
 
 test('PATCH reject returns 409 when the request is no longer PENDING', async () => {
   stub(prisma.user, 'findUnique', async () => landlord);
-  stub(prisma.rentalRequest, 'updateMany', async () => ({ count: 0 }));
+  stub(prisma, '$transaction', async (work: any) =>
+    work({ rentalRequest: { updateManyAndReturn: async () => [] } }),
+  );
   stub(prisma.rentalRequest, 'findFirst', async ({ where }: any) => {
     assert.equal(where.id, requestId);
     assert.equal(where.room.property.landlordId, landlord.id);

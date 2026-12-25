@@ -148,7 +148,8 @@ export class PropertyService {
       (room: any) =>
         room.occupancyStatus === 'VACANT' &&
         room.visibilityStatus === 'VISIBLE' &&
-        !room.isArchived,
+        !room.isArchived &&
+        !room.adminLocked,
     );
 
     if (publicRooms.length === 0) {

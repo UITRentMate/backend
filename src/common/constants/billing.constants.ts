@@ -1,0 +1,81 @@
+/**
+ * Hằng số và kiểu dữ liệu chuẩn cho phân hệ Hóa đơn, Chỉ số điện nước, Chứng từ thanh toán & Phạt quá hạn.
+ */
+
+export const INVOICE_TYPE = {
+  MONTHLY: 'MONTHLY',
+  ADJUSTMENT: 'ADJUSTMENT',
+  LIQUIDATION: 'LIQUIDATION',
+} as const;
+
+export type InvoiceType = (typeof INVOICE_TYPE)[keyof typeof INVOICE_TYPE];
+
+export const INVOICE_STATUS = {
+  DRAFT: 'DRAFT',
+  ISSUED: 'ISSUED',
+  PARTIALLY_PAID: 'PARTIALLY_PAID',
+  PAID: 'PAID',
+  OVERDUE: 'OVERDUE',
+  CANCELLED: 'CANCELLED',
+} as const;
+
+export type InvoiceStatus = (typeof INVOICE_STATUS)[keyof typeof INVOICE_STATUS];
+
+export const OPEN_DEBT_INVOICE_STATUSES: readonly InvoiceStatus[] = [
+  INVOICE_STATUS.ISSUED,
+  INVOICE_STATUS.PARTIALLY_PAID,
+  INVOICE_STATUS.OVERDUE,
+] as const;
+
+export const INVOICE_ITEM_TYPE = {
+  RENT: 'RENT',
+  PRORATED_RENT: 'PRORATED_RENT',
+  ELECTRICITY: 'ELECTRICITY',
+  WATER: 'WATER',
+  WATER_ESTIMATED: 'WATER_ESTIMATED',
+  SERVICE_FEE: 'SERVICE_FEE',
+  REPAIR: 'REPAIR',
+  OLD_DEBT: 'OLD_DEBT',
+  DAMAGE: 'DAMAGE',
+  PENALTY: 'PENALTY',
+  ADJUSTMENT: 'ADJUSTMENT',
+  OTHER: 'OTHER',
+} as const;
+
+export type InvoiceItemType = (typeof INVOICE_ITEM_TYPE)[keyof typeof INVOICE_ITEM_TYPE];
+
+export const METER_TYPE = {
+  ELECTRICITY: 'ELECTRICITY',
+  WATER: 'WATER',
+} as const;
+
+export type MeterType = (typeof METER_TYPE)[keyof typeof METER_TYPE];
+
+export const PAYMENT_PROOF_STATUS = {
+  PENDING: 'PENDING',
+  CONFIRMED: 'CONFIRMED',
+  REJECTED: 'REJECTED',
+} as const;
+
+export type PaymentProofStatus =
+  (typeof PAYMENT_PROOF_STATUS)[keyof typeof PAYMENT_PROOF_STATUS];
+
+export const BILLING_RULES = {
+  ESTIMATED_WATER_M3: 5,
+  DAILY_LATE_FEE_VND: 50_000,
+  BAD_DEBT_OVERDUE_DAYS: 5,
+  DEFAULT_INVOICE_DUE_DAYS: 7,
+} as const;
+
+export const BILLING_NOTIFICATION_EVENT_TYPE = {
+  METER_READING_RECORDED: 'METER_READING_RECORDED',
+  INVOICE_ISSUED: 'INVOICE_ISSUED',
+  INVOICE_CANCELLED: 'INVOICE_CANCELLED',
+  INVOICE_OVERDUE: 'INVOICE_OVERDUE',
+  PAYMENT_PROOF_SUBMITTED: 'PAYMENT_PROOF_SUBMITTED',
+  PAYMENT_CONFIRMED: 'PAYMENT_CONFIRMED',
+  PAYMENT_REJECTED: 'PAYMENT_REJECTED',
+} as const;
+
+export type BillingNotificationEventType =
+  (typeof BILLING_NOTIFICATION_EVENT_TYPE)[keyof typeof BILLING_NOTIFICATION_EVENT_TYPE];
