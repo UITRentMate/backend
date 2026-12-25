@@ -5,6 +5,7 @@ import { errorHandler } from './common/middleware/error-handler';
 import { adminRouter } from './modules/admin/admin.routes';
 import { adminDashboardRouter } from './modules/admin-dashboard/admin-dashboard.routes';
 import { aiRouter } from './modules/ai/ai.routes';
+import { amenityRouter } from './modules/amenities/amenity.routes';
 import { authRoutes } from './modules/auth/auth.routes';
 import { complaintRouter } from './modules/complaints/complaint.routes';
 import { contractRouter } from './modules/contracts/contract.routes';
@@ -71,6 +72,7 @@ app.get('/health', (_req: Request, res: Response) => {
 });
 
 // Phân hệ Room Discovery (SEARCH-01 & SEARCH-02)
+app.use(amenityRouter);
 app.use(roomRouter);
 
 // Phân hệ Quản lý & Chi tiết Khu trọ (BE-P2-01)

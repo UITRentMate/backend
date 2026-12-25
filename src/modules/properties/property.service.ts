@@ -244,6 +244,41 @@ export class PropertyService {
   }
 
   /**
+   * Khôi phục khu trọ đã lưu trữ (ARCHIVED -> ACTIVE)
+   */
+  public static async unarchiveProperty(
+    landlordId: string,
+    propertyId: string,
+  ): Promise<void> {
+    const existing = await PropertyRepository.findPropertyStatusById(propertyId);
+
+    if (!existing || existing.landlordId !== landlordId) {
+      throw new ApiError(
+        404,
+        'PROPERTY_NOT_FOUND',
+        'Khu trọ không tồn tại hoặc bạn không có quyền truy cập',
+      );
+    }
+
+    if (existing.status !== 'ARCHIVED') {
+      throw new ApiError(
+        409,
+        'CONFLICT',
+        'Chỉ có thể khôi phục khu trọ đang ở trạng thái lưu trữ',
+      );
+    }
+
+    const updated = await PropertyRepository.unarchiveProperty(propertyId, landlordId);
+    if (updated.count === 0) {
+      throw new ApiError(
+        409,
+        'CONFLICT',
+        'Chỉ có thể khôi phục khu trọ đang ở trạng thái lưu trữ',
+      );
+    }
+  }
+
+  /**
    * Tải ảnh bìa khu trọ lên Cloudinary và cập nhật URL vào database
    * Có cơ chế Anti-Enumeration (404), dọn dẹp ảnh cũ, và rollback bù trừ nếu DB lỗi
    */
