@@ -43,8 +43,8 @@ describe('Phase 5 AI Env Configuration (BE-P5-00)', () => {
     const config = getAiConfig({});
     assert.deepEqual(config, {
       apiKey: '',
-      model: 'gemini-2.5-flash',
-      timeoutMs: 8000,
+      model: 'gemini-3.5-flash-lite',
+      timeoutMs: 12000,
     });
   });
 
@@ -62,9 +62,9 @@ describe('Phase 5 AI Env Configuration (BE-P5-00)', () => {
       },
     );
 
-    assert.equal(getAiConfig({ AI_TIMEOUT_MS: 'not-a-number' }).timeoutMs, 8000);
-    assert.equal(getAiConfig({ AI_TIMEOUT_MS: '-100' }).timeoutMs, 8000);
-    assert.equal(getAiConfig({ AI_TIMEOUT_MS: '0' }).timeoutMs, 8000);
+    assert.equal(getAiConfig({ AI_TIMEOUT_MS: 'not-a-number' }).timeoutMs, 12000);
+    assert.equal(getAiConfig({ AI_TIMEOUT_MS: '-100' }).timeoutMs, 12000);
+    assert.equal(getAiConfig({ AI_TIMEOUT_MS: '0' }).timeoutMs, 12000);
   });
 });
 
@@ -131,14 +131,14 @@ describe('Phase 5 Domain Constants (Kiểu B) & PostgreSQL VARCHAR compatibility
       'notification:new',
     ]);
 
-    assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash');
+    assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
     assert.equal(AI_DEGRADED_STATUS, 'DEGRADED');
     assert.deepEqual(AI_LIMITS, {
       MAX_QUESTION_LENGTH: 500,
       MAX_HISTORY_MESSAGES: 6,
       MAX_SEARCH_QUERY_LENGTH: 300,
       MAX_CONTEXT_RECORDS: 15,
-      DEFAULT_TIMEOUT_MS: 8000,
+      DEFAULT_TIMEOUT_MS: 12000,
     });
   });
 

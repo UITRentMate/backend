@@ -9,6 +9,7 @@ import {
   conversationRoom,
   emitToRooms,
   forceLeaveConversationRoom,
+  forceUserLeaveConversationRoom,
   onSocketServerClose,
   registerSocketHandlers,
   userRoom,
@@ -35,13 +36,22 @@ export function wireConversationRealtimeHooks(
       });
     },
     onMessagesRead: (payload) => {
-      const rooms = [conversationRoom(payload.conversationId), userRoom(payload.userId)];
+      const rooms = [
+        conversationRoom(payload.conversationId),
+        userRoom(payload.userId),
+        ...payload.participantIds.map(userRoom),
+      ];
       emitToRooms(rooms, SOCKET_EVENTS.MESSAGES_READ, payload);
     },
     onConversationUpdated: (payload) => {
       emitToRooms(payload.participantIds.map(userRoom), SOCKET_EVENTS.CONVERSATION_UPDATED, payload);
     },
     onConversationDeleted: (payload) => {
+      if (payload.removedUserId) {
+        forceUserLeaveConversationRoom(payload.conversationId, payload.removedUserId);
+        emitToRooms([userRoom(payload.removedUserId)], SOCKET_EVENTS.CONVERSATION_DELETED, payload);
+        return;
+      }
       forceLeaveConversationRoom(payload.conversationId);
       emitToRooms(payload.participantIds.map(userRoom), SOCKET_EVENTS.CONVERSATION_DELETED, payload);
     },

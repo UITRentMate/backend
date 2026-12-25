@@ -673,6 +673,21 @@ export function forceLeaveConversationRoom(conversationId: string): void {
 }
 
 /**
+ * Đẩy socket của một user cụ thể ra khỏi phòng hội thoại (khi xóa 1 chiều hoặc rời/bị gỡ khỏi nhóm).
+ */
+export function forceUserLeaveConversationRoom(conversationId: string, userId: string): void {
+  if (io === null || !conversationId || !userId) {
+    return;
+  }
+
+  try {
+    io.in(userRoom(userId)).socketsLeave(conversationRoom(conversationId));
+  } catch (error) {
+    console.warn('[socket] forceUserLeaveConversationRoom failed:', error);
+  }
+}
+
+/**
  * Ngắt toàn bộ kết nối socket của một người dùng (ví dụ khi tài khoản bị LOCKED).
  */
 export function disconnectUserSockets(userId: string): void {

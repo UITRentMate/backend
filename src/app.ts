@@ -44,6 +44,7 @@ app.use((req, res, next) => {
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Expose-Headers', 'Retry-After');
 
       if (req.header('Access-Control-Request-Private-Network') === 'true') {
         res.setHeader('Access-Control-Allow-Private-Network', 'true');

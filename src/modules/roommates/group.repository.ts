@@ -16,6 +16,7 @@ import {
   createNotificationsBatch,
   type CreateNotificationInput,
 } from '../../common/utils/notification.util';
+import { buildActiveGroupRentalRequestWhere } from '../../common/utils/roommate-group-lock.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import {
   GROUP_INVITATION_DIRECTION,
@@ -280,12 +281,46 @@ async function hasActiveRentalRequest(
   groupId: string,
 ): Promise<boolean> {
   const count = await tx.rentalRequest.count({
-    where: {
-      roommateGroupId: groupId,
-      status: { in: ['PENDING', 'APPROVED'] },
-    },
+    where: buildActiveGroupRentalRequestWhere(groupId),
   });
   return count > 0;
+}
+
+export interface GroupConversationSyncRecord {
+  id: string;
+  lastMessagePreview: string | null;
+  lastMessageAt: Date | null;
+  participantUserIds: string[];
+}
+
+async function findGroupConversationForSync(
+  tx: Prisma.TransactionClient,
+  groupId: string,
+): Promise<GroupConversationSyncRecord | null> {
+  const conversation = await tx.conversation.findFirst({
+    where: {
+      relatedType: CONVERSATION_RELATED_TYPE.ROOMMATE_GROUP,
+      relatedId: groupId,
+    },
+    select: {
+      id: true,
+      lastMessagePreview: true,
+      lastMessageAt: true,
+      participants: {
+        where: { deletedAt: null },
+        select: { userId: true },
+      },
+    },
+  });
+  if (!conversation) {
+    return null;
+  }
+  return {
+    id: conversation.id,
+    lastMessagePreview: conversation.lastMessagePreview,
+    lastMessageAt: conversation.lastMessageAt,
+    participantUserIds: conversation.participants.map((p) => p.userId),
+  };
 }
 
 async function findGroupConversationId(
@@ -934,6 +969,8 @@ export class RoommateGroupRepository {
     leftAt: Date;
     dissolved: boolean;
     groupStatus: RoommateGroupStatus;
+    removedConversationId: string | null;
+    conversationSync: GroupConversationSyncRecord | null;
   }> {
     return prisma.$transaction(async (tx) => {
       const lockedGroup = await lockGroupById(tx, params.groupId);
@@ -1004,10 +1041,14 @@ export class RoommateGroupRepository {
           },
         });
 
+        const conversationSync = await findGroupConversationForSync(tx, params.groupId);
+
         return {
           leftAt: now,
           dissolved: true,
           groupStatus: ROOMMATE_GROUP_STATUS.DISSOLVED,
+          removedConversationId: null,
+          conversationSync,
         };
       }
 
@@ -1059,6 +1100,8 @@ export class RoommateGroupRepository {
         leftAt: now,
         dissolved: false,
         groupStatus: nextStatus,
+        removedConversationId: conversationId,
+        conversationSync: null,
       };
     });
   }
@@ -1071,8 +1114,10 @@ export class RoommateGroupRepository {
   }): Promise<{
     memberId: string;
     removedProfileId: string;
+    removedUserId: string;
     leftAt: Date;
     groupStatus: RoommateGroupStatus;
+    removedConversationId: string | null;
   }> {
     return prisma.$transaction(async (tx) => {
       const lockedGroup = await lockGroupById(tx, params.groupId);
@@ -1184,8 +1229,10 @@ export class RoommateGroupRepository {
       return {
         memberId: targetMember.id,
         removedProfileId: targetMember.profileId,
+        removedUserId: targetMember.profile.userId,
         leftAt: now,
         groupStatus: nextStatus,
+        removedConversationId: conversationId,
       };
     });
   }
@@ -1194,7 +1241,11 @@ export class RoommateGroupRepository {
     groupId: string;
     leaderProfileId: string;
     leaderName: string;
-  }): Promise<RoommateGroupDetailRecord> {
+  }): Promise<{
+    group: RoommateGroupDetailRecord;
+    conversationSync: GroupConversationSyncRecord | null;
+    dissolvedAt: Date;
+  }> {
     return prisma.$transaction(async (tx) => {
       const lockedGroup = await lockGroupById(tx, params.groupId);
       if (!lockedGroup || lockedGroup.status === ROOMMATE_GROUP_STATUS.DISSOLVED) {
@@ -1280,10 +1331,19 @@ export class RoommateGroupRepository {
         })),
       );
 
-      return tx.roommateGroup.findUniqueOrThrow({
-        where: { id: params.groupId },
-        select: GROUP_DETAIL_SELECT,
-      });
+      const [group, conversationSync] = await Promise.all([
+        tx.roommateGroup.findUniqueOrThrow({
+          where: { id: params.groupId },
+          select: GROUP_DETAIL_SELECT,
+        }),
+        findGroupConversationForSync(tx, params.groupId),
+      ]);
+
+      return {
+        group,
+        conversationSync,
+        dissolvedAt: now,
+      };
     });
   }
 }

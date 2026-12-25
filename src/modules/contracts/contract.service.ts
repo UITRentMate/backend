@@ -8,6 +8,7 @@ import {
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotificationsBatch } from '../../common/utils/notification.util';
+import { unlockGroupByRentalRequestId } from '../../common/utils/roommate-group-lock.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import { mediaService } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
@@ -48,6 +49,7 @@ async function closeHold(
   if (!(await findLiveContract(tx, contract.roomId))) {
     await releaseHeldRoom(tx, contract.roomId);
   }
+  await unlockGroupByRentalRequestId(tx, contract.rentalRequestId);
   await recordAuditLog(tx, {
     actorId: actor?.id,
     entityType: 'CONTRACT',

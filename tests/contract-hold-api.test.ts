@@ -281,6 +281,7 @@ test('PATCH /contracts/:contractId/cancel-hold xử lý 404, 409 (ACTIVE, pendin
             update: async () => makeMockContract({ status: 'CANCELLED', cancellationReason: 'Thay đổi kế hoạch thuê nhà' }),
           },
           room: { updateMany: async () => ({ count: 1 }) },
+          rentalRequest: { findUnique: async () => null },
           auditLog: { create: async () => ({}) },
           notification: { createMany: async () => ({ count: 1 }) },
         }),

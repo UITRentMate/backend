@@ -239,6 +239,7 @@ export async function respondContractRenewal(
     const newContract = await createRenewedActiveContract(tx, {
       roomId: contract.roomId,
       tenantId: contract.tenantId,
+      rentalRequestId: contract.rentalRequestId,
       renewedFromId: contract.id,
       startDate: nextStartDate,
       endDate: renewal.proposedEndDate,

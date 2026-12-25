@@ -134,6 +134,7 @@ export function createRenewedActiveContract(
   data: {
     roomId: string;
     tenantId: string;
+    rentalRequestId: string | null;
     renewedFromId: string;
     startDate: Date;
     endDate: Date;
@@ -152,6 +153,7 @@ export function createRenewedActiveContract(
     data: {
       roomId: data.roomId,
       tenantId: data.tenantId,
+      rentalRequestId: data.rentalRequestId,
       renewedFromId: data.renewedFromId,
       startDate: data.startDate,
       endDate: data.endDate,
@@ -227,6 +229,7 @@ export function findActiveContractForExpiryTx(tx: Prisma.TransactionClient, id: 
       id: true,
       roomId: true,
       tenantId: true,
+      rentalRequestId: true,
       status: true,
       endDate: true,
       expiryNotifiedAt: true,

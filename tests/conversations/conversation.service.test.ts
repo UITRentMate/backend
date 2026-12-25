@@ -292,9 +292,9 @@ describe('ConversationService', () => {
     );
   });
 
-  it('deleteConversation removes locked conversation, cleans Cloudinary, and emits event', async () => {
+  it('deleteConversation hard-deletes when last participant deletes, cleans Cloudinary, and emits event', async () => {
     const cleaned: string[] = [];
-    const deletedEvents: string[] = [];
+    const deletedEvents: Array<{ conversationId: string; hardDeleted?: boolean; removedUserId?: string }> = [];
 
     mediaService.deleteResource = async (publicId: string) => {
       cleaned.push(publicId);
@@ -302,7 +302,11 @@ describe('ConversationService', () => {
     };
     registerConversationEventHooks({
       onConversationDeleted: (payload) => {
-        deletedEvents.push(payload.conversationId);
+        deletedEvents.push({
+          conversationId: payload.conversationId,
+          hardDeleted: payload.hardDeleted,
+          removedUserId: payload.removedUserId,
+        });
       },
     });
 
@@ -310,18 +314,70 @@ describe('ConversationService', () => {
       findById: async () => makeConversation(),
       resolveContext: async () => makeContext({ isLocked: true, relatedStatus: 'CANCELLED' }),
       deleteConversationAndCollectAttachments: async () => ({
+        hardDeleted: true,
         attachmentPublicIds: ['rentmate/conversations/att-1'],
-        participantIds: [USER_A, USER_B],
+        participantIds: [USER_A],
       }),
     });
     const service = new ConversationService(repo);
 
     const result = await service.deleteConversation(USER_A, CONV_ID);
     assert.deepEqual(result, { conversationId: CONV_ID, deleted: true });
-    assert.deepEqual(deletedEvents, [CONV_ID]);
+    assert.deepEqual(deletedEvents, [
+      { conversationId: CONV_ID, hardDeleted: true, removedUserId: undefined },
+    ]);
     // Allow microtask queue for best-effort cleanup
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(cleaned, ['rentmate/conversations/att-1']);
+  });
+
+  it('deleteConversation soft-deletes one side without cleaning Cloudinary and targets removedUserId', async () => {
+    const cleaned: string[] = [];
+    const deletedEvents: Array<{
+      conversationId: string;
+      participantIds: string[];
+      hardDeleted?: boolean;
+      removedUserId?: string;
+    }> = [];
+
+    mediaService.deleteResource = async (publicId: string) => {
+      cleaned.push(publicId);
+      return true;
+    };
+    registerConversationEventHooks({
+      onConversationDeleted: (payload) => {
+        deletedEvents.push({
+          conversationId: payload.conversationId,
+          participantIds: payload.participantIds,
+          hardDeleted: payload.hardDeleted,
+          removedUserId: payload.removedUserId,
+        });
+      },
+    });
+
+    const repo = makeRepo({
+      findById: async () => makeConversation(),
+      resolveContext: async () => makeContext({ isLocked: true, relatedStatus: 'CANCELLED' }),
+      deleteConversationAndCollectAttachments: async () => ({
+        hardDeleted: false,
+        attachmentPublicIds: ['rentmate/conversations/should-not-delete'],
+        participantIds: [USER_A],
+      }),
+    });
+    const service = new ConversationService(repo);
+
+    const result = await service.deleteConversation(USER_A, CONV_ID);
+    assert.deepEqual(result, { conversationId: CONV_ID, deleted: true });
+    assert.deepEqual(deletedEvents, [
+      {
+        conversationId: CONV_ID,
+        participantIds: [USER_A],
+        hardDeleted: false,
+        removedUserId: USER_A,
+      },
+    ]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(cleaned, []);
   });
 
   it('conversationEvents supports multiple subscribers and swallows listener errors', () => {
