@@ -22,6 +22,7 @@ const REPAIR_TICKET_DETAIL_SELECT = {
   propertyId: true,
   roomId: true,
   createdById: true,
+  billedInvoiceId: true,
   title: true,
   description: true,
   priority: true,

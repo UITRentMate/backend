@@ -176,7 +176,7 @@ async function commitAutoCloseInTx(
     eventType: NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_CLOSED,
     payload: {
       content: `Phiếu sự cố "${ticket.title}" đã tự động đóng sau 5 ngày kể từ khi báo hoàn tất sửa chữa.`,
-      actionUrl: `/landlord/repair-tickets/${ticket.id}`,
+      actionUrl: `/landlord/incidents?ticketId=${ticket.id}`,
       relatedEntityType: 'REPAIR_TICKET',
       relatedEntityId: ticket.id,
       metadata: {
@@ -336,7 +336,7 @@ export class RepairTicketService {
           eventType: NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_CREATED,
           payload: {
             content: `${currentUser.fullName} đã gửi báo cáo sự cố "${ticket.title}".`,
-            actionUrl: `/landlord/repair-tickets/${ticket.id}`,
+            actionUrl: `/landlord/incidents?ticketId=${ticket.id}`,
             relatedEntityType: 'REPAIR_TICKET',
             relatedEntityId: ticket.id,
             metadata: {
@@ -737,7 +737,7 @@ export class RepairTicketService {
         eventType: NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_CLOSED,
         payload: {
           content: `${currentUser.fullName} đã nghiệm thu đạt và đóng sự cố "${ticket.title}".`,
-          actionUrl: `/landlord/repair-tickets/${ticket.id}`,
+          actionUrl: `/landlord/incidents?ticketId=${ticket.id}`,
           relatedEntityType: 'REPAIR_TICKET',
           relatedEntityId: ticket.id,
           metadata: {
@@ -918,7 +918,7 @@ export class RepairTicketService {
           eventType: NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_REOPENED,
           payload: {
             content: `${currentUser.fullName} đánh giá chưa đạt cho sự cố "${ticket.title}". Lý do: ${input.reason}`,
-            actionUrl: `/landlord/repair-tickets/${ticket.id}`,
+            actionUrl: `/landlord/incidents?ticketId=${ticket.id}`,
             relatedEntityType: 'REPAIR_TICKET',
             relatedEntityId: ticket.id,
             metadata: {
