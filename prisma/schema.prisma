@@ -484,7 +484,7 @@ model MeterReading {
   previousValue Decimal  @map("previous_value") @db.Decimal(12, 3)
   currentValue  Decimal  @map("current_value") @db.Decimal(12, 3)
   unitPrice     Decimal  @map("unit_price") @db.Decimal(12, 2)
-  photoUrl      String   @map("photo_url") @db.Text
+  photoUrl      String?  @map("photo_url") @db.Text
   recordedAt    DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
 
   // Relations

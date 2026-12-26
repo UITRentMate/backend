@@ -46,6 +46,18 @@ export function findContractScopeWithCoResident(contractId: string, actor: HoldA
   });
 }
 
+export function findContractForLiquidationEvidence(contractId: string, actor: HoldActor) {
+  return prisma.contract.findFirst({
+    where: {
+      id: contractId,
+      ...(actor.role === 'LANDLORD'
+        ? { room: { property: { landlordId: actor.id } } }
+        : { tenantId: actor.id }),
+    },
+    select: { id: true, status: true },
+  });
+}
+
 export function findTerminationNotices(contractId: string) {
   return prisma.terminationNotice.findMany({
     where: { contractId },

@@ -55,7 +55,7 @@ export interface MeterReadingDto {
   currentValue: number;
   usage: number;
   unitPrice: number;
-  photoUrl: string;
+  photoUrl: string | null;
   recordedById: string | null;
   recordedAt: string;
 }
@@ -235,7 +235,7 @@ export interface ExistingMeterReadingSnapshot {
   previousValue: Prisma.Decimal;
   currentValue: Prisma.Decimal;
   unitPrice: Prisma.Decimal;
-  photoUrl: string;
+  photoUrl: string | null;
   recordedById: string | null;
 }
 
@@ -388,7 +388,7 @@ export interface MeterReadingWithInvoiceRow {
   previousValue: Prisma.Decimal;
   currentValue: Prisma.Decimal;
   unitPrice: Prisma.Decimal;
-  photoUrl: string;
+  photoUrl: string | null;
   recordedAt: Date;
   invoice: {
     contractId: string;

@@ -40,6 +40,52 @@ export const authorizeMeterReadingPreUpload: RequestHandler = async (req, res, n
 };
 
 /**
+ * Middleware nhận ảnh chụp đồng hồ điện/nước tùy chọn cho ghi nhận hàng tháng.
+ * Cho phép cả application/json (không ảnh) lẫn multipart/form-data (có hoặc không có file photo).
+ */
+export const uploadOptionalMeterPhoto: RequestHandler = (req, res, next) => {
+  if (!req.is('multipart/form-data')) {
+    next();
+    return;
+  }
+
+  receiveMeterPhoto(req, res, (error: unknown) => {
+    if (error instanceof multer.MulterError) {
+      if (error.code === 'LIMIT_FILE_SIZE') {
+        return next(
+          new ApiError(413, 'FILE_TOO_LARGE', 'Ảnh chỉ số đồng hồ phải có dung lượng tối đa 5 MiB'),
+        );
+      }
+      return next(
+        new ApiError(400, 'VALIDATION_ERROR', 'Dữ liệu biểu mẫu tải lên không hợp lệ'),
+      );
+    }
+
+    if (error) {
+      return next(new ApiError(400, 'INVALID_FILE_UPLOAD', 'Dữ liệu tải lên không hợp lệ'));
+    }
+
+    if (!req.file) {
+      next();
+      return;
+    }
+
+    const image = validateUploadedImageFile(req.file.mimetype, req.file.buffer);
+    if (!image.valid) {
+      return next(
+        new ApiError(
+          400,
+          'INVALID_FILE_UPLOAD',
+          image.reason ?? 'Ảnh chụp chỉ số đồng hồ không hợp lệ',
+        ),
+      );
+    }
+
+    next();
+  });
+};
+
+/**
  * Middleware nhận ảnh chụp đồng hồ điện/nước (tối đa 5MB, xác thực Magic Bytes JPEG/PNG/WEBP).
  */
 export const uploadMeterPhoto: RequestHandler = (req, res, next) => {

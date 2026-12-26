@@ -5,11 +5,22 @@ import {
   confirmLiquidationController, confirmRefundController, createLiquidationController,
   createTerminationNoticeController, disputeLiquidationController, getLiquidationController,
   listAdminBadDebtsController, listTerminationNoticesController, unilateralLiquidationController,
-  updateDisputedLiquidationController, uploadRefundProofController,
+  updateDisputedLiquidationController, uploadLiquidationEvidenceController, uploadRefundProofController,
 } from './liquidation.controller';
-import { uploadLiquidationImage } from './liquidation.validation';
+import {
+  authorizeLiquidationEvidencePreUpload,
+  uploadLiquidationImage,
+} from './liquidation.validation';
 
 export const liquidationRouter = Router();
+
+liquidationRouter.post(
+  '/api/v1/contracts/:contractId/liquidation-evidence',
+  requireRole('LANDLORD', 'TENANT'),
+  authorizeLiquidationEvidencePreUpload(),
+  uploadLiquidationImage('file'),
+  uploadLiquidationEvidenceController,
+);
 
 liquidationRouter.post(
   '/api/v1/contracts/:contractId/termination-notices',
