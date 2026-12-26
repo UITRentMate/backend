@@ -4,7 +4,9 @@ import {
   DEFAULT_VIEWING_DURATION_MINUTES,
   VIEWING_STATUS,
   type CreateViewingAppointmentInput,
+  type CreateExternalViewingAppointmentInput,
   type ConfirmViewingAppointmentInput,
+  type RescheduleViewingAppointmentInput,
   type RejectViewingAppointmentInput,
   type CancelViewingAppointmentInput,
   type ViewingAppointmentListQuery,
@@ -100,6 +102,62 @@ const createViewingAppointmentSchema = z
   })
   .strict();
 
+const createExternalViewingAppointmentSchema = z
+  .object({
+    roomId: z
+      .string({ error: 'Mã phòng (roomId) là bắt buộc' })
+      .regex(UUID_REGEX, 'Mã phòng phải là UUID hợp lệ'),
+    guestName: z
+      .string({ error: 'Tên khách xem phòng là bắt buộc' })
+      .trim()
+      .min(2, 'Tên khách xem phòng phải có từ 2 đến 120 ký tự')
+      .max(120, 'Tên khách xem phòng phải có từ 2 đến 120 ký tự'),
+    contactPhone: z
+      .string({ error: 'Số điện thoại liên hệ là bắt buộc' })
+      .trim()
+      .regex(PHONE_REGEX, 'Số điện thoại liên hệ phải gồm 10 chữ số và bắt đầu bằng 0'),
+    slotStartAt: z
+      .string({ error: 'Thời gian hẹn (slotStartAt) là bắt buộc' })
+      .regex(
+        ISO_DATETIME_TZ_REGEX,
+        'Thời gian hẹn phải là chuỗi ISO 8601 kèm múi giờ',
+      )
+      .refine((slotStr) => {
+        const time = new Date(slotStr).getTime();
+        return !Number.isNaN(time) && time > Date.now();
+      }, 'Thời gian hẹn phải nằm trong tương lai'),
+    note: z
+      .string()
+      .trim()
+      .max(500, 'Ghi chú không được vượt quá 500 ký tự')
+      .nullable()
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : null)),
+  })
+  .strict();
+
+const rescheduleViewingAppointmentSchema = z
+  .object({
+    slotStartAt: z
+      .string({ error: 'Thời gian hẹn mới (slotStartAt) là bắt buộc' })
+      .regex(
+        ISO_DATETIME_TZ_REGEX,
+        'Thời gian hẹn phải là chuỗi ISO 8601 kèm múi giờ',
+      )
+      .refine((slotStr) => {
+        const time = new Date(slotStr).getTime();
+        return !Number.isNaN(time) && time > Date.now();
+      }, 'Thời gian hẹn mới phải nằm trong tương lai'),
+    note: z
+      .string()
+      .trim()
+      .max(500, 'Ghi chú không được vượt quá 500 ký tự')
+      .nullable()
+      .optional()
+      .transform((val) => (val === undefined ? undefined : val && val.length > 0 ? val : null)),
+  })
+  .strict();
+
 const confirmViewingAppointmentSchema = z
   .object({
     selectedSlotId: z
@@ -173,8 +231,20 @@ export function validateCreateViewingAppointment(body: unknown): CreateViewingAp
   return parseZod(createViewingAppointmentSchema, body);
 }
 
+export function validateCreateExternalViewingAppointment(
+  body: unknown,
+): CreateExternalViewingAppointmentInput {
+  return parseZod(createExternalViewingAppointmentSchema, body);
+}
+
 export function validateConfirmViewingAppointment(body: unknown): ConfirmViewingAppointmentInput {
   return parseZod(confirmViewingAppointmentSchema, body);
+}
+
+export function validateRescheduleViewingAppointment(
+  body: unknown,
+): RescheduleViewingAppointmentInput {
+  return parseZod(rescheduleViewingAppointmentSchema, body);
 }
 
 export function validateRejectViewingAppointment(body: unknown): RejectViewingAppointmentInput {

@@ -3,7 +3,9 @@ import { ApiError } from '../../common/errors/api-error';
 import { ViewingAppointmentService } from './viewing-appointment.service';
 import {
   validateCreateViewingAppointment,
+  validateCreateExternalViewingAppointment,
   validateConfirmViewingAppointment,
+  validateRescheduleViewingAppointment,
   validateRejectViewingAppointment,
   validateCancelViewingAppointment,
   validateAppointmentId,
@@ -88,6 +90,68 @@ export class ViewingAppointmentController {
         landlordId,
         appointmentId,
         input,
+      );
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/v1/landlord/viewing-appointments/external
+   */
+  public static async createExternalAppointment(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const landlordId = res.locals.userId as string;
+      const input = validateCreateExternalViewingAppointment(req.body);
+      const result = await ViewingAppointmentService.createExternalAppointment(landlordId, input);
+      res.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PATCH /api/v1/viewing-appointments/:appointmentId/reschedule
+   */
+  public static async rescheduleAppointment(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const landlordId = res.locals.userId as string;
+      const appointmentId = validateAppointmentId(req.params.appointmentId);
+      const input = validateRescheduleViewingAppointment(req.body);
+      const result = await ViewingAppointmentService.rescheduleAppointment(
+        landlordId,
+        appointmentId,
+        input,
+      );
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PATCH /api/v1/viewing-appointments/:appointmentId/complete
+   */
+  public static async completeAppointment(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const landlordId = res.locals.userId as string;
+      const appointmentId = validateAppointmentId(req.params.appointmentId);
+      const result = await ViewingAppointmentService.completeAppointment(
+        landlordId,
+        appointmentId,
       );
       res.status(200).json(result);
     } catch (error) {

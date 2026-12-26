@@ -12,7 +12,20 @@ export function mapToHandoverRecord(record: HandoverRecordRow) {
   };
 }
 
-export function mapToContract(contract: ContractWithFees) {
+type ContractSummarySource = ContractWithFees & {
+  room?: {
+    id: string;
+    roomCode: string;
+    property: { id: string; name: string };
+  } | null;
+  tenant?: {
+    id: string;
+    fullName: string;
+    avatarUrl: string | null;
+  } | null;
+};
+
+export function mapToContract(contract: ContractSummarySource) {
   return {
     id: contract.id,
     roomId: contract.roomId,
@@ -32,6 +45,27 @@ export function mapToContract(contract: ContractWithFees) {
       feeName,
       monthlyAmount: monthlyAmount.toNumber(),
     })),
+    ...(contract.room
+      ? {
+          room: {
+            id: contract.room.id,
+            roomCode: contract.room.roomCode,
+            property: {
+              id: contract.room.property.id,
+              name: contract.room.property.name,
+            },
+          },
+        }
+      : {}),
+    ...(contract.tenant
+      ? {
+          tenant: {
+            id: contract.tenant.id,
+            fullName: contract.tenant.fullName,
+            avatarUrl: contract.tenant.avatarUrl,
+          },
+        }
+      : {}),
   };
 }
 

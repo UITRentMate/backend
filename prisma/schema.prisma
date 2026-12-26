@@ -234,11 +234,13 @@ model RoomServiceFee {
 // ==========================================
 
 model ViewingAppointment {
-  id             String   @id @default(uuid()) @db.Uuid
-  roomId         String   @map("room_id") @db.Uuid
-  tenantId       String   @map("tenant_id") @db.Uuid
-  contactPhone   String   @map("contact_phone") @db.VarChar(20)
-  status         String   @db.VarChar(30)
+  id                 String   @id @default(uuid()) @db.Uuid
+  roomId             String   @map("room_id") @db.Uuid
+  tenantId           String?  @map("tenant_id") @db.Uuid
+  source             String   @default("INTERNAL") @db.VarChar(20)
+  guestName          String?  @map("guest_name") @db.VarChar(120)
+  contactPhone       String   @map("contact_phone") @db.VarChar(20)
+  status             String   @db.VarChar(30)
   selectedSlotId     String?  @map("selected_slot_id") @db.Uuid
   viewedById         String?  @map("viewed_by_id") @db.Uuid
   note               String?  @db.Text
@@ -248,11 +250,12 @@ model ViewingAppointment {
 
   // Relations
   room         Room                @relation(fields: [roomId], references: [id], onDelete: Restrict)
-  tenant       User                @relation("TenantViewingAppointments", fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant       User?               @relation("TenantViewingAppointments", fields: [tenantId], references: [id], onDelete: Restrict)
   selectedSlot ViewingTimeOption?  @relation("SelectedSlot", fields: [selectedSlotId], references: [id], onDelete: SetNull)
   viewedBy     User?               @relation("ViewedByViewingAppointments", fields: [viewedById], references: [id], onDelete: SetNull)
   timeOptions  ViewingTimeOption[] @relation("AppointmentOptions")
 
+  @@index([roomId, status])
   @@map("viewing_appointments")
 }
 

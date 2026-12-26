@@ -41,6 +41,30 @@ viewingAppointmentRouter.patch(
   ViewingAppointmentController.confirmAppointment,
 );
 
+// Chủ trọ tạo lịch hẹn khách vãng lai (EXTERNAL -> CONFIRMED)
+viewingAppointmentRouter.post(
+  '/api/v1/landlord/viewing-appointments/external',
+  requireAuth,
+  requireRole('LANDLORD'),
+  ViewingAppointmentController.createExternalAppointment,
+);
+
+// Chủ trọ dời khung giờ lịch hẹn (PENDING/CONFIRMED -> CONFIRMED)
+viewingAppointmentRouter.patch(
+  '/api/v1/viewing-appointments/:appointmentId/reschedule',
+  requireAuth,
+  requireRole('LANDLORD'),
+  ViewingAppointmentController.rescheduleAppointment,
+);
+
+// Chủ trọ đánh dấu hoàn tất buổi xem phòng (CONFIRMED -> COMPLETED)
+viewingAppointmentRouter.patch(
+  '/api/v1/viewing-appointments/:appointmentId/complete',
+  requireAuth,
+  requireRole('LANDLORD'),
+  ViewingAppointmentController.completeAppointment,
+);
+
 // VIEW-06: Chủ trọ từ chối lịch hẹn xem phòng
 viewingAppointmentRouter.patch(
   '/api/v1/viewing-appointments/:appointmentId/reject',
