@@ -95,6 +95,7 @@ export const ROOM_DETAIL_SELECT = {
   id: true,
   propertyId: true,
   roomCode: true,
+  description: true,
   areaM2: true,
   maxOccupants: true,
   floor: true,
@@ -199,6 +200,7 @@ export interface PrismaRoomDetailRecord {
   id: string;
   propertyId: string;
   roomCode: string;
+  description: string | null;
   areaM2: Decimal | number;
   maxOccupants: number;
   floor: number | null;

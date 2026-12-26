@@ -32,6 +32,13 @@ export const createRoomSchema = z
       .trim()
       .min(1, 'Mã phòng không được để trống')
       .max(50, 'Mã phòng không được vượt quá 50 ký tự'),
+    description: z
+      .string({ error: 'Mô tả phòng phải là chuỗi ký tự' })
+      .trim()
+      .max(2000, 'Mô tả phòng không được vượt quá 2000 ký tự')
+      .transform((val) => (val.length > 0 ? val : null))
+      .nullable()
+      .optional(),
     floor: z
       .number({ error: 'Số tầng phải là số' })
       .int('Số tầng phải là số nguyên')

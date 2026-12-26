@@ -255,6 +255,27 @@ describe('Room Management Validation Tests', () => {
         (err: any) => Boolean(err instanceof ApiError && err.errors?.['serviceFees.0.monthlyAmount']),
       );
     });
+
+    test('chuẩn hóa description hợp lệ, rỗng, null, undefined và từ chối > 2000 ký tự', () => {
+      const baseValid = {
+        roomCode: 'P.207',
+        areaM2: 25,
+        maxOccupants: 2,
+        monthlyRent: 3500000,
+        depositRequired: 3500000,
+        electricityRate: 3800,
+        waterRate: 25000,
+      };
+
+      assert.equal(validateCreateRoom({ ...baseValid, description: '  Phòng có ban công thoáng  ' }).description, 'Phòng có ban công thoáng');
+      assert.equal(validateCreateRoom({ ...baseValid, description: '   ' }).description, null);
+      assert.equal(validateCreateRoom({ ...baseValid, description: null }).description, null);
+      assert.equal(validateUpdateRoom(baseValid).description, undefined);
+      assert.throws(
+        () => validateCreateRoom({ ...baseValid, description: 'a'.repeat(2001) }),
+        (err: unknown) => Boolean(err instanceof ApiError && err.errors?.description),
+      );
+    });
   });
 
   describe('validateUpdateRoom', () => {
