@@ -499,7 +499,7 @@ export class RoomManagementRepository {
         throw new ApiError(
           409,
           'INVALID_STATUS_TRANSITION',
-          'Không thể chuyển sang bảo trì vì trạng thái phòng đã bị thay đổi (yêu cầu phòng ở trạng thái VACANT)',
+          'Không thể chuyển sang bảo trì vì trạng thái phòng đã bị thay đổi (chỉ áp dụng cho phòng còn trống)',
         );
       }
 
@@ -531,7 +531,7 @@ export class RoomManagementRepository {
         throw new ApiError(
           409,
           'INVALID_STATUS_TRANSITION',
-          'Không thể chuyển về VACANT vì trạng thái phòng đã bị thay đổi (yêu cầu phòng ở trạng thái MAINTENANCE)',
+          'Không thể chuyển về trạng thái còn trống vì trạng thái phòng đã bị thay đổi (chỉ áp dụng cho phòng đang bảo trì)',
         );
       }
 

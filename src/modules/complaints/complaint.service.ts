@@ -5,6 +5,7 @@ import {
   AUDIT_ENTITY_TYPE,
   COMPLAINT_STATUS,
   OPEN_COMPLAINT_STATUSES,
+  type ComplaintReasonCode,
   type ComplaintStatus,
 } from '../../common/constants/admin-complaint.constants';
 import { LIQUIDATION_STATUS } from '../../common/constants/contract-lifecycle.constants';
@@ -42,6 +43,15 @@ const COMPLAINT_ALREADY_CLOSED_MESSAGE = 'Khiếu nại đã được đóng tr�
 const REPAIR_TICKET_NOT_FOUND_MESSAGE =
   'Phiếu sự cố không tồn tại hoặc bạn không có quyền truy cập';
 const CONTRACT_NOT_FOUND_MESSAGE = 'Hợp đồng không tồn tại hoặc bạn không có quyền truy cập';
+
+const COMPLAINT_REASON_LABELS: Record<ComplaintReasonCode, string> = {
+  UNRESOLVED_REPAIR_72H: 'Sự cố quá 72 giờ chưa xử lý',
+  LIQUIDATION_DISPUTE: 'Tranh chấp thanh lý',
+  FRAUD: 'Nghi ngờ lừa đảo',
+  ILLEGAL_PRICE_CHANGE: 'Tự ý thay đổi giá thuê',
+  PROPERTY_MISREPRESENTATION: 'Thông tin phòng trọ sai lệch',
+  OTHER: 'Lý do khác',
+};
 
 function assertComplaintOpen(status: string): void {
   if (!OPEN_COMPLAINT_STATUSES.includes(status as ComplaintStatus)) {
@@ -201,7 +211,7 @@ async function resolveOriginTicketBranch(
     throw new ApiError(
       422,
       'REPAIR_TICKET_NOT_ESCALATABLE',
-      'Phiếu sự cố không còn ở trạng thái OPEN để leo thang khiếu nại',
+      'Phiếu sự cố không còn ở trạng thái chờ tiếp nhận để leo thang khiếu nại',
     );
   }
 
@@ -209,7 +219,7 @@ async function resolveOriginTicketBranch(
     throw new ApiError(
       422,
       'REPAIR_ESCALATION_TOO_EARLY',
-      'Chỉ có thể leo thang khiếu nại khi phiếu sự cố ở trạng thái OPEN quá 72 giờ chưa được tiếp nhận',
+      'Chỉ có thể leo thang khiếu nại khi phiếu sự cố ở trạng thái chờ tiếp nhận quá 72 giờ',
     );
   }
 
@@ -276,7 +286,7 @@ async function resolveContractBranch(
     throw new ApiError(
       422,
       'INVALID_CONTRACT_STATUS',
-      'Không thể gửi khiếu nại cho hợp đồng đang ở trạng thái nháp (DRAFT)',
+      'Không thể gửi khiếu nại cho hợp đồng đang ở trạng thái nháp',
     );
   }
 
@@ -503,7 +513,7 @@ export class ComplaintService {
             title: formatNotificationTitle(`Khiếu nại mới cần thụ lý: ${input.subject}`),
             eventType: NOTIFICATION_EVENT_TYPE.COMPLAINT_SUBMITTED,
             payload: {
-              content: `${currentUser.fullName} vừa tạo khiếu nại mới (${input.reason}).`,
+              content: `${currentUser.fullName} vừa tạo khiếu nại mới (${COMPLAINT_REASON_LABELS[input.reason]}).`,
               actionUrl: `/admin/complaints/${created.id}`,
               relatedEntityType: AUDIT_ENTITY_TYPE.COMPLAINT,
               relatedEntityId: created.id,
@@ -731,7 +741,7 @@ export class ComplaintService {
         throw new ApiError(
           409,
           'COMPLAINT_INVALID_STATUS',
-          'Chỉ có thể tiếp nhận thụ lý khiếu nại đang ở trạng thái SUBMITTED',
+          'Chỉ có thể tiếp nhận thụ lý khiếu nại đang chờ tiếp nhận',
         );
       }
 
@@ -900,7 +910,7 @@ export class ComplaintService {
       const statusLabel = input.status === COMPLAINT_STATUS.RESOLVED ? 'đã được giải quyết' : 'đã bị bác bỏ';
       const baseContent = `Khiếu nại "${complaint.subject}" ${statusLabel}. Kết luận: ${input.resolution}`;
       const content = disputedLiquidation
-        ? `${baseContent} Hợp đồng liên quan đang có bảng thanh lý ở trạng thái tranh chấp (DISPUTED); vui lòng tiếp tục cập nhật và chốt thanh lý tại phân hệ Thanh lý.`
+        ? `${baseContent} Hợp đồng liên quan đang có bảng thanh lý ở trạng thái tranh chấp; vui lòng tiếp tục cập nhật và chốt thanh lý tại phân hệ Thanh lý.`
         : baseContent;
 
       const metadata: Record<string, Prisma.InputJsonValue> = {

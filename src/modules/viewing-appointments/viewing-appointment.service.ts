@@ -236,7 +236,7 @@ export class ViewingAppointmentService {
       throw new ApiError(
         409,
         'CONFLICT',
-        `Chỉ có thể xác nhận lịch hẹn đang ở trạng thái PENDING`,
+        'Chỉ có thể xác nhận lịch hẹn đang chờ xác nhận',
       );
     }
 
@@ -269,7 +269,7 @@ export class ViewingAppointmentService {
             throw new ApiError(
               409,
               'CONFLICT',
-              `Không thể xác nhận lịch hẹn ở trạng thái ${txAppointment.status}`,
+              'Không thể xác nhận lịch hẹn ở trạng thái hiện tại',
             );
           }
 
@@ -458,7 +458,7 @@ export class ViewingAppointmentService {
             throw new ApiError(
               409,
               'CONFLICT',
-              `Không thể dời lịch hẹn ở trạng thái ${txAppointment.status}`,
+              'Không thể dời lịch hẹn ở trạng thái hiện tại',
             );
           }
 
@@ -554,7 +554,7 @@ export class ViewingAppointmentService {
       throw new ApiError(
         409,
         'CONFLICT',
-        'Chỉ có thể hoàn tất lịch hẹn đang ở trạng thái CONFIRMED',
+        'Chỉ có thể hoàn tất lịch hẹn đã được xác nhận',
       );
     }
 
@@ -562,7 +562,7 @@ export class ViewingAppointmentService {
     await prisma.$transaction(async (tx) => {
       const result = await ViewingAppointmentRepository.completeAppointment(appointmentId, tx);
       if (result.count === 0) {
-        throw new ApiError(409, 'CONFLICT', 'Lịch hẹn không còn ở trạng thái CONFIRMED');
+        throw new ApiError(409, 'CONFLICT', 'Lịch hẹn không còn ở trạng thái đã xác nhận');
       }
 
       if (appointment.tenantId) {
@@ -619,7 +619,7 @@ export class ViewingAppointmentService {
       throw new ApiError(
         409,
         'CONFLICT',
-        `Chỉ có thể từ chối lịch hẹn đang ở trạng thái PENDING`,
+        'Chỉ có thể từ chối lịch hẹn đang chờ xác nhận',
       );
     }
 
@@ -718,7 +718,7 @@ export class ViewingAppointmentService {
       throw new ApiError(
         409,
         'CONFLICT',
-        `Không thể hủy lịch hẹn ở trạng thái ${appointment.status}`,
+        'Không thể hủy lịch hẹn ở trạng thái hiện tại',
       );
     }
 

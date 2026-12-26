@@ -229,7 +229,7 @@ export function updateContractDraft(
 ) {
   return withLockedPrimaryContract({ id: landlordId, role: 'LANDLORD' }, contractId, async (tx, contract) => {
     if (contract.status !== CONTRACT_STATUS.DRAFT) {
-      throw invalidContractStatus('Chỉ có thể chỉnh sửa điều khoản khi hợp đồng đang ở trạng thái DRAFT');
+      throw invalidContractStatus('Chỉ có thể chỉnh sửa điều khoản khi hợp đồng đang ở trạng thái nháp');
     }
     const updated = await updateContractDraftTerms(tx, contractId, input);
     await recordAuditLog(tx, {
@@ -254,7 +254,7 @@ export function updateContractDraft(
 export function sendContractDraft(landlordId: string, contractId: string) {
   return withLockedPrimaryContract({ id: landlordId, role: 'LANDLORD' }, contractId, async (tx, contract) => {
     if (contract.status !== CONTRACT_STATUS.DRAFT) {
-      throw invalidContractStatus('Chỉ có thể gửi hợp đồng đang ở trạng thái DRAFT');
+      throw invalidContractStatus('Chỉ có thể gửi hợp đồng đang ở trạng thái nháp');
     }
     const updated = await updateContractLifecycleState(tx, contractId, {
       status: CONTRACT_STATUS.PENDING_TENANT_CONFIRMATION,
@@ -396,7 +396,7 @@ export async function recordContractHandover(
   const preCheck = await findLifecycleContract(prisma, input.contractId);
   if (!preCheck || preCheck.room.property.landlordId !== landlordId) throw contractNotFound();
   if (preCheck.status !== CONTRACT_STATUS.DEPOSIT_CONFIRMED) {
-    throw invalidContractStatus('Chỉ có thể lập biên bản bàn giao khi hợp đồng ở trạng thái DEPOSIT_CONFIRMED');
+    throw invalidContractStatus('Chỉ có thể lập biên bản bàn giao khi hợp đồng đã xác nhận đặt cọc');
   }
   if (preCheck.handoverRecord) {
     throw new ApiError(409, 'HANDOVER_ALREADY_RECORDED', 'Hợp đồng này đã có biên bản bàn giao');
@@ -432,7 +432,7 @@ export async function recordContractHandover(
       const contract = await findLifecycleContract(tx, input.contractId);
       if (!contract || contract.room.property.landlordId !== landlordId) throw contractNotFound();
       if (contract.status !== CONTRACT_STATUS.DEPOSIT_CONFIRMED) {
-        throw invalidContractStatus('Chỉ có thể lập biên bản bàn giao khi hợp đồng ở trạng thái DEPOSIT_CONFIRMED');
+        throw invalidContractStatus('Chỉ có thể lập biên bản bàn giao khi hợp đồng đã xác nhận đặt cọc');
       }
       if (contract.handoverRecord) {
         throw new ApiError(409, 'HANDOVER_ALREADY_RECORDED', 'Hợp đồng này đã có biên bản bàn giao');
@@ -470,7 +470,7 @@ export async function recordContractHandover(
 export function activateContract(landlordId: string, contractId: string) {
   return withLockedPrimaryContract({ id: landlordId, role: 'LANDLORD' }, contractId, async (tx, contract, now) => {
     if (contract.status !== CONTRACT_STATUS.DEPOSIT_CONFIRMED) {
-      throw invalidContractStatus('Chỉ có thể kích hoạt hợp đồng ở trạng thái DEPOSIT_CONFIRMED');
+      throw invalidContractStatus('Chỉ có thể kích hoạt hợp đồng đã xác nhận đặt cọc');
     }
     if (!contract.acceptedAt) {
       throw new ApiError(409, 'CONTRACT_NOT_ACCEPTED', 'Hợp đồng chưa được người thuê xác nhận điều khoản');

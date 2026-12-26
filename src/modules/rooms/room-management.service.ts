@@ -305,7 +305,7 @@ export class RoomManagementService {
       throw new ApiError(
         409,
         'INVALID_STATUS_TRANSITION',
-        'Chủ trọ không được phép tự chuyển trạng thái phòng sang HELD hoặc RENTED',
+        'Chủ trọ không được phép tự chuyển trạng thái phòng sang đang giữ chỗ hoặc đang có người thuê',
       );
     }
 
@@ -313,10 +313,11 @@ export class RoomManagementService {
     // Chủ trọ chỉ được phép chuyển đổi hai chiều giữa VACANT <-> MAINTENANCE.
     // Phòng đang RENTED hoặc HELD không được phép chuyển đổi thủ công
     if (currentStatus === 'HELD' || currentStatus === 'RENTED') {
+      const currentStatusLabel = currentStatus === 'HELD' ? 'đang giữ chỗ' : 'đang có người thuê';
       throw new ApiError(
         409,
         'INVALID_STATUS_TRANSITION',
-        `Không thể chuyển đổi trạng thái thủ công khi phòng đang ở trạng thái ${currentStatus}`,
+        `Không thể chuyển đổi trạng thái thủ công khi phòng ${currentStatusLabel}`,
       );
     }
 
@@ -326,7 +327,7 @@ export class RoomManagementService {
         throw new ApiError(
           409,
           'INVALID_STATUS_TRANSITION',
-          'Chỉ có thể chuyển sang bảo trì từ phòng còn trống (VACANT)',
+          'Chỉ có thể chuyển sang bảo trì từ phòng còn trống',
         );
       }
 
@@ -342,7 +343,7 @@ export class RoomManagementService {
         throw new ApiError(
           409,
           'INVALID_STATUS_TRANSITION',
-          'Chỉ có thể chuyển về trạng thái VACANT từ phòng đang bảo trì (MAINTENANCE)',
+          'Chỉ có thể chuyển về trạng thái còn trống từ phòng đang bảo trì',
         );
       }
 
@@ -354,7 +355,7 @@ export class RoomManagementService {
     throw new ApiError(
       409,
       'INVALID_STATUS_TRANSITION',
-      `Trạng thái mục tiêu ${targetStatus} không hợp lệ`,
+      'Trạng thái phòng yêu cầu không hợp lệ',
     );
   }
 
@@ -391,7 +392,7 @@ export class RoomManagementService {
       throw new ApiError(
         409,
         'CANNOT_PUBLISH_ROOM',
-        'Không thể bật hiển thị phòng khi phòng không ở trạng thái VACANT (còn trống)',
+        'Không thể bật hiển thị phòng khi phòng không còn trống',
       );
     }
 

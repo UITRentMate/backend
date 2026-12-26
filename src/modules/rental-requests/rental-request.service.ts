@@ -360,7 +360,7 @@ export class RentalRequestService {
       throw new ApiError(
         409,
         'INVALID_STATUS_TRANSITION',
-        `Không thể từ chối yêu cầu thuê ở trạng thái ${existing.status}`,
+        'Không thể từ chối yêu cầu thuê ở trạng thái hiện tại',
       );
     }
 

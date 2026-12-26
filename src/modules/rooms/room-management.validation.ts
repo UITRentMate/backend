@@ -154,7 +154,7 @@ export function validateUpdateOperationalStatus(body: unknown): UpdateOperationa
       throw new ApiError(
         409,
         'INVALID_STATUS_TRANSITION',
-        'Chủ trọ không được phép tự chuyển trạng thái phòng sang HELD hoặc RENTED',
+        'Chủ trọ không được phép tự chuyển trạng thái phòng sang đang giữ chỗ hoặc đang có người thuê',
       );
     }
   }
