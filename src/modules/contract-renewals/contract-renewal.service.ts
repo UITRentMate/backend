@@ -355,7 +355,7 @@ export async function syncExpiredAndExpiringContracts(now = new Date(), scope?: 
           title: 'Hợp đồng thuê đã hết hạn',
           eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.CONTRACT_EXPIRED,
           payload: {
-            content: 'Hợp đồng đã quá ngày kết thúc và chuyển sang trạng thái EXPIRED chờ thanh lý.',
+            content: 'Hợp đồng đã quá ngày kết thúc và chuyển sang trạng thái hết hạn chờ thanh lý.',
             actionUrl: recipientId === landlordId
               ? `/landlord/contracts/${contract.id}`
               : `/contracts/${contract.id}`,

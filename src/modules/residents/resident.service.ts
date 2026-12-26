@@ -92,7 +92,7 @@ export class ResidentService {
       throw new ApiError(
         409,
         'INVITATION_NOT_PENDING',
-        'Lời mời không còn ở trạng thái chờ phản hồi (PENDING)',
+        'Lời mời không còn ở trạng thái chờ phản hồi',
       );
     }
 
@@ -173,7 +173,7 @@ export class ResidentService {
         throw new ApiError(
           409,
           'CONTRACT_NOT_ACTIVE',
-          'Chỉ có thể thực hiện thao tác khi hợp đồng đang ở trạng thái ACTIVE',
+          'Chỉ có thể thực hiện thao tác khi hợp đồng đang có hiệu lực',
         );
       }
 
@@ -190,7 +190,7 @@ export class ResidentService {
         throw new ApiError(
           400,
           'INVITEE_NOT_ELIGIBLE',
-          'Tài khoản được mời phải là người thuê (TENANT) đang hoạt động',
+          'Tài khoản được mời phải là người thuê đang hoạt động',
         );
       }
 
@@ -341,7 +341,7 @@ export class ResidentService {
           throw new ApiError(
             409,
             'CONTRACT_NOT_ACTIVE',
-            'Chỉ có thể chấp nhận lời mời khi hợp đồng đang ở trạng thái ACTIVE',
+            'Chỉ có thể chấp nhận lời mời khi hợp đồng đang có hiệu lực',
           );
         }
 
@@ -726,7 +726,7 @@ export class ResidentService {
           throw new ApiError(
             400,
             'CANNOT_REMOVE_PRIMARY_TENANT',
-            'Không thể gỡ Chủ hợp đồng khỏi danh sách cư trú (BR-10)',
+            'Không thể gỡ Chủ hợp đồng khỏi danh sách cư trú',
           );
         }
 
@@ -734,7 +734,7 @@ export class ResidentService {
           throw new ApiError(
             409,
             'CONTRACT_NOT_ACTIVE',
-            'Chỉ có thể gỡ người ở cùng khi hợp đồng đang ở trạng thái ACTIVE',
+            'Chỉ có thể gỡ người ở cùng khi hợp đồng đang có hiệu lực',
           );
         }
 

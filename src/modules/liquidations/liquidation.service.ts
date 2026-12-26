@@ -408,7 +408,7 @@ export async function updateDisputedLiquidation(
 ) {
   return withLockedLiquidation(input.id, { id: landlordId, role: 'LANDLORD' }, async (tx, liq) => {
     if (liq.status !== LIQUIDATION_STATUS.DISPUTED) {
-      throw new ApiError(409, 'INVALID_LIQUIDATION_STATUS', 'Chỉ có thể chỉnh sửa bảng thanh lý đang ở trạng thái DISPUTED');
+      throw new ApiError(409, 'INVALID_LIQUIDATION_STATUS', 'Chỉ có thể chỉnh sửa bảng thanh lý đang tranh chấp');
     }
     if (await hasOpenComplaintForContract(liq.contractId, tx)) {
       throw new ApiError(409, 'OPEN_COMPLAINT_BLOCKS_LIQUIDATION', 'Không thể chỉnh sửa khi đang có khiếu nại mở');
@@ -554,12 +554,18 @@ export async function confirmLiquidation(tenantId: string, liquidationId: string
       newData: { status: nextStatus, finalBalance: balance },
     });
 
+    const nextStatusLabel =
+      nextStatus === LIQUIDATION_STATUS.CONFIRMED
+        ? 'đã hoàn tất'
+        : nextStatus === LIQUIDATION_STATUS.AWAITING_PAYMENT
+          ? 'chờ người thuê thanh toán'
+          : 'chờ hoàn cọc';
     await createNotificationsBatch(tx, [{
       recipientId: liq.contract.room.property.landlordId,
       title: 'Người thuê đã xác nhận bảng thanh lý',
       eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.LIQUIDATION_CONFIRMED,
       payload: {
-        content: `Người thuê đã đồng ý bảng thanh lý (${nextStatus}).`,
+        content: `Người thuê đã đồng ý bảng thanh lý (${nextStatusLabel}).`,
         actionUrl: `/landlord/contracts/${liq.contractId}`,
         relatedEntityType: 'LIQUIDATION',
         relatedEntityId: liq.id,
