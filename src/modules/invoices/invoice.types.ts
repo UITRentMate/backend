@@ -260,6 +260,7 @@ export interface ListInvoicesQuery {
   status?: InvoiceStatus;
   invoiceType?: InvoiceType;
   billingMonth?: string;
+  search?: string;
   page: number;
   limit: number;
 }

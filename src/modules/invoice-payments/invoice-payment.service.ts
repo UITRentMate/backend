@@ -13,11 +13,12 @@ import { createNotificationsBatch } from '../../common/utils/notification.util';
 import { withHoldTransaction, type HoldActor } from '../contracts/contract.repository';
 import { mediaService } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
-import { mapToDebtSummary, mapToPaymentProof } from './invoice-payment.mapper';
+import { mapToDebtSummary, mapToFlatPaymentProof, mapToPaymentProof } from './invoice-payment.mapper';
 import {
   closeLiquidationContractAndRoom, countRemainingOverdueInvoices, createPendingPaymentProof,
-  findDebtDetailForActor, findDebtsForActor, findInvoiceForOverdueSyncTx, findInvoiceForProofSubmit,
-  findInvoiceScopeWithCoResident, findOverdueCandidateInvoices, findProofForLandlordReview,
+  findDebtDetailForActor, findDebtsForActor, findFlatProofsForActor, findInvoiceForOverdueSyncTx, findInvoiceForProofSubmit,
+  findInvoiceForReminder, findInvoiceScopeWithCoResident, findLatestInvoiceReminder,
+  findOverdueCandidateInvoices, findProofForLandlordReview,
   findProofHistory, lockInvoiceRow, updateInvoiceAfterPayment, updateProofReviewed,
   updateUserBadDebtFlag,
 } from './invoice-payment.repository';
@@ -98,7 +99,7 @@ export async function submitPaymentProof(
         eventType: BILLING_NOTIFICATION_EVENT_TYPE.PAYMENT_PROOF_SUBMITTED,
         payload: {
           content: `Người thuê đã gửi chứng từ thanh toán số tiền ${amountReported.toFixed(2)}đ.`,
-          actionUrl: `/landlord/invoices/${invoiceId}`,
+          actionUrl: '/landlord/utilities-invoices',
           relatedEntityType: 'INVOICE_PAYMENT_PROOF',
           relatedEntityId: created.id,
         },
@@ -122,6 +123,20 @@ export async function listPaymentProofs(actor: HoldActor, invoiceId: string) {
   if (!scoped) throw invoiceNotFound();
   const items = await findProofHistory(invoiceId);
   return { items: items.map(mapToPaymentProof) };
+}
+
+export async function listFlatPaymentProofs(
+  actor: HoldActor,
+  filter: { status?: string; invoiceId?: string; page: number; pageSize: number },
+) {
+  const { items, totalItems } = await findFlatProofsForActor(actor, filter);
+  return {
+    items: items.map(mapToFlatPaymentProof),
+    page: filter.page,
+    pageSize: filter.pageSize,
+    totalItems,
+    totalPages: Math.ceil(totalItems / filter.pageSize) || 0,
+  };
 }
 
 export async function confirmPaymentProof(
@@ -292,7 +307,7 @@ export async function listDebts(
   const now = new Date();
   const { items, totalItems } = await findDebtsForActor(actor, filter);
   return {
-    items: items.map((item) => mapToDebtSummary(item, now)),
+    items: items.map((item) => mapToDebtSummary(item, now, actor)),
     page: filter.page,
     pageSize: filter.pageSize,
     totalItems,
@@ -310,7 +325,73 @@ export async function getDebtDetail(actor: HoldActor, invoiceId: string) {
   }
   const refreshed = await findDebtDetailForActor(invoiceId, actor);
   if (!refreshed) throw invoiceNotFound();
-  return mapToDebtSummary(refreshed, new Date());
+  return mapToDebtSummary(refreshed, new Date(), actor);
+}
+
+export type InvoiceReminderResult =
+  | { kind: 'sent'; invoiceId: string; recipientId: string; nextAllowedAt: string }
+  | { kind: 'rate_limited'; retryAfterSeconds: number; nextAllowedAt: string };
+
+export async function remindDebt(
+  landlordId: string,
+  invoiceId: string,
+): Promise<InvoiceReminderResult> {
+  const preCheck = await findInvoiceForReminder(invoiceId, landlordId);
+  if (!preCheck) throw invoiceNotFound();
+
+  return withHoldTransaction(async (tx) => {
+    await lockInvoiceRow(tx, invoiceId);
+    const invoice = await findInvoiceForReminder(invoiceId, landlordId, tx);
+    if (!invoice) throw invoiceNotFound();
+    if (!OPEN_DEBT_INVOICE_STATUSES.some((s) => s === invoice.status)) {
+      throw new ApiError(
+        409,
+        'INVALID_INVOICE_STATUS',
+        'Chỉ có thể gửi nhắc nợ cho hóa đơn đang chờ thanh toán hoặc quá hạn',
+      );
+    }
+
+    const now = new Date();
+    const cooldownMs = BILLING_RULES.INVOICE_REMINDER_COOLDOWN_MS;
+    const since = new Date(now.getTime() - cooldownMs);
+    const recipientId = invoice.contract.tenantId;
+    const latest = await findLatestInvoiceReminder(invoiceId, recipientId, since, tx);
+    if (latest) {
+      const nextAllowedMs = latest.createdAt.getTime() + cooldownMs;
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.min(Math.ceil(cooldownMs / 1000), Math.ceil((nextAllowedMs - now.getTime()) / 1000)),
+      );
+      return {
+        kind: 'rate_limited' as const,
+        retryAfterSeconds,
+        nextAllowedAt: new Date(nextAllowedMs).toISOString(),
+      };
+    }
+
+    const summary = mapToDebtSummary(invoice, now, { id: landlordId, role: 'LANDLORD' });
+    const roomLabel = summary.roomCode ? `phòng ${summary.roomCode}` : 'phòng trọ';
+    const monthLabel = summary.billingMonth ? ` tháng ${summary.billingMonth}` : '';
+    const overdueLabel = summary.overdueDays > 0 ? ` (quá hạn ${summary.overdueDays} ngày)` : '';
+    await createNotificationsBatch(tx, [{
+      recipientId,
+      title: `Nhắc thanh toán hóa đơn${monthLabel}`,
+      eventType: BILLING_NOTIFICATION_EVENT_TYPE.INVOICE_REMINDER,
+      payload: {
+        content: `Hóa đơn ${roomLabel}${monthLabel} còn phải thanh toán ${summary.remainingAmount.toLocaleString('vi-VN')}đ${overdueLabel}.`,
+        actionUrl: `/invoices/${invoiceId}`,
+        relatedEntityType: AUDIT_ENTITY_TYPE.INVOICE,
+        relatedEntityId: invoiceId,
+      },
+    }]);
+
+    return {
+      kind: 'sent' as const,
+      invoiceId,
+      recipientId,
+      nextAllowedAt: new Date(now.getTime() + cooldownMs).toISOString(),
+    };
+  });
 }
 
 export async function syncOverdueInvoicesAndPenalties(
@@ -363,7 +444,7 @@ export async function syncOverdueInvoicesAndPenalties(
             eventType: BILLING_NOTIFICATION_EVENT_TYPE.INVOICE_OVERDUE,
             payload: {
               content: `Hóa đơn đã quá hạn ${overdueDays} ngày (phạt ${nextLateFee.toLocaleString('vi-VN')}đ).`,
-              actionUrl: recipientId === landlordId ? `/landlord/invoices/${invoice.id}` : `/invoices/${invoice.id}`,
+              actionUrl: recipientId === landlordId ? '/landlord/utilities-invoices' : `/invoices/${invoice.id}`,
               relatedEntityType: 'INVOICE',
               relatedEntityId: invoice.id,
             },
