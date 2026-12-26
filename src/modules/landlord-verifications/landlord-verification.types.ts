@@ -55,6 +55,7 @@ export interface CreateLandlordApplicationData {
 
 export interface AdminLandlordVerificationListQuery {
   status?: LandlordApplicationStatus;
+  applicantId?: string;
   page: number;
   limit: number;
 }

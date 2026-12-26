@@ -12,6 +12,19 @@ export const ADMIN_USER_ACCOUNT_STATUSES = [
 ] as const;
 export type AdminUserAccountStatus = (typeof ADMIN_USER_ACCOUNT_STATUSES)[number];
 
+export const ADMIN_ROOM_OCCUPANCY_STATUSES = [
+  'VACANT',
+  'HELD',
+  'RENTED',
+  'MAINTENANCE',
+] as const;
+export type AdminRoomOccupancyStatus =
+  (typeof ADMIN_ROOM_OCCUPANCY_STATUSES)[number];
+
+export const ADMIN_ROOM_VISIBILITY_STATUSES = ['VISIBLE', 'HIDDEN'] as const;
+export type AdminRoomVisibilityStatus =
+  (typeof ADMIN_ROOM_VISIBILITY_STATUSES)[number];
+
 export interface AdminUserSummaryRow {
   id: string;
   fullName: string;
@@ -106,6 +119,7 @@ export interface AdminUserOverviewStatsDTO {
 export interface AdminUserDetailResponseDTO {
   user: AdminUserDTO;
   stats: AdminUserOverviewStatsDTO;
+  latestLandlordApplicationId: string | null;
 }
 
 export interface LockAdminUserInput {
@@ -198,6 +212,103 @@ export interface UnlockAdminRoomInput {
 
 export interface AdminRoomModerationResponseDTO {
   room: AdminRoomDTO;
+}
+
+export interface ListAdminRoomsQuery {
+  adminLocked?: boolean;
+  visibilityStatus?: AdminRoomVisibilityStatus;
+  occupancyStatus?: AdminRoomOccupancyStatus;
+  keyword?: string;
+  page: number;
+  limit: number;
+}
+
+export interface AdminRoomLandlordDTO {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  accountStatus: string;
+}
+
+export interface AdminRoomPropertyDTO {
+  id: string;
+  name: string;
+  address: string;
+  status: string;
+  landlordId: string;
+  landlord: AdminRoomLandlordDTO;
+}
+
+export interface AdminRoomImageDTO {
+  id: string;
+  imageUrl: string;
+  sortOrder: number;
+}
+
+export interface AdminRoomListItemRow {
+  id: string;
+  propertyId: string;
+  roomCode: string;
+  floor: number | null;
+  areaM2: Prisma.Decimal;
+  maxOccupants: number;
+  monthlyRent: Prisma.Decimal;
+  depositRequired: Prisma.Decimal;
+  occupancyStatus: string;
+  visibilityStatus: string;
+  isArchived: boolean;
+  adminLocked: boolean;
+  adminLockReason: string | null;
+  adminLockedAt: Date | null;
+  createdAt: Date;
+  property: {
+    id: string;
+    name: string;
+    address: string;
+    status: string;
+    landlordId: string;
+    landlord: AdminRoomLandlordDTO;
+  };
+  images: Array<{
+    imageUrl: string;
+  }>;
+  _count: {
+    complaints: number;
+  };
+}
+
+export interface AdminRoomDetailRow extends Omit<AdminRoomListItemRow, 'images'> {
+  electricityRate: Prisma.Decimal;
+  waterRate: Prisma.Decimal;
+  images: Array<{
+    id: string;
+    imageUrl: string;
+    sortOrder: number;
+  }>;
+}
+
+export interface AdminRoomListItemDTO extends AdminRoomDTO {
+  floor: number | null;
+  areaM2: number;
+  maxOccupants: number;
+  monthlyRent: number;
+  depositRequired: number;
+  thumbnailUrl: string | null;
+  complaintsCount: number;
+  property: AdminRoomPropertyDTO;
+}
+
+export interface AdminRoomDetailDTO extends AdminRoomListItemDTO {
+  electricityRate: number;
+  waterRate: number;
+  images: AdminRoomImageDTO[];
+  activeComplaintsCount: number;
+}
+
+export interface ListAdminRoomsResponseDTO {
+  items: AdminRoomListItemDTO[];
+  pagination: AdminPaginationDTO;
 }
 
 export interface AdminAuditActorDTO {

@@ -144,9 +144,10 @@ export class LandlordVerificationRepository {
   public static async findAdminApplications(
     query: AdminLandlordVerificationListQuery,
   ): Promise<{ items: AdminLandlordVerificationRecord[]; total: number }> {
-    const where: Prisma.LandlordApplicationWhereInput = query.status
-      ? { status: query.status }
-      : {};
+    const where: Prisma.LandlordApplicationWhereInput = {
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.applicantId ? { userId: query.applicantId } : {}),
+    };
     const skip = (query.page - 1) * query.limit;
     const take = query.limit;
 
