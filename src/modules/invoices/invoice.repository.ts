@@ -665,6 +665,9 @@ export function findInvoiceForLifecycle(
   });
 }
 
+const UUID_SEARCH_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function findInvoicesForActor(
   actor: InvoiceActor,
   filter: ListInvoicesQuery,
@@ -693,12 +696,22 @@ export async function findInvoicesForActor(
         : { status: filter.status }
       : { status: { not: INVOICE_STATUS.DRAFT } };
 
+  const searchTerm = filter.search?.trim();
+  const searchOr: Prisma.InvoiceWhereInput[] = searchTerm
+    ? [
+        { contract: { room: { roomCode: { contains: searchTerm, mode: 'insensitive' } } } },
+        { contract: { tenant: { fullName: { contains: searchTerm, mode: 'insensitive' } } } },
+        ...(UUID_SEARCH_REGEX.test(searchTerm) ? [{ id: searchTerm }] : []),
+      ]
+    : [];
+
   const where: Prisma.InvoiceWhereInput = {
     ...(filter.contractId ? { contractId: filter.contractId } : {}),
     ...(filter.invoiceType ? { invoiceType: filter.invoiceType } : {}),
     ...(billingMonthDate ? { billingMonth: billingMonthDate } : {}),
     ...statusFilter,
     contract: contractScope,
+    ...(searchOr.length > 0 ? { AND: [{ OR: searchOr }] } : {}),
   };
 
   const skip = (filter.page - 1) * filter.limit;

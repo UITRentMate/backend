@@ -589,8 +589,8 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
             payload: {
               content: `Phòng ${validContract.room.roomCode}: chỉ số ${meterLabel} mới ${usageCalc.currentValue} (tiêu thụ ${usageCalc.usage}).`,
               actionUrl: isLandlord
-                ? `/contracts/${validContract.id}/invoices/${invoice.id}`
-                : `/landlord/contracts/${validContract.id}/invoices/${invoice.id}`,
+                ? '/invoices'
+                : '/landlord/utilities-invoices',
               relatedEntityType: AUDIT_ENTITY_TYPE.METER_READING,
               relatedEntityId: savedReading.id,
             },
