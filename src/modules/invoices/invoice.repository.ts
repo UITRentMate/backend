@@ -240,7 +240,7 @@ export function upsertMeterReading(
     previousValue: Prisma.Decimal;
     currentValue: Prisma.Decimal;
     unitPrice: Prisma.Decimal;
-    photoUrl: string;
+    photoUrl: string | null;
     recordedAt: Date;
   },
 ): Promise<MeterReadingWithInvoiceRow> {

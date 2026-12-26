@@ -120,7 +120,7 @@ function mapMeterReadingToDto(row: MeterReadingWithInvoiceRow): MeterReadingDto 
     currentValue,
     usage: roundTo3Decimals(currentValue - previousValue),
     unitPrice: row.unitPrice.toNumber(),
-    photoUrl: row.photoUrl,
+    photoUrl: row.photoUrl ?? null,
     recordedById: row.recordedById,
     recordedAt: row.recordedAt.toISOString(),
   };
@@ -370,6 +370,14 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
       throw contractNotFound();
     }
 
+    if (actor.role === 'TENANT' && input.meterType === METER_TYPE.ELECTRICITY) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Chỉ chủ trọ mới được ghi nhận chỉ số điện. Người thuê chỉ được nhập chỉ số nước.',
+      );
+    }
+
     const existingInvoice = await deps.findActiveMonthlyInvoiceForMonth(
       contract.id,
       billingMonthDate,
@@ -401,13 +409,13 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
     actor: InvoiceActor,
     contractId: string,
     input: RecordMeterReadingInput,
-    photoBuffer: Buffer,
+    photoBuffer?: Buffer,
   ): Promise<RecordMeterReadingResponse> {
     const billingMonthDate = parseBillingMonthToDate(input.billingMonth);
 
     await validateAndComputeBeforeUpload(actor, contractId, input, billingMonthDate);
 
-    const uploaded = await deps.uploadPhoto(contractId, photoBuffer);
+    const uploaded = photoBuffer ? await deps.uploadPhoto(contractId, photoBuffer) : null;
 
     try {
       return await deps.runInTransaction(async (tx) => {
@@ -450,6 +458,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           (await deps.createDraftMonthlyInvoice(tx, validContract.id, billingMonthDate));
 
         const now = new Date();
+        const nextPhotoUrl = uploaded ? uploaded.secureUrl : null;
         const savedReading = await deps.upsertMeterReading(tx, {
           invoiceId: invoice.id,
           recordedById: actor.id,
@@ -457,7 +466,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           previousValue: new Prisma.Decimal(usageCalc.previousValue.toFixed(3)),
           currentValue: new Prisma.Decimal(usageCalc.currentValue.toFixed(3)),
           unitPrice: new Prisma.Decimal(usageCalc.unitPrice.toFixed(2)),
-          photoUrl: uploaded.secureUrl,
+          photoUrl: nextPhotoUrl,
           recordedAt: now,
         });
 
@@ -562,7 +571,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
             usage: usageCalc.usage,
             unitPrice: usageCalc.unitPrice,
             amount: usageCalc.amount,
-            photoUrl: uploaded.secureUrl,
+            photoUrl: nextPhotoUrl,
           },
         });
 
@@ -596,7 +605,9 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         };
       });
     } catch (error) {
-      await deps.rollbackPhoto(uploaded.publicId);
+      if (uploaded) {
+        await deps.rollbackPhoto(uploaded.publicId);
+      }
       throw error;
     }
   }

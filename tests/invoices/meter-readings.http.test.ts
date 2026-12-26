@@ -128,13 +128,46 @@ test('HTTP POST /contracts/:contractId/meter-readings: kiểm tra file bắt bu�
   await withTestServer(async (base) => {
     stub(prisma.contract, 'findFirst', async () => makeMockContract());
 
-    // Thiếu multipart/form-data
-    const missingFile = await fetch(`${base}/contracts/${contractId}/meter-readings`, {
+    // JSON không ảnh: thành công với photoUrl = null (PR 3b)
+    stub(prisma.invoice, 'findFirst', async () => null);
+    stub(prisma.meterReading, 'findFirst', async () => null);
+    stub(prisma, '$transaction', async (fn: (tx: any) => Promise<any>) => {
+      const tx = {
+        $queryRaw: async () => [],
+        contract: { findFirst: async () => makeMockContract() },
+        invoice: {
+          findFirst: async () => null,
+          create: async () => ({ id: invoiceId, status: 'DRAFT' }),
+        },
+        meterReading: {
+          findFirst: async () => null,
+          upsert: async (args: { create: { photoUrl: string | null; meterType: string; currentValue: Prisma.Decimal } }) => ({
+            id: readingId,
+            invoiceId,
+            recordedById: landlordId,
+            meterType: args.create.meterType,
+            previousValue: new Prisma.Decimal('100.000'),
+            currentValue: args.create.currentValue,
+            unitPrice: new Prisma.Decimal('3500.00'),
+            photoUrl: args.create.photoUrl,
+            recordedAt: new Date('2026-04-02T10:00:00.000Z'),
+            invoice: { contractId, billingMonth: new Date('2026-04-01T00:00:00.000Z') },
+          }),
+        },
+        auditLog: { create: async () => ({}) },
+        notification: { create: async () => ({}) },
+      };
+      return fn(tx);
+    });
+
+    const jsonNoPhoto = await fetch(`${base}/contracts/${contractId}/meter-readings`, {
       method: 'POST',
       headers: { ...authHeader(landlordId), 'Content-Type': 'application/json' },
       body: JSON.stringify({ billingMonth: '2026-04', meterType: 'ELECTRICITY', currentValue: 150 }),
     });
-    assert.equal(missingFile.status, 400);
+    assert.equal(jsonNoPhoto.status, 201);
+    const jsonBody = (await jsonNoPhoto.json()) as { meterReading: { photoUrl: string | null } };
+    assert.equal(jsonBody.meterReading.photoUrl, null);
 
     // Sai Magic Bytes
     const badMagicForm = new FormData();
