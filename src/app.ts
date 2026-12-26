@@ -4,6 +4,7 @@ import { errorHandler } from './common/middleware/error-handler';
 
 import { adminRouter } from './modules/admin/admin.routes';
 import { adminDashboardRouter } from './modules/admin-dashboard/admin-dashboard.routes';
+import { landlordDashboardRouter } from './modules/landlord-dashboard/landlord-dashboard.routes';
 import { aiRouter } from './modules/ai/ai.routes';
 import { amenityRouter } from './modules/amenities/amenity.routes';
 import { authRoutes } from './modules/auth/auth.routes';
@@ -98,6 +99,7 @@ app.use(notificationRouter);
 app.use(repairTicketRouter);
 app.use(complaintRouter);
 app.use(adminDashboardRouter);
+app.use(landlordDashboardRouter);
 app.use(adminRouter);
 
 // Phân hệ Xác minh Chủ trọ (BE-P3-03 / Issue #32)
