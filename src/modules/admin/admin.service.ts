@@ -12,6 +12,10 @@ import type {
   AdminNotificationDTO,
   AdminNotificationRow,
   AdminRoomDTO,
+  AdminRoomDetailDTO,
+  AdminRoomDetailRow,
+  AdminRoomListItemDTO,
+  AdminRoomListItemRow,
   AdminRoomModerationResponseDTO,
   AdminRoomRow,
   AdminUserDTO,
@@ -21,6 +25,8 @@ import type {
   AdminUserSummaryRow,
   ListAdminAuditLogsQuery,
   ListAdminAuditLogsResponseDTO,
+  ListAdminRoomsQuery,
+  ListAdminRoomsResponseDTO,
   ListAdminUsersQuery,
   ListAdminUsersResponseDTO,
   LockAdminRoomInput,
@@ -116,6 +122,59 @@ function mapAdminRoom(row: AdminRoomRow): AdminRoomDTO {
   };
 }
 
+function mapAdminRoomListItem(row: AdminRoomListItemRow): AdminRoomListItemDTO {
+  return {
+    id: row.id,
+    propertyId: row.propertyId,
+    roomCode: row.roomCode,
+    floor: row.floor,
+    areaM2: Number(row.areaM2),
+    maxOccupants: row.maxOccupants,
+    monthlyRent: Number(row.monthlyRent),
+    depositRequired: Number(row.depositRequired),
+    occupancyStatus: row.occupancyStatus,
+    visibilityStatus: row.visibilityStatus,
+    isArchived: row.isArchived,
+    adminLocked: row.adminLocked,
+    adminLockReason: row.adminLockReason,
+    adminLockedAt: row.adminLockedAt ? row.adminLockedAt.toISOString() : null,
+    thumbnailUrl: row.images[0]?.imageUrl ?? null,
+    complaintsCount: row._count.complaints,
+    property: row.property,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function mapAdminRoomDetail(
+  row: AdminRoomDetailRow,
+  activeComplaintsCount: number,
+): AdminRoomDetailDTO {
+  return {
+    id: row.id,
+    propertyId: row.propertyId,
+    roomCode: row.roomCode,
+    floor: row.floor,
+    areaM2: Number(row.areaM2),
+    maxOccupants: row.maxOccupants,
+    monthlyRent: Number(row.monthlyRent),
+    depositRequired: Number(row.depositRequired),
+    electricityRate: Number(row.electricityRate),
+    waterRate: Number(row.waterRate),
+    occupancyStatus: row.occupancyStatus,
+    visibilityStatus: row.visibilityStatus,
+    isArchived: row.isArchived,
+    adminLocked: row.adminLocked,
+    adminLockReason: row.adminLockReason,
+    adminLockedAt: row.adminLockedAt ? row.adminLockedAt.toISOString() : null,
+    thumbnailUrl: row.images[0]?.imageUrl ?? null,
+    images: row.images,
+    complaintsCount: row._count.complaints,
+    activeComplaintsCount,
+    property: row.property,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 function mapAdminAuditLog(row: AdminAuditLogRow): AdminAuditLogDTO {
   return {
     id: row.id,
@@ -158,10 +217,14 @@ export const AdminService = {
       throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy người dùng');
     }
 
-    const stats = await AdminRepository.getUserOverviewStats(userId);
+    const [stats, latestLandlordApplicationId] = await Promise.all([
+      AdminRepository.getUserOverviewStats(userId),
+      AdminRepository.findLatestLandlordApplicationId(userId),
+    ]);
     return {
       user: mapAdminUser(user),
       stats,
+      latestLandlordApplicationId,
     };
   },
 
@@ -364,6 +427,27 @@ export const AdminService = {
         relatedComplaintId: input.relatedComplaintId ?? null,
       };
     });
+  },
+
+  async listRooms(query: ListAdminRoomsQuery): Promise<ListAdminRoomsResponseDTO> {
+    const { rows, total } = await AdminRepository.listRooms(query);
+    return {
+      items: rows.map(mapAdminRoomListItem),
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+      },
+    };
+  },
+
+  async getRoomDetail(roomId: string): Promise<AdminRoomDetailDTO> {
+    const found = await AdminRepository.findRoomDetailById(roomId);
+    if (!found) {
+      throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy phòng');
+    }
+    return mapAdminRoomDetail(found.row, found.activeComplaintsCount);
   },
 
   async lockRoom(

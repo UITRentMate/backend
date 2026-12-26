@@ -190,11 +190,13 @@ describe('AdminService - User Management', () => {
 
     stubRepo('findUserById', async () => makeUserRow({ role: 'LANDLORD' }));
     stubRepo('getUserOverviewStats', async () => stats);
+    stubRepo('findLatestLandlordApplicationId', async () => null);
 
     const result = await AdminService.getUserDetail(TARGET_USER_ID);
     assert.equal(result.user.id, TARGET_USER_ID);
     assert.equal(result.user.idCardNumber, '********1234');
     assert.deepEqual(result.stats, stats);
+    assert.equal(result.latestLandlordApplicationId, null);
     assertNoPasswordHash(result);
   });
 
