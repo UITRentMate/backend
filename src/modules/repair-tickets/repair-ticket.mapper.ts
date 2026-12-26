@@ -177,6 +177,7 @@ export function mapRepairTicketDetail(
     resolutionPlan: row.resolutionPlan ?? null,
     repairCost: toNullableNumber(row.repairCost),
     costBearer: (row.costBearer as RepairCostBearer | null) ?? null,
+    billedInvoiceId: row.billedInvoiceId ?? null,
     scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
     completedAt: row.completedAt ? row.completedAt.toISOString() : null,
     closedAt: row.closedAt ? row.closedAt.toISOString() : null,
