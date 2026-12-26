@@ -633,7 +633,7 @@ export class ViewingAppointmentService {
       );
 
       if (result.count === 0) {
-        throw new ApiError(409, 'CONFLICT', 'Lịch hẹn không còn ở trạng thái PENDING để từ chối');
+        throw new ApiError(409, 'CONFLICT', 'Lịch hẹn không còn ở trạng thái chờ xác nhận để từ chối');
       }
 
       if (appointment.tenantId) {

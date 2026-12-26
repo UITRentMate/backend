@@ -314,7 +314,7 @@ export async function cancelContractRenewal(actor: HoldActor, contractId: string
       throw new ApiError(403, 'FORBIDDEN', 'Chỉ người tạo đề xuất mới có quyền hủy đề xuất gia hạn');
     }
     if (renewal.status !== RENEWAL_STATUS.PENDING) {
-      throw new ApiError(409, 'INVALID_RENEWAL_STATUS', 'Chỉ có thể hủy đề xuất gia hạn đang ở trạng thái PENDING');
+      throw new ApiError(409, 'INVALID_RENEWAL_STATUS', 'Chỉ có thể hủy đề xuất gia hạn đang chờ phản hồi');
     }
     const updated = await updateRenewalStatus(tx, renewal.id, {
       status: RENEWAL_STATUS.CANCELLED,

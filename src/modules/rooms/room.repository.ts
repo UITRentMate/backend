@@ -277,11 +277,33 @@ export class RoomRepository {
     }
 
     if (query.district) {
-      conditions.push({
-        property: {
-          address: { contains: query.district, mode: 'insensitive' },
-        },
-      });
+      const normalized = query.district.trim();
+      if (normalized.length > 0) {
+        const base = normalized
+          .replace(/^(?:tp\.\s*|q\.\s*|h\.\s*|(?:thành phố|tp|quận|q|huyện|h)\s+)/i, '')
+          .trim();
+        const rawVariants =
+          base.toLocaleLowerCase('vi') === 'thủ đức'
+            ? ['TP. Thủ Đức', 'TP Thủ Đức', 'Thủ Đức']
+            : [normalized];
+        const seen = new Set<string>();
+        const variants = rawVariants.filter((variant) => {
+          const key = variant.toLocaleLowerCase('vi');
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        conditions.push({
+          OR: variants.flatMap((variant) => [
+            { property: { address: { startsWith: `${variant},`, mode: 'insensitive' } } },
+            { property: { address: { contains: `, ${variant},`, mode: 'insensitive' } } },
+            { property: { address: { contains: `,${variant},`, mode: 'insensitive' } } },
+            { property: { address: { endsWith: `, ${variant}`, mode: 'insensitive' } } },
+            { property: { address: { endsWith: `,${variant}`, mode: 'insensitive' } } },
+            { property: { address: { equals: variant, mode: 'insensitive' } } },
+          ]),
+        });
+      }
     }
 
     // 3. Numeric filters
