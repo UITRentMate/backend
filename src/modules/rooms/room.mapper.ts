@@ -99,7 +99,7 @@ export function mapToPublicRoomDetailDTO(
     roomId: room.id,
     roomCode: room.roomCode,
     title: `${room.property.name} - Phòng ${room.roomCode}`,
-    description: null, // Prisma Room hiện chưa có cột description, Phase 1 trả null theo Contract
+    description: room.description ?? null,
     areaM2: toNumber(room.areaM2),
     maxOccupants: room.maxOccupants,
     floor: room.floor,

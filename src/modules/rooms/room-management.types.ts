@@ -11,6 +11,7 @@ export interface CreateServiceFeeInput {
 
 export interface CreateRoomInput {
   roomCode: string;
+  description?: string | null;
   floor?: number | null;
   areaM2: number;
   maxOccupants: number;
@@ -24,6 +25,7 @@ export interface CreateRoomInput {
 
 export interface UpdateRoomInput {
   roomCode: string;
+  description?: string | null;
   floor?: number | null;
   areaM2: number;
   maxOccupants: number;
@@ -89,6 +91,7 @@ export interface LandlordRoomItemDTO {
   id: string;
   propertyId: string;
   roomCode: string;
+  description: string | null;
   floor: number | null;
   areaM2: number;
   maxOccupants: number;
@@ -108,6 +111,7 @@ export interface LandlordRoomDetailResponse {
   id: string;
   propertyId: string;
   roomCode: string;
+  description: string | null;
   floor: number | null;
   areaM2: number;
   maxOccupants: number;

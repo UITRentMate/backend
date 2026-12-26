@@ -137,6 +137,7 @@ model Room {
   id               String   @id @default(uuid()) @db.Uuid
   propertyId       String   @map("property_id") @db.Uuid
   roomCode         String   @map("room_code") @db.VarChar(50)
+  description      String?  @db.Text
   floor            Int?
   areaM2           Decimal  @map("area_m2") @db.Decimal(8, 2)
   maxOccupants     Int      @map("max_occupants")

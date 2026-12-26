@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  SEED_PROPERTIES,
+  SEED_ROOMS,
+  VERIFIED_ROOM_PHOTOS,
+} from '../../prisma/seed.catalog';
+import {
   SEED_IDS,
   assertSeedAllowed,
   assertSeedPassword,
@@ -80,4 +85,27 @@ test('buildPlaceholderImageUrl returns valid https placehold.co URL', () => {
   assert.equal(parsed.protocol, 'https:');
   assert.equal(parsed.hostname, 'placehold.co');
   assert.match(parsed.searchParams.get('text') ?? '', /Room A101/);
+});
+
+test('seed catalog covers 6 districts, >= 20 vacant rooms, real Unsplash photos, and descriptions', () => {
+  assert.equal(SEED_PROPERTIES.length, 6);
+  assert.ok(SEED_ROOMS.length >= 26, `Expected >= 26 rooms, got ${SEED_ROOMS.length}`);
+  const publicVacantRooms = SEED_ROOMS.filter(
+    (room) => room.occupancyStatus === 'VACANT' && room.visibilityStatus === 'VISIBLE' && !room.adminLocked,
+  );
+  assert.ok(
+    publicVacantRooms.length >= 20,
+    `Expected >= 20 public vacant rooms, got ${publicVacantRooms.length}`,
+  );
+  assert.equal(new Set(VERIFIED_ROOM_PHOTOS).size, VERIFIED_ROOM_PHOTOS.length);
+  for (const room of SEED_ROOMS) {
+    assert.ok(room.description.trim().length >= 30, `Room ${room.roomCode} description too short`);
+    assert.equal(room.photoUrls.length, 3);
+    assert.equal(new Set(room.photoUrls).size, 3, `Duplicate photos on ${room.roomCode}`);
+    for (const url of room.photoUrls) {
+      assert.match(url, /^https:\/\/images\.unsplash\.com\/photo-/);
+    }
+  }
+  const allImageIds = SEED_ROOMS.flatMap((room) => [...room.imageIds]);
+  assert.equal(new Set(allImageIds).size, allImageIds.length, 'Duplicate roomImage IDs');
 });

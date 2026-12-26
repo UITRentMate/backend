@@ -55,6 +55,10 @@ import {
   VIEWING_STATUS,
 } from '../src/modules/viewing-appointments/viewing-appointment.types';
 import {
+  SEED_PROPERTIES,
+  SEED_ROOMS,
+} from './seed.catalog';
+import {
   SEED_IDS,
   assertSeedAllowed,
   assertSeedPassword,
@@ -202,6 +206,7 @@ async function ensureRoom(data: {
   id: string;
   propertyId: string;
   roomCode: string;
+  description: string;
   floor: number;
   areaM2: number;
   maxOccupants: number;
@@ -220,6 +225,14 @@ async function ensureRoom(data: {
     select: { id: true },
   });
   if (existingById) {
+    await prisma.room.update({
+      where: { id: existingById.id },
+      data: {
+        description: data.description,
+        monthlyRent: data.monthlyRent,
+        depositRequired: data.depositRequired,
+      },
+    });
     return existingById.id;
   }
   const existingByCode = await prisma.room.findFirst({
@@ -230,6 +243,10 @@ async function ensureRoom(data: {
     select: { id: true },
   });
   if (existingByCode) {
+    await prisma.room.update({
+      where: { id: existingByCode.id },
+      data: { description: data.description },
+    });
     return existingByCode.id;
   }
   await prisma.room.create({
@@ -245,122 +262,19 @@ async function ensureRoom(data: {
 }
 
 async function seedPropertiesAndRooms(dates: SeedDates): Promise<void> {
-  const properties = [
-    {
-      id: SEED_IDS.properties.propA,
-      landlordId: SEED_IDS.users.landlord1,
-      name: 'Khu trọ Hòa Hưng',
-      address: '120 Cách Mạng Tháng 8, Phường 10, Quận 3, TP.HCM',
-      houseRules: 'Giữ yên tĩnh sau 22h30, không nuôi thú cưng lớn trong phòng.',
-      coverImageUrl: buildPlaceholderImageUrl('Khu tro Hoa Hung'),
-      status: 'ACTIVE',
-    },
-    {
-      id: SEED_IDS.properties.propB,
-      landlordId: SEED_IDS.users.landlord1,
-      name: 'Căn hộ Mini Làng Đại Học',
-      address: 'Đường Hàn Thuyên, Khu phố 6, TP. Thủ Đức, TP.HCM',
-      houseRules: 'Cổng khóa vân tay 24/7, khách ở qua đêm cần đăng ký tạm trú.',
-      coverImageUrl: buildPlaceholderImageUrl('Can ho Mini Lang Dai Hoc'),
-      status: 'ACTIVE',
-    },
-    {
-      id: SEED_IDS.properties.propC,
-      landlordId: SEED_IDS.users.landlord2,
-      name: 'Nhà trọ Tân Bình',
-      address: '45 Nguyễn Thái Bình, Phường 4, Quận Tân Bình, TP.HCM',
-      houseRules: 'Không hút thuốc tại hành lang chung.',
-      coverImageUrl: buildPlaceholderImageUrl('Nha tro Tan Binh'),
-      status: 'ACTIVE',
-    },
-  ];
-
-  for (const prop of properties) {
+  for (const prop of SEED_PROPERTIES) {
     await prisma.property.upsert({
       where: { id: prop.id },
       update: {
         name: prop.name,
         address: prop.address,
+        houseRules: prop.houseRules,
+        coverImageUrl: prop.coverImageUrl,
         status: prop.status,
       },
       create: prop,
     });
-  }
 
-  const rooms = [
-    { id: SEED_IDS.rooms.a101, propertyId: SEED_IDS.properties.propA, roomCode: 'A101', floor: 1, areaM2: 24, maxOccupants: 2, monthlyRent: 3800000, depositRequired: 3800000, electricityRate: 3800, waterRate: 18000, occupancyStatus: 'RENTED', visibilityStatus: 'VISIBLE' as const },
-    { id: SEED_IDS.rooms.a102, propertyId: SEED_IDS.properties.propA, roomCode: 'A102', floor: 1, areaM2: 26, maxOccupants: 2, monthlyRent: 4200000, depositRequired: 4200000, electricityRate: 3800, waterRate: 18000, occupancyStatus: 'RENTED', visibilityStatus: 'VISIBLE' as const },
-    { id: SEED_IDS.rooms.a201, propertyId: SEED_IDS.properties.propA, roomCode: 'A201', floor: 2, areaM2: 22, maxOccupants: 2, monthlyRent: 3500000, depositRequired: 3500000, electricityRate: 3800, waterRate: 18000, occupancyStatus: 'HELD', visibilityStatus: 'VISIBLE' as const },
-    { id: SEED_IDS.rooms.a202, propertyId: SEED_IDS.properties.propA, roomCode: 'A202', floor: 2, areaM2: 25, maxOccupants: 2, monthlyRent: 4000000, depositRequired: 4000000, electricityRate: 3800, waterRate: 18000, occupancyStatus: 'VACANT', visibilityStatus: 'VISIBLE' as const },
-    { id: SEED_IDS.rooms.a203, propertyId: SEED_IDS.properties.propA, roomCode: 'A203', floor: 2, areaM2: 28, maxOccupants: 3, monthlyRent: 4600000, depositRequired: 4600000, electricityRate: 3800, waterRate: 18000, occupancyStatus: 'VACANT', visibilityStatus: 'VISIBLE' as const },
-    { id: SEED_IDS.rooms.a301, propertyId: SEED_IDS.properties.propA, roomCode: 'A301', floor: 3, areaM2: 22, maxOccupants: 2, monthlyRent: 3400000, depositRequired: 3400000, electricityRate: 3800, waterRate: 18000, occupancyStatus: 'MAINTENANCE', visibilityStatus: 'HIDDEN' as const },
-    { id: SEED_IDS.rooms.b101, propertyId: SEED_IDS.properties.propB, roomCode: 'B101', floor: 1, areaM2: 25, maxOccupants: 2, monthlyRent: 3200000, depositRequired: 3200000, electricityRate: 3500, waterRate: 15000, occupancyStatus: 'HELD', visibilityStatus: 'VISIBLE' as const },
-    {
-      id: SEED_IDS.rooms.b102,
-      propertyId: SEED_IDS.properties.propB,
-      roomCode: 'B102',
-      floor: 1,
-      areaM2: 27,
-      maxOccupants: 2,
-      monthlyRent: 3500000,
-      depositRequired: 3500000,
-      electricityRate: 3500,
-      waterRate: 15000,
-      occupancyStatus: 'VACANT',
-      visibilityStatus: 'VISIBLE' as const,
-      adminLocked: true,
-      adminLockReason: 'Chờ xác minh phản ánh thông tin tin đăng phòng.',
-      adminLockedAt: new Date(dates.now.getTime() - 2 * DAY_MS),
-    },
-    { id: SEED_IDS.rooms.b201, propertyId: SEED_IDS.properties.propB, roomCode: 'B201', floor: 2, areaM2: 26, maxOccupants: 2, monthlyRent: 3600000, depositRequired: 3600000, electricityRate: 3500, waterRate: 15000, occupancyStatus: 'VACANT', visibilityStatus: 'VISIBLE' as const },
-    { id: SEED_IDS.rooms.c101, propertyId: SEED_IDS.properties.propC, roomCode: 'C101', floor: 1, areaM2: 23, maxOccupants: 2, monthlyRent: 3900000, depositRequired: 3900000, electricityRate: 3800, waterRate: 18000, occupancyStatus: 'VACANT', visibilityStatus: 'VISIBLE' as const },
-    { id: SEED_IDS.rooms.c102, propertyId: SEED_IDS.properties.propC, roomCode: 'C102', floor: 1, areaM2: 29, maxOccupants: 3, monthlyRent: 4800000, depositRequired: 4800000, electricityRate: 3800, waterRate: 18000, occupancyStatus: 'RENTED', visibilityStatus: 'VISIBLE' as const },
-  ];
-
-  for (const room of rooms) {
-    await ensureRoom(room);
-  }
-
-  const imageEntries = Object.entries(SEED_IDS.roomImages) as Array<
-    [keyof typeof SEED_IDS.rooms, string]
-  >;
-  for (const [key, imageId] of imageEntries) {
-    await prisma.roomImage.upsert({
-      where: { id: imageId },
-      update: {},
-      create: {
-        id: imageId,
-        roomId: SEED_IDS.rooms[key],
-        imageUrl: buildPlaceholderImageUrl(`Room ${key.toUpperCase()}`),
-        sortOrder: 0,
-      },
-    });
-  }
-
-  const serviceFees = [
-    { id: SEED_IDS.roomServiceFees.a101Trash, roomId: SEED_IDS.rooms.a101, feeName: 'Phí rác sinh hoạt', monthlyAmount: 50000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.a101Wifi, roomId: SEED_IDS.rooms.a101, feeName: 'Wi-Fi tốc độ cao', monthlyAmount: 100000, isRequired: false },
-    { id: SEED_IDS.roomServiceFees.a102Trash, roomId: SEED_IDS.rooms.a102, feeName: 'Phí rác sinh hoạt', monthlyAmount: 50000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.a102Wifi, roomId: SEED_IDS.rooms.a102, feeName: 'Wi-Fi tốc độ cao', monthlyAmount: 100000, isRequired: false },
-    { id: SEED_IDS.roomServiceFees.a201Trash, roomId: SEED_IDS.rooms.a201, feeName: 'Phí rác sinh hoạt', monthlyAmount: 50000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.a202Trash, roomId: SEED_IDS.rooms.a202, feeName: 'Phí rác sinh hoạt', monthlyAmount: 50000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.a203Trash, roomId: SEED_IDS.rooms.a203, feeName: 'Phí rác sinh hoạt', monthlyAmount: 50000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.a301Trash, roomId: SEED_IDS.rooms.a301, feeName: 'Phí rác sinh hoạt', monthlyAmount: 50000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.b101Wifi, roomId: SEED_IDS.rooms.b101, feeName: 'Wi-Fi chung', monthlyAmount: 80000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.b102Wifi, roomId: SEED_IDS.rooms.b102, feeName: 'Wi-Fi chung', monthlyAmount: 80000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.b201Wifi, roomId: SEED_IDS.rooms.b201, feeName: 'Wi-Fi chung', monthlyAmount: 80000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.c101Wifi, roomId: SEED_IDS.rooms.c101, feeName: 'Wi-Fi chung', monthlyAmount: 100000, isRequired: true },
-    { id: SEED_IDS.roomServiceFees.c102Wifi, roomId: SEED_IDS.rooms.c102, feeName: 'Wi-Fi chung', monthlyAmount: 100000, isRequired: true },
-  ];
-  for (const fee of serviceFees) {
-    await prisma.roomServiceFee.upsert({
-      where: { id: fee.id },
-      update: {},
-      create: fee,
-    });
-  }
-
-  for (const propertyId of Object.values(SEED_IDS.properties)) {
     for (const amenityId of [
       SEED_IDS.amenities.parking,
       SEED_IDS.amenities.security,
@@ -368,23 +282,77 @@ async function seedPropertiesAndRooms(dates: SeedDates): Promise<void> {
       SEED_IDS.amenities.wifi,
     ]) {
       await prisma.propertyAmenity.upsert({
-        where: { propertyId_amenityId: { propertyId, amenityId } },
+        where: { propertyId_amenityId: { propertyId: prop.id, amenityId } },
         update: {},
-        create: { propertyId, amenityId },
+        create: { propertyId: prop.id, amenityId },
       });
     }
   }
 
-  for (const roomId of Object.values(SEED_IDS.rooms)) {
-    for (const amenityId of [
-      SEED_IDS.amenities.ac,
-      SEED_IDS.amenities.fridge,
-      SEED_IDS.amenities.wifi,
-    ]) {
-      await prisma.roomAmenity.upsert({
-        where: { roomId_amenityId: { roomId, amenityId } },
+  for (const room of SEED_ROOMS) {
+    const resolvedRoomId = await ensureRoom({
+      id: room.id,
+      propertyId: room.propertyId,
+      roomCode: room.roomCode,
+      description: room.description,
+      floor: room.floor,
+      areaM2: room.areaM2,
+      maxOccupants: room.maxOccupants,
+      monthlyRent: room.monthlyRent,
+      depositRequired: room.depositRequired,
+      electricityRate: room.electricityRate,
+      waterRate: room.waterRate,
+      occupancyStatus: room.occupancyStatus,
+      visibilityStatus: room.visibilityStatus,
+      adminLocked: room.adminLocked,
+      adminLockReason: room.adminLockReason ?? null,
+      adminLockedAt: room.adminLocked ? new Date(dates.now.getTime() - 2 * DAY_MS) : null,
+    });
+
+    for (let idx = 0; idx < room.photoUrls.length; idx += 1) {
+      await prisma.roomImage.upsert({
+        where: { id: room.imageIds[idx] },
+        update: {
+          imageUrl: room.photoUrls[idx],
+          sortOrder: idx,
+        },
+        create: {
+          id: room.imageIds[idx],
+          roomId: resolvedRoomId,
+          imageUrl: room.photoUrls[idx],
+          sortOrder: idx,
+        },
+      });
+    }
+
+    for (const fee of room.serviceFees) {
+      await prisma.roomServiceFee.upsert({
+        where: { id: fee.id },
         update: {},
-        create: { roomId, amenityId },
+        create: {
+          id: fee.id,
+          roomId: resolvedRoomId,
+          feeName: fee.feeName,
+          monthlyAmount: fee.monthlyAmount,
+          isRequired: fee.isRequired,
+        },
+      });
+    }
+
+    const amenityList = room.hasBalcony
+      ? [
+          SEED_IDS.amenities.ac,
+          SEED_IDS.amenities.balcony,
+          SEED_IDS.amenities.fridge,
+          SEED_IDS.amenities.wifi,
+          SEED_IDS.amenities.washer,
+        ]
+      : [SEED_IDS.amenities.ac, SEED_IDS.amenities.fridge, SEED_IDS.amenities.wifi];
+    for (const amenityId of amenityList) {
+      await prisma.roomAmenity.upsert({
+        where: { roomId_amenityId: { roomId: resolvedRoomId, amenityId } },
+        update: {},
+        create: { roomId: resolvedRoomId, amenityId },
       });
     }
   }

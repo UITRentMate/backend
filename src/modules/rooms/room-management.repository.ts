@@ -183,6 +183,7 @@ export class RoomManagementRepository {
           data: {
             propertyId,
             roomCode: data.roomCode.trim(),
+            description: data.description ?? null,
             floor: data.floor ?? null,
             areaM2: data.areaM2,
             maxOccupants: data.maxOccupants,
@@ -321,6 +322,7 @@ export class RoomManagementRepository {
           where: { id: roomId },
           data: {
             roomCode: data.roomCode.trim(),
+            ...(data.description !== undefined ? { description: data.description } : {}),
             floor: data.floor ?? null,
             areaM2: data.areaM2,
             maxOccupants: data.maxOccupants,
