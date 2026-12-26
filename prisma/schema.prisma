@@ -759,6 +759,7 @@ model Conversation {
   category           String    @db.VarChar(25)
   relatedType        String    @map("related_type") @db.VarChar(30)
   relatedId          String    @map("related_id") @db.Uuid
+  inquiryTenantId    String?   @map("inquiry_tenant_id") @db.Uuid
   roomId             String?   @map("room_id") @db.Uuid
   roommateGroupId    String?   @map("roommate_group_id") @db.Uuid
   title              String?   @db.VarChar(200)
