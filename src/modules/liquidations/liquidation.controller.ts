@@ -4,7 +4,7 @@ import {
   confirmLiquidation, confirmLiquidationRefund, createContractLiquidation,
   createContractTerminationNotice, disputeLiquidation, getContractLiquidation,
   listAdminBadDebts, listTerminationNotices, unilateralContractLiquidation,
-  updateDisputedLiquidation, uploadLiquidationRefundProof,
+  updateDisputedLiquidation, uploadLiquidationEvidence, uploadLiquidationRefundProof,
 } from './liquidation.service';
 import {
   validateCreateTerminationNotice, validateDisputeLiquidation, validateLiquidationId,
@@ -45,6 +45,11 @@ export async function confirmLiquidationController(req: Request, res: Response):
 export async function disputeLiquidationController(req: Request, res: Response): Promise<void> {
   const input = validateDisputeLiquidation(req.params.liquidationId, req.body);
   res.status(200).json(await disputeLiquidation(res.locals.currentUser!.id, input));
+}
+
+export async function uploadLiquidationEvidenceController(req: Request, res: Response): Promise<void> {
+  const contractId = validateLiquidationId(req.params.contractId, 'contractId');
+  res.status(201).json(await uploadLiquidationEvidence(contractId, req.file!.buffer));
 }
 
 export async function uploadRefundProofController(req: Request, res: Response): Promise<void> {

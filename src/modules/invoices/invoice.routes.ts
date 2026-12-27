@@ -11,7 +11,7 @@ import {
   recordMeterReadingController,
   updateDraftInvoiceController,
 } from './invoice.controller';
-import { authorizeMeterReadingPreUpload, uploadMeterPhoto } from './invoice.middleware';
+import { authorizeMeterReadingPreUpload, uploadOptionalMeterPhoto } from './invoice.middleware';
 import {
   validateContractIdParam,
   validateInvoiceIdParam,
@@ -25,7 +25,7 @@ invoiceRouter.post(
   requireRole('LANDLORD', 'TENANT'),
   validateContractIdParam,
   authorizeMeterReadingPreUpload,
-  uploadMeterPhoto,
+  uploadOptionalMeterPhoto,
   recordMeterReadingController,
 );
 

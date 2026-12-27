@@ -56,6 +56,10 @@ const adminVerificationListQuerySchema = z.object({
       })
       .optional(),
   ),
+  applicantId: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().uuid('Mã ứng viên không đúng định dạng UUID').optional(),
+  ),
   page: positiveIntFromQuery('page', 1, MAX_ADMIN_VERIFICATION_PAGE),
   limit: positiveIntFromQuery('limit', 1, MAX_ADMIN_VERIFICATION_LIMIT),
   pageSize: positiveIntFromQuery('pageSize', 1, MAX_ADMIN_VERIFICATION_LIMIT),
@@ -97,6 +101,10 @@ export function validateAdminVerificationListQuery(
 
   if (data.status !== undefined) {
     result.status = data.status;
+  }
+
+  if (data.applicantId !== undefined) {
+    result.applicantId = data.applicantId.toLowerCase();
   }
 
   return result;

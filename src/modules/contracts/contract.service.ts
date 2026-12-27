@@ -7,16 +7,16 @@ import {
 } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
-import { createNotificationsBatch } from '../../common/utils/notification.util';
+import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
 import { unlockGroupByRentalRequestId } from '../../common/utils/roommate-group-lock.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import { mediaService } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
 import {
   activateRoomAsRented, createHandoverRecord, findContractDetailForActor, findContractRoom,
-  findContractsForActor, findHoldContract, findLifecycleContract, findLiveContract,
-  findOtherOccupiedContract, findOverdueHoldCandidates, findPrimaryContractRoom, lockHoldContract,
-  lockHoldRoom, releaseHeldRoom, updateClosedHold, updateContractDraftTerms,
+  findContractsForActor, findHoldContract, findLatestDepositReminder, findLifecycleContract,
+  findLiveContract, findOtherOccupiedContract, findOverdueHoldCandidates, findPrimaryContractRoom,
+  lockHoldContract, lockHoldRoom, releaseHeldRoom, updateClosedHold, updateContractDraftTerms,
   updateContractLifecycleState, withHoldTransaction, type HoldActor,
 } from './contract.repository';
 import { mapToContract, mapToContractDetail, mapToHandoverRecord } from './contract.mapper';
@@ -195,7 +195,7 @@ async function withLockedPrimaryContract<T>(
 
 export async function listMyContracts(
   actor: HoldActor,
-  filter: { status?: string; page: number; pageSize: number },
+  filter: { status?: string; search?: string; page: number; pageSize: number },
 ) {
   const { items, totalItems } = await findContractsForActor(actor, filter);
   return {
@@ -526,6 +526,62 @@ export function activateContract(landlordId: string, contractId: string) {
       ...mapToContract(updated),
       acceptedAt: updated.acceptedAt?.toISOString() ?? null,
       activatedAt: updated.activatedAt?.toISOString() ?? null,
+    };
+  });
+}
+
+export type DepositReminderResult =
+  | { kind: 'sent'; contractId: string; sentAt: string; nextAllowedAt: string }
+  | { kind: 'rate_limited'; retryAfterSeconds: number; nextAllowedAt: string };
+
+export async function sendDepositReminder(
+  landlordId: string,
+  contractId: string,
+): Promise<DepositReminderResult> {
+  return withLockedPrimaryContract({ id: landlordId, role: 'LANDLORD' }, contractId, async (tx, contract, now) => {
+    if (contract.status !== CONTRACT_STATUS.AWAITING_DEPOSIT) {
+      throw invalidContractStatus('Chỉ có thể gửi nhắc đóng cọc khi hợp đồng đang chờ tiền cọc');
+    }
+
+    const cooldownMs = PHASE3_TIME_LIMITS_MS.DEPOSIT_REMINDER_COOLDOWN_MS;
+    const since = new Date(now.getTime() - cooldownMs);
+    const latest = await findLatestDepositReminder(contractId, contract.tenantId, since, tx);
+    if (latest) {
+      const nextAllowedMs = latest.createdAt.getTime() + cooldownMs;
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.min(Math.ceil(cooldownMs / 1000), Math.ceil((nextAllowedMs - now.getTime()) / 1000)),
+      );
+      return {
+        kind: 'rate_limited' as const,
+        retryAfterSeconds,
+        nextAllowedAt: new Date(nextAllowedMs).toISOString(),
+      };
+    }
+
+    const roomLabel = contract.room?.roomCode && contract.room?.property?.name
+      ? `phòng ${contract.room.roomCode} (${contract.room.property.name})`
+      : 'phòng trọ';
+    const deadlineLabel = contract.depositDeadlineAt
+      ? ` trước ${contract.depositDeadlineAt.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}`
+      : '';
+    await createNotification(tx, {
+      recipientId: contract.tenantId,
+      title: 'Nhắc nộp tiền đặt cọc giữ phòng',
+      eventType: NOTIFICATION_EVENT_TYPE.DEPOSIT_REMINDER,
+      payload: {
+        content: `Vui lòng hoàn tất nộp biên nhận đặt cọc cho ${roomLabel}${deadlineLabel}.`,
+        actionUrl: `/contracts/${contractId}`,
+        relatedEntityType: 'CONTRACT',
+        relatedEntityId: contractId,
+      },
+    });
+
+    return {
+      kind: 'sent' as const,
+      contractId,
+      sentAt: now.toISOString(),
+      nextAllowedAt: new Date(now.getTime() + cooldownMs).toISOString(),
     };
   });
 }

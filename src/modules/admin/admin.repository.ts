@@ -8,11 +8,14 @@ import { prisma } from '../../infrastructure/database/prisma';
 import type {
   AdminAuditLogRow,
   AdminNotificationRow,
+  AdminRoomDetailRow,
+  AdminRoomListItemRow,
   AdminRoomRow,
   AdminUserOverviewStatsDTO,
   AdminUserRow,
   AdminUserSummaryRow,
   ListAdminAuditLogsQuery,
+  ListAdminRoomsQuery,
   ListAdminUsersQuery,
   PrismaDbClient,
 } from './admin.types';
@@ -72,6 +75,82 @@ export const ADMIN_ROOM_SELECT = {
       name: true,
       landlordId: true,
     },
+  },
+} satisfies Prisma.RoomSelect;
+
+export const ADMIN_ROOM_PROPERTY_SELECT = {
+  id: true,
+  name: true,
+  address: true,
+  status: true,
+  landlordId: true,
+  landlord: {
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      phone: true,
+      accountStatus: true,
+    },
+  },
+} satisfies Prisma.PropertySelect;
+
+export const ADMIN_ROOM_LIST_SELECT = {
+  id: true,
+  propertyId: true,
+  roomCode: true,
+  floor: true,
+  areaM2: true,
+  maxOccupants: true,
+  monthlyRent: true,
+  depositRequired: true,
+  occupancyStatus: true,
+  visibilityStatus: true,
+  isArchived: true,
+  adminLocked: true,
+  adminLockReason: true,
+  adminLockedAt: true,
+  createdAt: true,
+  property: {
+    select: ADMIN_ROOM_PROPERTY_SELECT,
+  },
+  images: {
+    select: { imageUrl: true },
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    take: 1,
+  },
+  _count: {
+    select: { complaints: true },
+  },
+} satisfies Prisma.RoomSelect;
+
+export const ADMIN_ROOM_DETAIL_SELECT = {
+  id: true,
+  propertyId: true,
+  roomCode: true,
+  floor: true,
+  areaM2: true,
+  maxOccupants: true,
+  monthlyRent: true,
+  depositRequired: true,
+  electricityRate: true,
+  waterRate: true,
+  occupancyStatus: true,
+  visibilityStatus: true,
+  isArchived: true,
+  adminLocked: true,
+  adminLockReason: true,
+  adminLockedAt: true,
+  createdAt: true,
+  property: {
+    select: ADMIN_ROOM_PROPERTY_SELECT,
+  },
+  images: {
+    select: { id: true, imageUrl: true, sortOrder: true },
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+  },
+  _count: {
+    select: { complaints: true },
   },
 } satisfies Prisma.RoomSelect;
 
@@ -238,6 +317,80 @@ export const AdminRepository = {
 
   async lockRoomRowForUpdate(tx: PrismaDbClient, roomId: string): Promise<void> {
     await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${roomId}::uuid FOR UPDATE`;
+  },
+
+  async findLatestLandlordApplicationId(
+    userId: string,
+    db: PrismaDbClient = prisma,
+  ): Promise<string | null> {
+    const latest = await db.landlordApplication.findFirst({
+      where: { userId },
+      orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+      select: { id: true },
+    });
+    return latest?.id ?? null;
+  },
+
+  async listRooms(
+    query: ListAdminRoomsQuery,
+  ): Promise<{ rows: AdminRoomListItemRow[]; total: number }> {
+    const where: Prisma.RoomWhereInput = {};
+
+    if (query.adminLocked !== undefined) {
+      where.adminLocked = query.adminLocked;
+    }
+    if (query.visibilityStatus !== undefined) {
+      where.visibilityStatus = query.visibilityStatus;
+    }
+    if (query.occupancyStatus !== undefined) {
+      where.occupancyStatus = query.occupancyStatus;
+    }
+    if (query.keyword !== undefined) {
+      where.OR = [
+        { roomCode: { contains: query.keyword, mode: 'insensitive' } },
+        { property: { name: { contains: query.keyword, mode: 'insensitive' } } },
+        { property: { address: { contains: query.keyword, mode: 'insensitive' } } },
+        {
+          property: {
+            landlord: { fullName: { contains: query.keyword, mode: 'insensitive' } },
+          },
+        },
+      ];
+    }
+
+    const skip = (query.page - 1) * query.limit;
+    const [rows, total] = await Promise.all([
+      prisma.room.findMany({
+        where,
+        select: ADMIN_ROOM_LIST_SELECT,
+        orderBy: [{ adminLocked: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take: query.limit,
+      }),
+      prisma.room.count({ where }),
+    ]);
+
+    return { rows, total };
+  },
+
+  async findRoomDetailById(
+    roomId: string,
+    db: PrismaDbClient = prisma,
+  ): Promise<{ row: AdminRoomDetailRow; activeComplaintsCount: number } | null> {
+    const row = await db.room.findUnique({
+      where: { id: roomId },
+      select: ADMIN_ROOM_DETAIL_SELECT,
+    });
+    if (!row) {
+      return null;
+    }
+    const activeComplaintsCount = await db.complaint.count({
+      where: {
+        targetRoomId: roomId,
+        status: { in: ['SUBMITTED', 'INVESTIGATING', 'NEED_MORE_INFO'] },
+      },
+    });
+    return { row, activeComplaintsCount };
   },
 
   async findRoomById(

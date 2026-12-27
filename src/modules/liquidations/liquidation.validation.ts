@@ -4,8 +4,11 @@ import multer from 'multer';
 import { z } from 'zod';
 
 import { LIQUIDATION_TARGET_ROOM_STATUS } from '../../common/constants/contract-lifecycle.constants';
+import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { validateUploadedImageFile } from '../../common/utils/cloudinary.util';
+import type { HoldActor } from '../contracts/contract.repository';
+import { findContractForLiquidationEvidence } from './liquidation.repository';
 
 const uuidSchema = z.uuid();
 const dateStringSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày phải có định dạng YYYY-MM-DD');
@@ -123,7 +126,46 @@ const receiveSingleImage = (fieldName: string) =>
     limits: { files: 1, fields: 4, fieldSize: 2048, fileSize: 5 * 1024 * 1024 },
   }).single(fieldName);
 
-export function uploadLiquidationImage(fieldName: 'refundProof' | 'inspectionPhoto'): RequestHandler {
+const LIQUIDATION_EVIDENCE_ALLOWED_STATUSES = new Set<string>([
+  CONTRACT_STATUS.ACTIVE,
+  CONTRACT_STATUS.EXPIRED,
+  CONTRACT_STATUS.LIQUIDATING,
+]);
+
+export function authorizeLiquidationEvidencePreUpload(
+  lookup: (
+    contractId: string,
+    actor: HoldActor,
+  ) => Promise<{ id: string; status: string } | null> = findContractForLiquidationEvidence,
+): RequestHandler {
+  return async (req, res, next) => {
+    try {
+      const actor = res.locals.currentUser;
+      if (!actor) {
+        return next(new ApiError(401, 'UNAUTHORIZED', 'Cần access token'));
+      }
+      const contractId = validateLiquidationId(req.params.contractId, 'contractId');
+      const contract = await lookup(contractId, actor);
+      if (!contract) {
+        return next(new ApiError(404, 'CONTRACT_NOT_FOUND', 'Không tìm thấy hợp đồng'));
+      }
+      if (!LIQUIDATION_EVIDENCE_ALLOWED_STATUSES.has(contract.status)) {
+        return next(
+          new ApiError(
+            409,
+            'INVALID_CONTRACT_STATUS',
+            'Chỉ có thể tải ảnh bằng chứng thanh lý khi hợp đồng đang ACTIVE, EXPIRED hoặc LIQUIDATING',
+          ),
+        );
+      }
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+export function uploadLiquidationImage(fieldName: 'file' | 'refundProof' | 'inspectionPhoto'): RequestHandler {
   const middleware = receiveSingleImage(fieldName);
   return (req, res, next) => {
     if (!req.is('multipart/form-data')) {

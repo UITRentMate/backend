@@ -43,19 +43,19 @@ const SUGGESTED_LINKS_BY_ROLE: Readonly<Record<UserRole, readonly SuggestedLink[
   TENANT: [
     { label: 'Hợp đồng của tôi', path: '/contracts' },
     { label: 'Hóa đơn & Thanh toán', path: '/invoices' },
-    { label: 'Phiếu sửa chữa', path: '/repair-tickets' },
+    { label: 'Phiếu sửa chữa', path: '/incidents' },
     { label: 'Khiếu nại của tôi', path: '/complaints' },
     { label: 'Tìm phòng trọ', path: '/rooms' },
   ],
   LANDLORD: [
     { label: 'Quản lý khu trọ', path: '/landlord/properties' },
     { label: 'Quản lý hợp đồng', path: '/landlord/contracts' },
-    { label: 'Quản lý hóa đơn', path: '/landlord/invoices' },
-    { label: 'Xử lý sự cố', path: '/landlord/repair-tickets' },
+    { label: 'Quản lý hóa đơn', path: '/landlord/utilities-invoices' },
+    { label: 'Xử lý sự cố', path: '/landlord/incidents' },
   ],
   ADMIN: [
     { label: 'Tổng quan hệ thống', path: '/admin/dashboard' },
-    { label: 'Duyệt đơn chủ trọ', path: '/admin/landlord-verifications' },
+    { label: 'Duyệt đơn chủ trọ', path: '/admin/landlord-kyc' },
     { label: 'Xử lý khiếu nại', path: '/admin/complaints' },
   ],
 };

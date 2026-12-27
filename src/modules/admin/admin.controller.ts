@@ -7,6 +7,7 @@ import {
   validateAdminRoomIdParam,
   validateAdminUserIdParam,
   validateListAdminAuditLogsQuery,
+  validateListAdminRoomsQuery,
   validateListAdminUsersQuery,
   validateLockAdminRoomBody,
   validateLockAdminUserBody,
@@ -95,6 +96,34 @@ export class AdminController {
       const input = validateWarnAdminUserBody(req.body);
       const result = await AdminService.warnUser(userId, input, actor);
       res.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async listRooms(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const query = validateListAdminRoomsQuery(req.query);
+      const result = await AdminService.listRooms(query);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getRoomDetail(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const roomId = validateAdminRoomIdParam(req.params.roomId);
+      const result = await AdminService.getRoomDetail(roomId);
+      res.status(200).json(result);
     } catch (error) {
       next(error);
     }

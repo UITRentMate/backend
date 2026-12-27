@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import { ApiError } from '../../common/errors/api-error';
 import {
+  ADMIN_ROOM_OCCUPANCY_STATUSES,
+  ADMIN_ROOM_VISIBILITY_STATUSES,
   ADMIN_USER_ACCOUNT_STATUSES,
   ADMIN_USER_ROLES,
   type ListAdminAuditLogsQuery,
+  type ListAdminRoomsQuery,
   type ListAdminUsersQuery,
   type LockAdminRoomInput,
   type LockAdminUserInput,
@@ -320,8 +323,50 @@ export function validateWarnAdminUserBody(body: unknown): WarnAdminUserInput {
   return parseZod(warnUserBodySchema, body ?? {});
 }
 
+const listRoomsQuerySchema = z.strictObject({
+  adminLocked: booleanQueryField('adminLocked'),
+  visibilityStatus: z.preprocess(
+    emptyStringToUndefined,
+    z
+      .enum(ADMIN_ROOM_VISIBILITY_STATUSES, {
+        error: `visibilityStatus phải thuộc ${ADMIN_ROOM_VISIBILITY_STATUSES.join(' | ')}`,
+      })
+      .optional(),
+  ),
+  occupancyStatus: z.preprocess(
+    emptyStringToUndefined,
+    z
+      .enum(ADMIN_ROOM_OCCUPANCY_STATUSES, {
+        error: `occupancyStatus phải thuộc ${ADMIN_ROOM_OCCUPANCY_STATUSES.join(' | ')}`,
+      })
+      .optional(),
+  ),
+  keyword: z.preprocess(
+    emptyStringToUndefined,
+    z
+      .string({ error: 'keyword phải là chuỗi' })
+      .trim()
+      .max(200, 'keyword tối đa 200 ký tự')
+      .optional(),
+  ),
+  page: strictIntQueryField('page', 1),
+  limit: strictIntQueryField('limit', 1, MAX_ADMIN_USERS_LIMIT),
+});
+
 export function validateAdminRoomIdParam(roomId: unknown): string {
   return parseZod(roomIdParamSchema, roomId);
+}
+
+export function validateListAdminRoomsQuery(query: unknown): ListAdminRoomsQuery {
+  const parsed = parseZod(listRoomsQuerySchema, query ?? {});
+  return {
+    adminLocked: parsed.adminLocked,
+    visibilityStatus: parsed.visibilityStatus,
+    occupancyStatus: parsed.occupancyStatus,
+    keyword: parsed.keyword,
+    page: parsed.page ?? DEFAULT_ADMIN_USERS_PAGE,
+    limit: parsed.limit ?? DEFAULT_ADMIN_USERS_LIMIT,
+  };
 }
 
 export function validateLockAdminRoomBody(body: unknown): LockAdminRoomInput {

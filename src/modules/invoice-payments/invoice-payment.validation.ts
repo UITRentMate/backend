@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import multer from 'multer';
 import { z } from 'zod';
 
-import { OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
+import { OPEN_DEBT_INVOICE_STATUSES, PAYMENT_PROOF_STATUS } from '../../common/constants/billing.constants';
 import { ApiError } from '../../common/errors/api-error';
 import { validateUploadedImageFile } from '../../common/utils/cloudinary.util';
 
@@ -126,4 +126,26 @@ export function validateListDebtsQuery(query: unknown) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Tham số lọc công nợ không hợp lệ', toFieldErrors(parsed.error));
   }
   return parsed.data;
+}
+
+const proofStatusValues = Object.values(PAYMENT_PROOF_STATUS) as [string, ...string[]];
+const listFlatProofsQuerySchema = z.strictObject({
+  status: z.enum(proofStatusValues).optional(),
+  invoiceId: z.uuid().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+export function validateListFlatProofsQuery(query: unknown) {
+  const parsed = listFlatProofsQuerySchema.safeParse(query ?? {});
+  if (!parsed.success) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Tham số lọc chứng từ thanh toán không hợp lệ', toFieldErrors(parsed.error));
+  }
+  return {
+    status: parsed.data.status,
+    invoiceId: parsed.data.invoiceId,
+    page: parsed.data.page,
+    pageSize: parsed.data.pageSize ?? parsed.data.limit ?? 20,
+  };
 }

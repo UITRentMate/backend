@@ -19,7 +19,7 @@ export async function recordMeterReadingController(req: Request, res: Response):
     res.locals.currentUser!,
     contractId,
     input,
-    req.file!.buffer,
+    req.file?.buffer,
   );
   res.status(201).json(result);
 }

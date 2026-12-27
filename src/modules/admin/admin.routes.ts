@@ -34,6 +34,18 @@ adminRouter.post(
   AdminController.warnUser,
 );
 
+adminRouter.get(
+  '/api/v1/admin/rooms',
+  requireRole('ADMIN'),
+  AdminController.listRooms,
+);
+
+adminRouter.get(
+  '/api/v1/admin/rooms/:roomId',
+  requireRole('ADMIN'),
+  AdminController.getRoomDetail,
+);
+
 adminRouter.patch(
   '/api/v1/admin/rooms/:roomId/lock',
   requireRole('ADMIN'),

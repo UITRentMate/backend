@@ -196,6 +196,26 @@ export class PropertyRepository {
   }
 
   /**
+   * Lấy thông tin tối thiểu để kiểm tra quyền sở hữu và trạng thái khu trọ
+   */
+  public static async findPropertyStatusById(propertyId: string) {
+    return prisma.property.findUnique({
+      where: { id: propertyId },
+      select: { id: true, landlordId: true, status: true },
+    });
+  }
+
+  /**
+   * Khôi phục khu trọ từ ARCHIVED về ACTIVE một cách nguyên tử (chống TOCTOU)
+   */
+  public static async unarchiveProperty(propertyId: string, landlordId: string) {
+    return prisma.property.updateMany({
+      where: { id: propertyId, landlordId, status: 'ARCHIVED' },
+      data: { status: 'ACTIVE' },
+    });
+  }
+
+  /**
    * Đếm số lượng hợp đồng thuê đang có hiệu lực đối với các phòng trong khu trọ.
    * Các trạng thái kết thúc/không còn hiệu lực gồm: TERMINATED, CANCELLED, EXPIRED, LIQUIDATED.
    */

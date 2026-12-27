@@ -4,7 +4,8 @@ import { requireRole } from '../../common/middleware/require-role';
 import {
   acceptContractTermsController, activateContractController, cancelContractHoldController,
   getContractDetailController, listMyContractsController, recordContractHandoverController,
-  requestContractRevisionController, sendContractDraftController, updateContractDraftController,
+  requestContractRevisionController, sendContractDraftController, sendDepositReminderController,
+  updateContractDraftController,
 } from './contract.controller';
 import { uploadHandoverPhotos, validateContractIdParam } from './contract.validation';
 
@@ -64,4 +65,10 @@ contractRouter.patch(
   '/api/v1/contracts/:contractId/cancel-hold',
   requireRole('LANDLORD', 'TENANT'),
   cancelContractHoldController,
+);
+
+contractRouter.post(
+  '/api/v1/contracts/:contractId/deposit-reminder',
+  requireRole('LANDLORD'),
+  sendDepositReminderController,
 );

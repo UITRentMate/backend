@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 
 import {
   acceptContractTerms, activateContract, cancelContractHold, getContractDetail,
   listMyContracts, recordContractHandover, requestContractRevision, sendContractDraft,
-  updateContractDraft,
+  sendDepositReminder, updateContractDraft,
 } from './contract.service';
 import {
   validateCancelContractHold, validateContractId, validateHandoverBody,
@@ -53,4 +54,24 @@ export async function activateContractController(req: Request, res: Response): P
 export async function cancelContractHoldController(req: Request, res: Response): Promise<void> {
   const { contractId, reason } = validateCancelContractHold(req.params.contractId, req.body);
   res.status(200).json(await cancelContractHold(res.locals.currentUser!, contractId, reason));
+}
+
+export async function sendDepositReminderController(req: Request, res: Response): Promise<void> {
+  const contractId = validateContractId(req.params.contractId);
+  const result = await sendDepositReminder(res.locals.currentUser!.id, contractId);
+  if (result.kind === 'rate_limited') {
+    res.setHeader('Retry-After', String(result.retryAfterSeconds));
+    res.status(429).json({
+      success: false,
+      code: 'RATE_LIMITED',
+      message: `Bạn vừa gửi nhắc cọc gần đây. Vui lòng thử lại sau ${Math.ceil(result.retryAfterSeconds / 60)} phút.`,
+      traceId: randomUUID(),
+    });
+    return;
+  }
+  res.status(200).json({
+    contractId: result.contractId,
+    sentAt: result.sentAt,
+    nextAllowedAt: result.nextAllowedAt,
+  });
 }

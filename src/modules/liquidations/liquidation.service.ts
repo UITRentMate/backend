@@ -992,6 +992,31 @@ export async function syncAutoConfirmRefunds(now = new Date(), contractId?: stri
   return { confirmedCount };
 }
 
+export type LiquidationEvidenceUploader = (
+  buffer: Buffer,
+  options: { folder: string; publicId: string },
+) => Promise<UploadResult>;
+
+export async function uploadLiquidationEvidence(
+  contractId: string,
+  fileBuffer: Buffer,
+  uploader: LiquidationEvidenceUploader = (buffer, options) =>
+    mediaService.uploadStream(buffer, options),
+): Promise<{ url: string; publicId: string }> {
+  try {
+    const uploaded = await uploader(fileBuffer, {
+      folder: `rentmate/liquidations/${contractId}`,
+      publicId: `evidence-${randomUUID()}`,
+    });
+    return {
+      url: uploaded.secureUrl,
+      publicId: uploaded.publicId,
+    };
+  } catch {
+    throw new ApiError(502, 'CLOUDINARY_UPLOAD_FAILED', 'Không thể tải ảnh bằng chứng thanh lý');
+  }
+}
+
 export async function listAdminBadDebts(page = 1, pageSize = 20) {
   const { totalItems, items: users } = await findAdminBadDebts(page, pageSize);
   return {

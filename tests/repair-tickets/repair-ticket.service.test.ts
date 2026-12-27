@@ -184,6 +184,7 @@ function makeDetailRow(overrides: Partial<RepairTicketDetailRow> = {}): RepairTi
     propertyId: PROP_ID,
     roomId: ROOM_ID,
     createdById: PRIMARY_ID,
+    billedInvoiceId: null,
     title: 'Máy lạnh chảy nước',
     description: 'Chảy nước xuống tường phòng ngủ',
     priority: REPAIR_TICKET_PRIORITY.HIGH,
@@ -473,7 +474,7 @@ describe('RepairTicketService Unit Tests (Q1–Q9 & Cloudinary Rollback)', () =>
       actionUrl: n.payload?.actionUrl,
     }));
     assert.deepEqual(recipients, [
-      { recipientId: LANDLORD_ID, actionUrl: `/landlord/repair-tickets/${TICKET_ID}` },
+      { recipientId: LANDLORD_ID, actionUrl: `/landlord/incidents?ticketId=${TICKET_ID}` },
       { recipientId: PRIMARY_ID, actionUrl: `/repair-tickets/${TICKET_ID}` },
       { recipientId: CO_RESIDENT_C_ID, actionUrl: `/repair-tickets/${TICKET_ID}` },
     ]);
@@ -543,6 +544,10 @@ describe('RepairTicketService Unit Tests (Q1–Q9 & Cloudinary Rollback)', () =>
     assert.equal(txCap.auditLogs[0].action, 'REPAIR_TICKET_REOPENED');
     assert.equal(txCap.auditLogs[0].oldData.repairCost, 500000);
     assert.equal(txCap.notifications[0].eventType, NOTIFICATION_EVENT_TYPE.REPAIR_TICKET_REOPENED);
+    assert.equal(
+      txCap.notifications[0].payload?.actionUrl,
+      `/landlord/incidents?ticketId=${TICKET_ID}`,
+    );
 
     // Quá 5 ngày ngay ở preCheck -> autoCloseSingleTicketIfStale + 0 lần upload Cloudinary + 409 REPAIR_TICKET_AUTO_CLOSED
     const media = stubMedia();
@@ -568,6 +573,10 @@ describe('RepairTicketService Unit Tests (Q1–Q9 & Cloudinary Rollback)', () =>
     assert.equal(media.deleted.length, 0);
     assert.equal(expiredTx.committedCount(), 1);
     assert.equal(expiredTx.auditLogs[0].action, 'REPAIR_TICKET_AUTO_CLOSED');
+    assert.equal(
+      expiredTx.notifications[0].payload?.actionUrl,
+      `/landlord/incidents?ticketId=${TICKET_ID}`,
+    );
 
     // Quá 5 ngày xảy ra sau preCheck (trong lúc upload ảnh) -> vẫn rollback ảnh Cloudinary + commit CLOSED + 409
     const raceMedia = stubMedia();
@@ -630,6 +639,7 @@ describe('RepairTicketService Unit Tests (Q1–Q9 & Cloudinary Rollback)', () =>
       failedCount: 1,
     });
     assert.equal(txCap.committedCount(), 2); // t-1 closed, t-2 skipped cleanly; t-3 failed
+    assert.equal(txCap.notifications[0].payload?.actionUrl, '/landlord/incidents?ticketId=t-1');
   });
 
   test('Point 1: confirmCompletion & rejectCompletion đọc now SAU lock FOR UPDATE (trễ qua mốc 5 ngày -> auto-close 409)', async (t) => {

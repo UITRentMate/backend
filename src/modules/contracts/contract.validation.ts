@@ -71,6 +71,12 @@ const contractStatusValues = [
 ] as const;
 const listContractsQuerySchema = z.strictObject({
   status: z.enum(contractStatusValues).optional(),
+  search: z
+    .string()
+    .trim()
+    .max(100, 'Từ khóa tìm kiếm không được vượt quá 100 ký tự')
+    .optional()
+    .transform((val) => (val && val.length > 0 ? val : undefined)),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(10),
 });

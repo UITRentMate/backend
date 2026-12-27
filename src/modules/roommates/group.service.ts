@@ -213,7 +213,7 @@ export class RoommateGroupService {
         title: `${myProfile.user.fullName} đã mời bạn tham gia nhóm ${group.name}`,
         payload: {
           content: input.message ?? `Bạn nhận được lời mời tham gia nhóm ở ghép "${group.name}".`,
-          actionUrl: `/roommate-groups/invitations`,
+          actionUrl: '/roommates/groups',
           relatedEntityType: 'ROOMMATE_GROUP',
           relatedEntityId: group.id,
           metadata: {

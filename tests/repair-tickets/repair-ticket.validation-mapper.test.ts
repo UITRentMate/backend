@@ -474,6 +474,7 @@ describe('Repair Ticket Upload Rollback & Mapper', () => {
         propertyId: UUID_2,
         roomId: UUID_3,
         createdById: UUID_4,
+        billedInvoiceId: null,
         title: 'Hỏng vòi sen',
         description: 'Vòi sen bị rỉ nước mạnh tại khớp nối',
         priority: REPAIR_TICKET_PRIORITY.HIGH,

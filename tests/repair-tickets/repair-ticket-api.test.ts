@@ -65,6 +65,7 @@ const SAMPLE_DETAIL_DTO: RepairTicketDetailDTO = {
   resolutionPlan: null,
   repairCost: null,
   costBearer: null,
+  billedInvoiceId: null,
   scheduledAt: null,
   completedAt: null,
   closedAt: null,

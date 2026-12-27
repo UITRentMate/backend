@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { requireRole } from '../../common/middleware/require-role';
 import {
   confirmPaymentProofController, getDebtDetailController, listDebtsController,
-  listPaymentProofsController, rejectPaymentProofController, submitPaymentProofController,
+  listFlatPaymentProofsController, listPaymentProofsController, rejectPaymentProofController,
+  remindDebtController, submitPaymentProofController,
 } from './invoice-payment.controller';
 import { uploadPaymentProof, validateInvoiceIdParam } from './invoice-payment.validation';
 
@@ -15,6 +16,12 @@ invoicePaymentRouter.post(
   validateInvoiceIdParam,
   uploadPaymentProof,
   submitPaymentProofController,
+);
+
+invoicePaymentRouter.get(
+  '/api/v1/payment-proofs',
+  requireRole('LANDLORD', 'TENANT'),
+  listFlatPaymentProofsController,
 );
 
 invoicePaymentRouter.get(
@@ -45,4 +52,10 @@ invoicePaymentRouter.get(
   '/api/v1/debts/:invoiceId',
   requireRole('LANDLORD', 'TENANT'),
   getDebtDetailController,
+);
+
+invoicePaymentRouter.post(
+  '/api/v1/debts/:invoiceId/remind',
+  requireRole('LANDLORD'),
+  remindDebtController,
 );

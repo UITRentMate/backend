@@ -1,6 +1,11 @@
 import { Prisma } from '@prisma/client';
 
-import { CONTRACT_STATUS, DEPOSIT_RECEIPT_STATUS, LIVE_CONTRACT_STATUSES } from '../../common/constants/phase3-status';
+import {
+  CONTRACT_STATUS,
+  DEPOSIT_RECEIPT_STATUS,
+  LIVE_CONTRACT_STATUSES,
+  NOTIFICATION_EVENT_TYPE,
+} from '../../common/constants/phase3-status';
 import { prisma } from '../../infrastructure/database/prisma';
 
 const serviceFees = {
@@ -146,12 +151,22 @@ function buildActorScopeWhere(actor: HoldActor): Prisma.ContractWhereInput {
 
 export async function findContractsForActor(
   actor: HoldActor,
-  filter: { status?: string; page: number; pageSize: number },
+  filter: { status?: string; search?: string; page: number; pageSize: number },
 ) {
-  const where: Prisma.ContractWhereInput = {
-    ...buildActorScopeWhere(actor),
-    ...(filter.status ? { status: filter.status } : {}),
-  };
+  const andConditions: Prisma.ContractWhereInput[] = [buildActorScopeWhere(actor)];
+  if (filter.status) {
+    andConditions.push({ status: filter.status });
+  }
+  if (filter.search) {
+    andConditions.push({
+      OR: [
+        { room: { roomCode: { contains: filter.search, mode: 'insensitive' } } },
+        { room: { property: { name: { contains: filter.search, mode: 'insensitive' } } } },
+        { tenant: { fullName: { contains: filter.search, mode: 'insensitive' } } },
+      ],
+    });
+  }
+  const where: Prisma.ContractWhereInput = { AND: andConditions };
   const [items, totalItems] = await Promise.all([
     prisma.contract.findMany({
       where,
@@ -163,6 +178,27 @@ export async function findContractsForActor(
     prisma.contract.count({ where }),
   ]);
   return { items, totalItems };
+}
+
+export function findLatestDepositReminder(
+  contractId: string,
+  tenantId: string,
+  since: Date,
+  client: Prisma.TransactionClient | typeof prisma = prisma,
+) {
+  return client.notification.findFirst({
+    where: {
+      recipientId: tenantId,
+      eventType: NOTIFICATION_EVENT_TYPE.DEPOSIT_REMINDER,
+      createdAt: { gte: since },
+      payload: {
+        path: ['relatedEntityId'],
+        equals: contractId,
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+    select: { createdAt: true },
+  });
 }
 
 export function findContractDetailForActor(contractId: string, actor: HoldActor) {
@@ -200,10 +236,11 @@ export function findLifecycleContract(tx: Prisma.TransactionClient | typeof pris
       tenant: { select: { accountStatus: true } },
       room: {
         select: {
+          roomCode: true,
           occupancyStatus: true,
           isArchived: true,
           adminLocked: true,
-          property: { select: { landlordId: true, status: true } },
+          property: { select: { landlordId: true, name: true, status: true } },
         },
       },
       depositReceipts: {

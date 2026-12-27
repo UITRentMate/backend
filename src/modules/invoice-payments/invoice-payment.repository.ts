@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
 import {
+  BILLING_NOTIFICATION_EVENT_TYPE,
   INVOICE_STATUS, OPEN_DEBT_INVOICE_STATUSES, PAYMENT_PROOF_STATUS,
 } from '../../common/constants/billing.constants';
 import {
@@ -13,6 +14,7 @@ import type { HoldActor } from '../contracts/contract.repository';
 
 export type PaymentProofRow = NonNullable<Awaited<ReturnType<typeof findProofById>>>;
 export type DebtInvoiceRow = NonNullable<Awaited<ReturnType<typeof findDebtDetailForActor>>>;
+export type FlatPaymentProofRow = Awaited<ReturnType<typeof findFlatProofsForActor>>['items'][number];
 
 export async function lockInvoiceRow(tx: Prisma.TransactionClient, invoiceId: string) {
   await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${invoiceId}::uuid FOR UPDATE`;
@@ -77,6 +79,41 @@ export function findProofHistory(invoiceId: string) {
   });
 }
 
+export async function findFlatProofsForActor(
+  actor: HoldActor,
+  filter: { status?: string; invoiceId?: string; page: number; pageSize: number },
+) {
+  const where: Prisma.InvoicePaymentProofWhereInput = {
+    ...(filter.status ? { status: filter.status } : {}),
+    ...(filter.invoiceId ? { invoiceId: filter.invoiceId } : {}),
+    invoice: buildInvoiceActorScope(actor),
+  };
+  const [items, totalItems] = await Promise.all([
+    prisma.invoicePaymentProof.findMany({
+      where,
+      include: {
+        invoice: {
+          select: {
+            billingMonth: true,
+            invoiceType: true,
+            status: true,
+            contract: {
+              select: {
+                room: { select: { roomCode: true } },
+              },
+            },
+          },
+        },
+      },
+      orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+      skip: (filter.page - 1) * filter.pageSize,
+      take: filter.pageSize,
+    }),
+    prisma.invoicePaymentProof.count({ where }),
+  ]);
+  return { items, totalItems };
+}
+
 export function createPendingPaymentProof(
   tx: Prisma.TransactionClient,
   data: {
@@ -130,6 +167,17 @@ export function updateInvoiceAfterPayment(
   return tx.invoice.update({ where: { id }, data });
 }
 
+const debtInvoiceInclude = {
+  contract: {
+    select: {
+      id: true,
+      tenantId: true,
+      room: { select: { id: true, roomCode: true } },
+      tenant: { select: { id: true, fullName: true, phone: true } },
+    },
+  },
+} satisfies Prisma.InvoiceInclude;
+
 export async function findDebtsForActor(
   actor: HoldActor,
   filter: { status?: string; page: number; pageSize: number },
@@ -141,6 +189,7 @@ export async function findDebtsForActor(
   const [items, totalItems] = await Promise.all([
     prisma.invoice.findMany({
       where,
+      include: debtInvoiceInclude,
       orderBy: [{ dueAt: 'asc' }, { id: 'desc' }],
       skip: (filter.page - 1) * filter.pageSize,
       take: filter.pageSize,
@@ -157,6 +206,42 @@ export function findDebtDetailForActor(invoiceId: string, actor: HoldActor) {
       status: { not: INVOICE_STATUS.DRAFT },
       ...buildInvoiceActorScope(actor),
     },
+    include: debtInvoiceInclude,
+  });
+}
+
+export function findInvoiceForReminder(
+  invoiceId: string,
+  landlordId: string,
+  client: Prisma.TransactionClient | typeof prisma = prisma,
+) {
+  return client.invoice.findFirst({
+    where: {
+      id: invoiceId,
+      contract: { room: { property: { landlordId } } },
+    },
+    include: debtInvoiceInclude,
+  });
+}
+
+export function findLatestInvoiceReminder(
+  invoiceId: string,
+  tenantId: string,
+  since: Date,
+  client: Prisma.TransactionClient | typeof prisma = prisma,
+) {
+  return client.notification.findFirst({
+    where: {
+      recipientId: tenantId,
+      eventType: BILLING_NOTIFICATION_EVENT_TYPE.INVOICE_REMINDER,
+      createdAt: { gte: since },
+      payload: {
+        path: ['relatedEntityId'],
+        equals: invoiceId,
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+    select: { createdAt: true },
   });
 }
 

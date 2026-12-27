@@ -334,19 +334,24 @@ export class ConversationRepository {
         if (!appointment) {
           return buildMissingContext(relatedType, relatedId);
         }
-        const isLocked = VIEWING_LOCKED_STATUSES.has(appointment.status);
+        const hasTenant = appointment.tenantId !== null;
+        const isLocked = !hasTenant || VIEWING_LOCKED_STATUSES.has(appointment.status);
         return {
           exists: true,
           category: CONVERSATION_CATEGORY.ROOM_TOUR,
           relatedType,
           relatedId,
           relatedStatus: appointment.status,
-          eligibleToOpen: VIEWING_OPEN_STATUSES.has(appointment.status),
+          eligibleToOpen: hasTenant && VIEWING_OPEN_STATUSES.has(appointment.status),
           isLocked,
-          lockReason: isLocked
-            ? 'Cuộc trò chuyện đã bị khóa vì lịch hẹn xem phòng đã kết thúc hoặc bị hủy'
-            : null,
-          participantIds: uniqueIds([appointment.tenantId, appointment.room.property.landlordId]),
+          lockReason: !hasTenant
+            ? 'Khách xem phòng vãng lai không có tài khoản để mở cuộc trò chuyện'
+            : isLocked
+              ? 'Cuộc trò chuyện đã bị khóa vì lịch hẹn xem phòng đã kết thúc hoặc bị hủy'
+              : null,
+          participantIds: hasTenant
+            ? uniqueIds([appointment.tenantId, appointment.room.property.landlordId])
+            : [],
           roomId: appointment.roomId,
           roomCode: appointment.room.roomCode,
           propertyName: appointment.room.property.name,

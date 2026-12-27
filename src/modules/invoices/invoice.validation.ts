@@ -261,6 +261,7 @@ const listInvoicesQuerySchema = z.strictObject({
   status: z.enum(invoiceStatusValues).optional(),
   invoiceType: z.enum(invoiceTypeValues).optional(),
   billingMonth: z.string().trim().regex(BILLING_MONTH_REGEX, 'Định dạng YYYY-MM').optional(),
+  search: z.string().trim().max(100, 'Từ khóa tìm kiếm tối đa 100 ký tự').optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });

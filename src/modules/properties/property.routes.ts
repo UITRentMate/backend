@@ -50,6 +50,14 @@ propertyRouter.patch(
   PropertyController.archiveProperty,
 );
 
+// PROP-05b: Khôi phục khu trọ đã lưu trữ (ARCHIVED -> ACTIVE)
+propertyRouter.patch(
+  '/api/v1/landlord/properties/:propertyId/unarchive',
+  requireAuth,
+  requireRole('LANDLORD'),
+  PropertyController.unarchiveProperty,
+);
+
 // PROP-06: Tải ảnh bìa khu trọ lên Cloudinary (P2-03)
 propertyRouter.post(
   '/api/v1/landlord/properties/:propertyId/cover-image',

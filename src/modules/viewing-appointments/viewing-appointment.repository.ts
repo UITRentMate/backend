@@ -1,7 +1,9 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../infrastructure/database/prisma';
 import {
+  VIEWING_SOURCE,
   VIEWING_STATUS,
+  type CreateExternalViewingAppointmentInput,
   type CreateViewingAppointmentInput,
   type ViewingAppointmentListQuery,
 } from './viewing-appointment.types';
@@ -64,6 +66,128 @@ export class ViewingAppointmentRepository {
       },
     });
     return count > 0;
+  }
+
+  /**
+   * Kiểm tra phòng thuộc quyền sở hữu của chủ trọ và chưa bị lưu trữ
+   */
+  public static async findRoomOwnedByLandlord(
+    roomId: string,
+    landlordId: string,
+    client: ViewingAppointmentDbClient = prisma,
+  ) {
+    return client.room.findFirst({
+      where: {
+        id: roomId,
+        isArchived: false,
+        property: {
+          landlordId,
+          status: 'ACTIVE',
+        },
+      },
+      select: {
+        id: true,
+        roomCode: true,
+        property: {
+          select: {
+            id: true,
+            name: true,
+            landlordId: true,
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Tạo lịch hẹn cho khách vãng lai (EXTERNAL) ở trạng thái CONFIRMED kèm slot đã chọn
+   */
+  public static async createExternalAppointmentWithSlot(
+    landlordId: string,
+    input: CreateExternalViewingAppointmentInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const appointment = await tx.viewingAppointment.create({
+      data: {
+        roomId: input.roomId,
+        tenantId: null,
+        source: VIEWING_SOURCE.EXTERNAL,
+        guestName: input.guestName,
+        contactPhone: input.contactPhone,
+        status: VIEWING_STATUS.CONFIRMED,
+        note: input.note ?? null,
+      },
+    });
+
+    const slot = await tx.viewingTimeOption.create({
+      data: {
+        appointmentId: appointment.id,
+        proposedBy: landlordId,
+        startAt: new Date(input.slotStartAt),
+        isSelected: true,
+      },
+      select: { id: true, startAt: true },
+    });
+
+    return tx.viewingAppointment.update({
+      where: { id: appointment.id },
+      data: { selectedSlotId: slot.id },
+      include: {
+        selectedSlot: { select: { id: true, startAt: true } },
+      },
+    });
+  }
+
+  /**
+   * Đổi khung giờ xem phòng và đặt trạng thái CONFIRMED (bắt buộc truyền tx)
+   */
+  public static async rescheduleAppointmentSlot(
+    appointmentId: string,
+    landlordId: string,
+    slotStartAt: string,
+    note: string | null | undefined,
+    tx: Prisma.TransactionClient,
+  ) {
+    await tx.viewingTimeOption.updateMany({
+      where: { appointmentId },
+      data: { isSelected: false },
+    });
+
+    const slot = await tx.viewingTimeOption.create({
+      data: {
+        appointmentId,
+        proposedBy: landlordId,
+        startAt: new Date(slotStartAt),
+        isSelected: true,
+      },
+      select: { id: true, startAt: true },
+    });
+
+    return tx.viewingAppointment.update({
+      where: { id: appointmentId },
+      data: {
+        status: VIEWING_STATUS.CONFIRMED,
+        selectedSlotId: slot.id,
+        ...(note !== undefined ? { note } : {}),
+      },
+      include: {
+        selectedSlot: { select: { id: true, startAt: true } },
+      },
+    });
+  }
+
+  /**
+   * Atomic conditional update: CONFIRMED -> COMPLETED
+   */
+  public static async completeAppointment(
+    appointmentId: string,
+    client: ViewingAppointmentDbClient = prisma,
+  ): Promise<{ count: number }> {
+    const result = await client.viewingAppointment.updateMany({
+      where: { id: appointmentId, status: VIEWING_STATUS.CONFIRMED },
+      data: { status: VIEWING_STATUS.COMPLETED },
+    });
+    return { count: result.count };
   }
 
   /**
@@ -213,6 +337,24 @@ export class ViewingAppointmentRepository {
         take,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         include: {
+          room: {
+            select: {
+              id: true,
+              roomCode: true,
+              property: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+          },
+          tenant: {
+            select: {
+              id: true,
+              fullName: true,
+            },
+          },
           timeOptions: {
             select: {
               id: true,
@@ -240,7 +382,7 @@ export class ViewingAppointmentRepository {
    * Tìm lịch hẹn đã CONFIRMED bị trùng khung giờ của cùng phòng
    */
   public static async findConflictingConfirmedAppointment(
-    appointmentId: string,
+    appointmentId: string | null,
     roomId: string,
     windowStart: Date,
     windowEnd: Date,
@@ -248,7 +390,7 @@ export class ViewingAppointmentRepository {
   ) {
     return client.viewingAppointment.findFirst({
       where: {
-        id: { not: appointmentId },
+        ...(appointmentId ? { id: { not: appointmentId } } : {}),
         roomId,
         status: VIEWING_STATUS.CONFIRMED,
         selectedSlot: {
