@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { AI_LIMITS } from '../../common/constants/ai.constants';
 import { ApiError } from '../../common/errors/api-error';
-import type { AssistantQueryInput } from './assistant.types';
+import { isSafeInternalAssistantPath } from './assistant.tools';
+import type { AssistantQueryInput, UpdateMessageActionStatusInput } from './assistant.types';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const MIN_QUESTION_LENGTH = 3;
 const MIN_HISTORY_CONTENT_LENGTH = 1;
@@ -55,6 +58,48 @@ const assistantQueryBodySchema = z
  */
 export function validateAssistantQueryBody(body: unknown): AssistantQueryInput {
   const parsed = assistantQueryBodySchema.safeParse(body);
+  if (parsed.success) {
+    return parsed.data;
+  }
+
+  const errors: Record<string, string[]> = {};
+  for (const issue of parsed.error.issues) {
+    const field = issue.path.join('.') || '_';
+    (errors[field] ??= []).push(issue.message);
+  }
+  throw new ApiError(400, 'VALIDATION_ERROR', 'Dữ liệu đầu vào không hợp lệ', errors);
+}
+
+const updateActionStatusSchema = z
+  .object({
+    status: z.enum(['SUBMITTED', 'CANCELLED'], {
+      error: "Trạng thái phải là 'SUBMITTED' hoặc 'CANCELLED'",
+    }),
+    resultId: z.string().trim().min(1).max(120).optional(),
+    resultPath: z
+      .string()
+      .trim()
+      .min(1)
+      .max(240)
+      .refine(
+        (val) => isSafeInternalAssistantPath(val),
+        'Đường dẫn kết quả phải là đường dẫn nội bộ hợp lệ',
+      )
+      .optional(),
+  })
+  .strict();
+
+export function validateAssistantMessageId(rawId: unknown): string {
+  if (typeof rawId !== 'string' || !UUID_REGEX.test(rawId.trim())) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Mã tin nhắn phải là UUID hợp lệ');
+  }
+  return rawId.trim().toLowerCase();
+}
+
+export function validateUpdateMessageActionStatusBody(
+  body: unknown,
+): UpdateMessageActionStatusInput {
+  const parsed = updateActionStatusSchema.safeParse(body);
   if (parsed.success) {
     return parsed.data;
   }
