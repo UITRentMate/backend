@@ -50,9 +50,34 @@ describe('RoomRepository Criteria & Query Builder Tests', () => {
     });
 
     const distCond = andList[2];
-    assert.deepEqual(distCond, {
-      property: { address: { contains: 'Quận 10', mode: 'insensitive' } },
-    });
+    const buildExpectedDistrictOr = (variants: string[]) =>
+      variants.flatMap((variant) => [
+        { property: { address: { startsWith: `${variant},`, mode: 'insensitive' } } },
+        { property: { address: { contains: `, ${variant},`, mode: 'insensitive' } } },
+        { property: { address: { contains: `,${variant},`, mode: 'insensitive' } } },
+        { property: { address: { endsWith: `, ${variant}`, mode: 'insensitive' } } },
+        { property: { address: { endsWith: `,${variant}`, mode: 'insensitive' } } },
+        { property: { address: { equals: variant, mode: 'insensitive' } } },
+      ]);
+
+    assert.deepEqual(distCond.OR, buildExpectedDistrictOr(['Quận 10']));
+
+    // Boundary check: Quận 1 must use exact comma-delimited predicates (never bare contains)
+    const q1Where = RoomRepository.buildSearchWhere({ district: 'Quận 1' });
+    const q1Cond = (q1Where.AND as Prisma.RoomWhereInput[])[1];
+    assert.deepEqual(q1Cond.OR, buildExpectedDistrictOr(['Quận 1']));
+
+    // Alias check: Thủ Đức / TP. Thủ Đức / TP.Thủ Đức / Thành phố Thủ Đức / lowercase all collapse to the same 3 variants
+    const expectedThuDucOr = buildExpectedDistrictOr(['TP. Thủ Đức', 'TP Thủ Đức', 'Thủ Đức']);
+    for (const input of ['Thủ Đức', 'TP. Thủ Đức', 'TP.Thủ Đức', 'Thành phố Thủ Đức', 'thủ đức']) {
+      const tdWhere = RoomRepository.buildSearchWhere({ district: input });
+      const tdCond = (tdWhere.AND as Prisma.RoomWhereInput[])[1];
+      assert.deepEqual(tdCond.OR, expectedThuDucOr);
+    }
+
+    // Whitespace-only district must be ignored (only public visibility condition remains)
+    const blankWhere = RoomRepository.buildSearchWhere({ district: '   ' });
+    assert.equal((blankWhere.AND as Prisma.RoomWhereInput[]).length, 1);
   });
 
   test('Numeric filters: Khoảng giá, diện tích và sức chứa tạo đúng điều kiện gte / lte', () => {
@@ -113,7 +138,7 @@ describe('RoomRepository Criteria & Query Builder Tests', () => {
     assert.deepEqual(andList[0], PUBLIC_ROOM_VISIBILITY_WHERE);
     assert(andList[1].OR !== undefined); // keyword
     assert(andList[2].property?.address !== undefined); // province
-    assert(andList[3].property?.address !== undefined); // district
+    assert(Array.isArray(andList[3].OR)); // district boundary OR conditions
     assert.deepEqual(andList[4], { monthlyRent: { gte: 3000000 } });
     assert.deepEqual(andList[5], { monthlyRent: { lte: 6000000 } });
     assert.deepEqual(andList[6], { areaM2: { gte: 25 } });

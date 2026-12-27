@@ -11,12 +11,17 @@ import {
   IMAGE_MESSAGE_PREVIEW,
 } from '../../src/modules/conversations/conversation.mapper';
 import { sanitizeAttachmentName } from '../../src/modules/conversations/conversation.upload';
+import { prisma } from '../../src/infrastructure/database/prisma';
 import {
   validateListConversationsQuery,
   validateListMessagesQuery,
+  validateOpenConversationBody,
   validateSendMessageBody,
 } from '../../src/modules/conversations/conversation.validation';
-import type { ConversationRepository } from '../../src/modules/conversations/conversation.repository';
+import {
+  ConversationRepository,
+  getConversationContextKey,
+} from '../../src/modules/conversations/conversation.repository';
 import { ConversationService } from '../../src/modules/conversations/conversation.service';
 import type {
   RawConversation,
@@ -431,5 +436,124 @@ describe('ConversationService', () => {
       '2026-12-19T04:00:00.000Z',
     );
     assert.equal(validateSendMessageBody({ content: '', text: 'hello' }, false), 'hello');
+  });
+
+  it('openOrGetConversation supports ROOM_INQUIRY scoped by caller tenant and blocks landlord self-inquiry', async () => {
+    let capturedInquiryTenantId: string | null | undefined;
+    const repo = makeRepo({
+      resolveContext: async (relatedType, relatedId, _db, inquiryTenantId) => {
+        capturedInquiryTenantId = inquiryTenantId;
+        return makeContext({
+          relatedType,
+          relatedId,
+          category: 'ROOM_TOUR',
+          participantIds: inquiryTenantId === USER_B ? [] : [inquiryTenantId ?? USER_A, USER_B],
+          eligibleToOpen: inquiryTenantId !== USER_B,
+        });
+      },
+      findByRelatedContext: async () => null,
+      createWithParticipants: async (data) => {
+        assert.equal(data.relatedType, 'ROOM_INQUIRY');
+        assert.equal(data.inquiryTenantId, USER_A);
+        return {
+          conversation: makeConversation(),
+          created: true,
+        };
+      },
+    });
+    const service = new ConversationService(repo);
+
+    const opened = await service.openOrGetConversation(USER_A, {
+      relatedType: 'ROOM_INQUIRY',
+      relatedId: RELATED_ID,
+    });
+    assert.equal(opened.created, true);
+    assert.equal(capturedInquiryTenantId, USER_A);
+
+    await assert.rejects(
+      () =>
+        service.openOrGetConversation(USER_B, {
+          relatedType: 'ROOM_INQUIRY',
+          relatedId: RELATED_ID,
+        }),
+      (err: unknown) => err instanceof ApiError && err.statusCode === 422 && err.code === 'CANNOT_INQUIRE_OWN_ROOM',
+    );
+  });
+
+  it('ROOM_INQUIRY enforces context key isolation, validation strictness, locked landlord, and 404 on non-public rooms', async () => {
+    assert.notEqual(
+      getConversationContextKey('ROOM_INQUIRY', RELATED_ID, USER_A),
+      getConversationContextKey('ROOM_INQUIRY', RELATED_ID, USER_B),
+    );
+    assert.equal(
+      getConversationContextKey('VIEWING_APPOINTMENT', RELATED_ID, USER_A),
+      `VIEWING_APPOINTMENT:${RELATED_ID}`,
+    );
+
+    assert.deepEqual(
+      validateOpenConversationBody({ relatedType: 'ROOM_INQUIRY', relatedId: RELATED_ID }),
+      { relatedType: 'ROOM_INQUIRY', relatedId: RELATED_ID },
+    );
+    assert.throws(() =>
+      validateOpenConversationBody({
+        relatedType: 'ROOM_INQUIRY',
+        relatedId: RELATED_ID,
+        inquiryTenantId: USER_B,
+      }),
+    );
+
+    const repoWithMock = new ConversationRepository();
+    const originalFindRoom = prisma.room.findUnique;
+    const originalFindFirst = prisma.conversation.findFirst;
+    try {
+      let capturedWhere: unknown;
+      prisma.conversation.findFirst = (async (args: { where: unknown }) => {
+        capturedWhere = args.where;
+        return null;
+      }) as typeof prisma.conversation.findFirst;
+      await repoWithMock.findByRelatedContext('ROOM_INQUIRY', RELATED_ID);
+      assert.deepEqual(capturedWhere, {
+        relatedType: 'ROOM_INQUIRY',
+        relatedId: RELATED_ID,
+        inquiryTenantId: null,
+      });
+
+      prisma.room.findUnique = (async () => ({
+        id: RELATED_ID,
+        roomCode: 'A101',
+        occupancyStatus: 'VACANT',
+        visibilityStatus: 'VISIBLE',
+        isArchived: false,
+        adminLocked: false,
+        property: {
+          name: 'Khu A',
+          status: 'ACTIVE',
+          landlordId: USER_B,
+          landlord: { accountStatus: 'LOCKED' },
+        },
+      })) as unknown as typeof prisma.room.findUnique;
+
+      const lockedCtx = await repoWithMock.resolveContext(
+        'ROOM_INQUIRY',
+        RELATED_ID,
+        prisma,
+        USER_A,
+      );
+      assert.equal(lockedCtx.isLocked, true);
+      assert.equal(lockedCtx.eligibleToOpen, false);
+
+      const service = new ConversationService(repoWithMock);
+      await assert.rejects(
+        () =>
+          service.openOrGetConversation(USER_A, {
+            relatedType: 'ROOM_INQUIRY',
+            relatedId: RELATED_ID,
+          }),
+        (err: unknown) => err instanceof ApiError && err.statusCode === 404 && err.code === 'ROOM_NOT_FOUND',
+      );
+    } finally {
+      prisma.room.findUnique = originalFindRoom;
+      prisma.conversation.findFirst = originalFindFirst;
+    }
   });
 });

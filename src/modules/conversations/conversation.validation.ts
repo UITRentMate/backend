@@ -57,7 +57,7 @@ const openConversationBodySchema = z
   .object({
     relatedType: z.enum(relatedTypeValues, {
       message:
-        'relatedType không hợp lệ. Chỉ chấp nhận: VIEWING_APPOINTMENT, RENTAL_REQUEST, CONTRACT, REPAIR_TICKET, ROOMMATE_CONNECTION, ROOMMATE_GROUP',
+        'relatedType không hợp lệ. Chỉ chấp nhận: ROOM_INQUIRY, VIEWING_APPOINTMENT, RENTAL_REQUEST, CONTRACT, REPAIR_TICKET, ROOMMATE_CONNECTION, ROOMMATE_GROUP',
     }),
     relatedId: uuidSchema,
   })

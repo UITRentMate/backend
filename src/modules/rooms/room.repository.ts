@@ -56,6 +56,8 @@ export const ROOM_CARD_SELECT = {
       id: true,
       name: true,
       address: true,
+      latitude: true,
+      longitude: true,
       propertyAmenities: {
         select: {
           amenity: {
@@ -95,6 +97,7 @@ export const ROOM_DETAIL_SELECT = {
   id: true,
   propertyId: true,
   roomCode: true,
+  description: true,
   areaM2: true,
   maxOccupants: true,
   floor: true,
@@ -136,6 +139,8 @@ export const ROOM_DETAIL_SELECT = {
       id: true,
       name: true,
       address: true,
+      latitude: true,
+      longitude: true,
       houseRules: true,
       coverImageUrl: true,
       propertyAmenities: {
@@ -177,6 +182,8 @@ export interface PrismaRoomCardRecord {
     id: string;
     name: string;
     address: string;
+    latitude: Decimal | number | null;
+    longitude: Decimal | number | null;
     propertyAmenities: Array<{
       amenity: {
         id: string;
@@ -199,6 +206,7 @@ export interface PrismaRoomDetailRecord {
   id: string;
   propertyId: string;
   roomCode: string;
+  description: string | null;
   areaM2: Decimal | number;
   maxOccupants: number;
   floor: number | null;
@@ -229,6 +237,8 @@ export interface PrismaRoomDetailRecord {
     id: string;
     name: string;
     address: string;
+    latitude: Decimal | number | null;
+    longitude: Decimal | number | null;
     houseRules: string | null;
     coverImageUrl: string | null;
     propertyAmenities: Array<{
@@ -275,11 +285,33 @@ export class RoomRepository {
     }
 
     if (query.district) {
-      conditions.push({
-        property: {
-          address: { contains: query.district, mode: 'insensitive' },
-        },
-      });
+      const normalized = query.district.trim();
+      if (normalized.length > 0) {
+        const base = normalized
+          .replace(/^(?:tp\.\s*|q\.\s*|h\.\s*|(?:thành phố|tp|quận|q|huyện|h)\s+)/i, '')
+          .trim();
+        const rawVariants =
+          base.toLocaleLowerCase('vi') === 'thủ đức'
+            ? ['TP. Thủ Đức', 'TP Thủ Đức', 'Thủ Đức']
+            : [normalized];
+        const seen = new Set<string>();
+        const variants = rawVariants.filter((variant) => {
+          const key = variant.toLocaleLowerCase('vi');
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        conditions.push({
+          OR: variants.flatMap((variant) => [
+            { property: { address: { startsWith: `${variant},`, mode: 'insensitive' } } },
+            { property: { address: { contains: `, ${variant},`, mode: 'insensitive' } } },
+            { property: { address: { contains: `,${variant},`, mode: 'insensitive' } } },
+            { property: { address: { endsWith: `, ${variant}`, mode: 'insensitive' } } },
+            { property: { address: { endsWith: `,${variant}`, mode: 'insensitive' } } },
+            { property: { address: { equals: variant, mode: 'insensitive' } } },
+          ]),
+        });
+      }
     }
 
     // 3. Numeric filters
@@ -301,6 +333,21 @@ export class RoomRepository {
 
     if (query.capacity !== undefined) {
       conditions.push({ maxOccupants: { gte: query.capacity } });
+    }
+
+    // 3b. Map bounding-box filter (requires all 4 coordinates)
+    if (
+      query.minLat !== undefined &&
+      query.maxLat !== undefined &&
+      query.minLng !== undefined &&
+      query.maxLng !== undefined
+    ) {
+      conditions.push({
+        property: {
+          latitude: { gte: query.minLat, lte: query.maxLat },
+          longitude: { gte: query.minLng, lte: query.maxLng },
+        },
+      });
     }
 
     // 4. Amenities filter (AND logic giữa các tiện ích được yêu cầu)

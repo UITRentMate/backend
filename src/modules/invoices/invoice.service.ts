@@ -967,7 +967,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         throw new ApiError(
           409,
           'INVOICE_NOT_EDITABLE',
-          'Chỉ có thể chỉnh sửa hóa đơn đang ở trạng thái nháp (DRAFT)',
+          'Chỉ có thể chỉnh sửa hóa đơn đang ở trạng thái nháp',
         );
       }
 
@@ -1086,7 +1086,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         throw new ApiError(
           409,
           'INVALID_INVOICE_STATUS',
-          'Chỉ có thể phát hành hóa đơn đang ở trạng thái nháp (DRAFT)',
+          'Chỉ có thể phát hành hóa đơn đang ở trạng thái nháp',
         );
       }
 
@@ -1197,7 +1197,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         throw new ApiError(
           409,
           'INVOICE_NOT_CANCELLABLE',
-          'Chỉ có thể hủy hóa đơn ở trạng thái DRAFT hoặc ISSUED chưa thanh toán',
+          'Chỉ có thể hủy hóa đơn đang ở trạng thái nháp hoặc đã phát hành chưa thanh toán',
         );
       }
 

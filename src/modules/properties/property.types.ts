@@ -28,6 +28,8 @@ export interface LandlordPropertyCardDTO {
   id: string;
   name: string;
   address: string;
+  latitude: number | null;
+  longitude: number | null;
   houseRules: string | null;
   coverImageUrl: string | null;
   status: string;
@@ -60,6 +62,8 @@ export interface PublicPropertyDetailDTO {
   id: string;
   name: string;
   address: string;
+  latitude: number | null;
+  longitude: number | null;
   houseRules: string | null;
   coverImageUrl: string | null;
   landlord: PublicLandlordProfileDTO;
@@ -71,6 +75,8 @@ export interface PublicPropertyDetailDTO {
 export interface CreatePropertyInput {
   name: string;
   address: string;
+  latitude?: number | null;
+  longitude?: number | null;
   houseRules: string | null;
   coverImageUrl: string | null;
   amenityIds: string[];
@@ -79,6 +85,8 @@ export interface CreatePropertyInput {
 export interface UpdatePropertyInput {
   name: string;
   address: string;
+  latitude?: number | null;
+  longitude?: number | null;
   houseRules: string | null;
   coverImageUrl: string | null;
   amenityIds: string[];

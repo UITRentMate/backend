@@ -46,7 +46,7 @@ function assertEligibleApplicant(
     throw new ApiError(
       403,
       'FORBIDDEN',
-      'Chỉ người thuê (TENANT) mới được nộp hồ sơ xác minh Chủ trọ',
+      'Chỉ người thuê mới được nộp hồ sơ xác minh Chủ trọ',
     );
   }
 }
@@ -292,7 +292,7 @@ export class LandlordVerificationService {
         throw new ApiError(
           409,
           'APPLICANT_NOT_ELIGIBLE',
-          'Tài khoản người nộp không còn ở trạng thái TENANT ACTIVE nên không thể phê duyệt',
+          'Tài khoản người nộp không còn là người thuê đang hoạt động nên không thể phê duyệt',
         );
       }
 

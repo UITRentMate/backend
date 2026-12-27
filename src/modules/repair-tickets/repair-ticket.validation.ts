@@ -260,7 +260,7 @@ const completeRepairTicketSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['costBearer'],
-        message: 'Vui lòng chọn bên chịu chi phí (LANDLORD hoặc TENANT) khi nhập chi phí sửa chữa',
+        message: 'Vui lòng chọn bên chịu chi phí (Chủ trọ hoặc Người thuê) khi nhập chi phí sửa chữa',
       });
     }
     if (data.costBearer !== undefined && data.repairCost === undefined) {

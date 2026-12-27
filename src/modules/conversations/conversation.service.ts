@@ -1,4 +1,7 @@
-import type { ConversationRelatedType } from '../../common/constants/chat.constants';
+import {
+  CONVERSATION_RELATED_TYPE,
+  type ConversationRelatedType,
+} from '../../common/constants/chat.constants';
 import { ApiError } from '../../common/errors/api-error';
 import { conversationEvents } from './conversation.events';
 import {
@@ -9,6 +12,7 @@ import {
 } from './conversation.mapper';
 import {
   conversationRepository,
+  getConversationContextKey,
   type ConversationRepository,
 } from './conversation.repository';
 import type {
@@ -67,7 +71,9 @@ export class ConversationService {
     const contextMap = await this.repository.resolveContextMap(items);
 
     const mapped = items.map((conv) => {
-      const ctx = contextMap.get(`${conv.relatedType}:${conv.relatedId}`);
+      const ctx = contextMap.get(
+        getConversationContextKey(conv.relatedType, conv.relatedId, conv.inquiryTenantId),
+      );
       if (!ctx) {
         throw new ApiError(500, 'INTERNAL_ERROR', 'Không thể xác định ngữ cảnh cuộc trò chuyện');
       }
@@ -93,13 +99,27 @@ export class ConversationService {
     userId: string,
     input: OpenConversationInput,
   ): Promise<OpenConversationResultDto> {
-    const context = await this.repository.resolveContext(input.relatedType, input.relatedId);
+    const inquiryTenantId =
+      input.relatedType === CONVERSATION_RELATED_TYPE.ROOM_INQUIRY ? userId : null;
+    const context = await this.repository.resolveContext(
+      input.relatedType,
+      input.relatedId,
+      undefined,
+      inquiryTenantId,
+    );
     if (!context.exists) {
       throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy ngữ cảnh liên quan');
     }
 
     // Anti-IDOR: caller bắt buộc phải thuộc danh sách người tham gia của ngữ cảnh
     if (!context.participantIds.includes(userId)) {
+      if (input.relatedType === CONVERSATION_RELATED_TYPE.ROOM_INQUIRY) {
+        throw new ApiError(
+          422,
+          'CANNOT_INQUIRE_OWN_ROOM',
+          'Chủ trọ không thể tự mở hội thoại hỏi thuê phòng của chính mình',
+        );
+      }
       throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy ngữ cảnh liên quan');
     }
 
@@ -107,6 +127,7 @@ export class ConversationService {
     let existing = await this.repository.findByRelatedContext(
       input.relatedType,
       input.relatedId,
+      inquiryTenantId,
     );
     if (existing) {
       let me = existing.participants.find((p) => p.userId === userId);
@@ -141,6 +162,13 @@ export class ConversationService {
 
     // Kiểm tra điều kiện mở hội thoại mới theo trạng thái ngữ cảnh
     if (!context.eligibleToOpen) {
+      if (input.relatedType === CONVERSATION_RELATED_TYPE.ROOM_INQUIRY) {
+        throw new ApiError(
+          404,
+          'ROOM_NOT_FOUND',
+          'Phòng trọ không tồn tại hoặc hiện không khả dụng để nhắn tin',
+        );
+      }
       throw new ApiError(
         422,
         'CONVERSATION_CONTEXT_NOT_ELIGIBLE',
@@ -152,6 +180,7 @@ export class ConversationService {
       category: context.category,
       relatedType: context.relatedType,
       relatedId: context.relatedId,
+      inquiryTenantId,
       roomId: context.roomId,
       roommateGroupId: context.roommateGroupId,
       title: context.defaultTitle,
@@ -200,6 +229,8 @@ export class ConversationService {
       this.repository.resolveContext(
         conversation.relatedType as ConversationRelatedType,
         conversation.relatedId,
+        undefined,
+        conversation.inquiryTenantId,
       ),
       this.repository.getUnreadCountsByConversation(userId, [
         { id: conversation.id, lastReadAt: me?.lastReadAt ?? null },
@@ -241,6 +272,8 @@ export class ConversationService {
     const context = await this.repository.resolveContext(
       conversation.relatedType as ConversationRelatedType,
       conversation.relatedId,
+      undefined,
+      conversation.inquiryTenantId,
     );
 
     if (context.isLocked) {
@@ -266,6 +299,8 @@ export class ConversationService {
     const context = await this.repository.resolveContext(
       conversation.relatedType as ConversationRelatedType,
       conversation.relatedId,
+      undefined,
+      conversation.inquiryTenantId,
     );
 
     if (context.isLocked) {
@@ -365,6 +400,8 @@ export class ConversationService {
     const context = await this.repository.resolveContext(
       conversation.relatedType as ConversationRelatedType,
       conversation.relatedId,
+      undefined,
+      conversation.inquiryTenantId,
     );
 
     if (!context.isLocked) {

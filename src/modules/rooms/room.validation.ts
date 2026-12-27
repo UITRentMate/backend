@@ -268,6 +268,12 @@ export function validateSearchRoomsQuery(rawQuery: Record<string, unknown>): Sea
 
   const capacity = parseStrictInteger(rawQuery.capacity, 'capacity', ctx, { min: 1, max: 50 });
   const amenities = parseAmenities(rawQuery.amenities, ctx);
+
+  const minLat = parseStrictNumber(rawQuery.minLat, 'minLat', ctx, { min: -90, max: 90 });
+  const maxLat = parseStrictNumber(rawQuery.maxLat, 'maxLat', ctx, { min: -90, max: 90 });
+  const minLng = parseStrictNumber(rawQuery.minLng, 'minLng', ctx, { min: -180, max: 180 });
+  const maxLng = parseStrictNumber(rawQuery.maxLng, 'maxLng', ctx, { min: -180, max: 180 });
+
   const sortBy = parseSortBy(rawQuery.sortBy, ctx);
 
   const page = parseStrictInteger(rawQuery.page, 'page', ctx, { min: 1, defaultValue: 1 }) ?? 1;
@@ -283,6 +289,23 @@ export function validateSearchRoomsQuery(rawQuery: Record<string, unknown>): Sea
   // Cross-field validation: minArea <= maxArea
   if (minArea !== undefined && maxArea !== undefined && minArea > maxArea) {
     addError(ctx, 'maxArea', 'maxArea không được nhỏ hơn minArea');
+  }
+
+  // Cross-field validation: bbox coordinates must all 4 be supplied together
+  const bboxRawPresent = [
+    rawQuery.minLat,
+    rawQuery.maxLat,
+    rawQuery.minLng,
+    rawQuery.maxLng,
+  ].filter((v) => v !== undefined).length;
+  if (bboxRawPresent > 0 && bboxRawPresent < 4) {
+    addError(ctx, 'minLat', 'Phải cung cấp đầy đủ cả 4 tham số minLat, maxLat, minLng, maxLng');
+  }
+  if (minLat !== undefined && maxLat !== undefined && minLat > maxLat) {
+    addError(ctx, 'maxLat', 'maxLat không được nhỏ hơn minLat');
+  }
+  if (minLng !== undefined && maxLng !== undefined && minLng > maxLng) {
+    addError(ctx, 'maxLng', 'maxLng không được nhỏ hơn minLng');
   }
 
   if (Object.keys(ctx.errors).length > 0) {
@@ -304,6 +327,10 @@ export function validateSearchRoomsQuery(rawQuery: Record<string, unknown>): Sea
     maxArea,
     capacity,
     amenities,
+    minLat,
+    maxLat,
+    minLng,
+    maxLng,
     sortBy,
     page,
     pageSize,

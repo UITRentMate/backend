@@ -56,7 +56,7 @@ export const requireLandlordVerificationApplicant: RequestHandler = (
       new ApiError(
         403,
         'FORBIDDEN',
-        'Chỉ người thuê (TENANT) mới được nộp hồ sơ xác minh Chủ trọ',
+        'Chỉ người thuê mới được nộp hồ sơ xác minh Chủ trọ',
       ),
     );
     return;

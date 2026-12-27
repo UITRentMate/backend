@@ -10,7 +10,11 @@
     "test": "tsx --test tests/**/*.test.ts tests/*.test.ts",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "db:check": "tsx src/infrastructure/database/check-connection.ts"
+    "db:check": "tsx src/infrastructure/database/check-connection.ts",
+    "db:seed": "tsx prisma/seed.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",

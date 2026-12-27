@@ -75,8 +75,19 @@ type DbClient = typeof prisma | Prisma.TransactionClient;
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export function getConversationContextKey(
+  relatedType: string,
+  relatedId: string,
+  inquiryTenantId?: string | null,
+): string {
+  return relatedType === CONVERSATION_RELATED_TYPE.ROOM_INQUIRY
+    ? `${relatedType}:${relatedId}:${inquiryTenantId ?? ''}`
+    : `${relatedType}:${relatedId}`;
+}
+
 function getCategoryForRelatedType(relatedType: ConversationRelatedType): ConversationCategory {
   switch (relatedType) {
+    case CONVERSATION_RELATED_TYPE.ROOM_INQUIRY:
     case CONVERSATION_RELATED_TYPE.VIEWING_APPOINTMENT:
       return CONVERSATION_CATEGORY.ROOM_TOUR;
     case CONVERSATION_RELATED_TYPE.RENTAL_REQUEST:
@@ -135,9 +146,13 @@ export class ConversationRepository {
   async findByRelatedContext(
     relatedType: ConversationRelatedType,
     relatedId: string,
+    inquiryTenantId?: string | null,
   ): Promise<RawConversation | null> {
     return prisma.conversation.findFirst({
-      where: { relatedType, relatedId },
+      where:
+        relatedType === CONVERSATION_RELATED_TYPE.ROOM_INQUIRY
+          ? { relatedType, relatedId, inquiryTenantId: inquiryTenantId ?? null }
+          : { relatedType, relatedId },
       include: CONVERSATION_INCLUDE,
     }) as Promise<RawConversation | null>;
   }
@@ -308,8 +323,73 @@ export class ConversationRepository {
     relatedType: ConversationRelatedType,
     relatedId: string,
     db: DbClient = prisma,
+    inquiryTenantId?: string | null,
   ): Promise<ResolvedConversationContext> {
     switch (relatedType) {
+      case CONVERSATION_RELATED_TYPE.ROOM_INQUIRY: {
+        const room = await db.room.findUnique({
+          where: { id: relatedId },
+          select: {
+            id: true,
+            roomCode: true,
+            occupancyStatus: true,
+            visibilityStatus: true,
+            isArchived: true,
+            adminLocked: true,
+            property: {
+              select: {
+                name: true,
+                status: true,
+                landlordId: true,
+                landlord: {
+                  select: {
+                    accountStatus: true,
+                  },
+                },
+              },
+            },
+          },
+        });
+        if (!room) {
+          return buildMissingContext(relatedType, relatedId);
+        }
+        const isSelfInquiry = Boolean(
+          inquiryTenantId && inquiryTenantId === room.property.landlordId,
+        );
+        const isLocked =
+          room.isArchived ||
+          room.adminLocked ||
+          room.property.status !== 'ACTIVE' ||
+          room.property.landlord.accountStatus !== 'ACTIVE';
+        const eligibleToOpen =
+          !isSelfInquiry &&
+          !isLocked &&
+          room.occupancyStatus === 'VACANT' &&
+          room.visibilityStatus === 'VISIBLE';
+        return {
+          exists: true,
+          category: CONVERSATION_CATEGORY.ROOM_TOUR,
+          relatedType,
+          relatedId,
+          relatedStatus: room.occupancyStatus,
+          eligibleToOpen,
+          isLocked,
+          lockReason: isLocked
+            ? 'Cuộc trò chuyện đã bị khóa vì phòng hoặc khu trọ hiện không còn hoạt động'
+            : null,
+          participantIds:
+            !inquiryTenantId || isSelfInquiry
+              ? []
+              : uniqueIds([inquiryTenantId, room.property.landlordId]),
+          roomId: room.id,
+          roomCode: room.roomCode,
+          propertyName: room.property.name,
+          roommateGroupId: null,
+          roommateGroupName: null,
+          defaultTitle: `Hỏi phòng ${room.roomCode} - ${room.property.name}`.slice(0, 200),
+        };
+      }
+
       case CONVERSATION_RELATED_TYPE.VIEWING_APPOINTMENT: {
         const appointment = await db.viewingAppointment.findUnique({
           where: { id: relatedId },
@@ -622,24 +702,45 @@ export class ConversationRepository {
   }
 
   async resolveContextMap(
-    conversations: readonly { relatedType: string; relatedId: string }[],
+    conversations: readonly {
+      relatedType: string;
+      relatedId: string;
+      inquiryTenantId?: string | null;
+    }[],
   ): Promise<Map<string, ResolvedConversationContext>> {
     const map = new Map<string, ResolvedConversationContext>();
-    const uniquePairs = new Map<string, { relatedType: ConversationRelatedType; relatedId: string }>();
+    const uniquePairs = new Map<
+      string,
+      {
+        relatedType: ConversationRelatedType;
+        relatedId: string;
+        inquiryTenantId?: string | null;
+      }
+    >();
 
     for (const conv of conversations) {
-      const key = `${conv.relatedType}:${conv.relatedId}`;
+      const key = getConversationContextKey(
+        conv.relatedType,
+        conv.relatedId,
+        conv.inquiryTenantId,
+      );
       if (!uniquePairs.has(key)) {
         uniquePairs.set(key, {
           relatedType: conv.relatedType as ConversationRelatedType,
           relatedId: conv.relatedId,
+          inquiryTenantId: conv.inquiryTenantId ?? null,
         });
       }
     }
 
     const entries = await Promise.all(
       Array.from(uniquePairs.entries()).map(async ([key, pair]) => {
-        const ctx = await this.resolveContext(pair.relatedType, pair.relatedId);
+        const ctx = await this.resolveContext(
+          pair.relatedType,
+          pair.relatedId,
+          prisma,
+          pair.inquiryTenantId,
+        );
         return [key, ctx] as const;
       }),
     );
@@ -655,6 +756,7 @@ export class ConversationRepository {
     category: ConversationCategory;
     relatedType: ConversationRelatedType;
     relatedId: string;
+    inquiryTenantId?: string | null;
     roomId: string | null;
     roommateGroupId: string | null;
     title: string | null;
@@ -668,6 +770,7 @@ export class ConversationRepository {
           category: data.category,
           relatedType: data.relatedType,
           relatedId: data.relatedId,
+          inquiryTenantId: data.inquiryTenantId ?? null,
           roomId: data.roomId,
           roommateGroupId: data.roommateGroupId,
           title: data.title,
@@ -683,7 +786,11 @@ export class ConversationRepository {
       return { conversation: created as RawConversation, created: true };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        const existing = await this.findByRelatedContext(data.relatedType, data.relatedId);
+        const existing = await this.findByRelatedContext(
+          data.relatedType,
+          data.relatedId,
+          data.inquiryTenantId,
+        );
         if (existing) {
           return { conversation: existing, created: false };
         }
@@ -784,6 +891,7 @@ export class ConversationRepository {
           conversation.relatedType as ConversationRelatedType,
           conversation.relatedId,
           tx,
+          conversation.inquiryTenantId,
         );
         if (context.isLocked) {
           throw new ApiError(
@@ -887,6 +995,7 @@ export class ConversationRepository {
             id: true,
             relatedType: true,
             relatedId: true,
+            inquiryTenantId: true,
             participants: {
               select: {
                 userId: true,
@@ -909,6 +1018,7 @@ export class ConversationRepository {
           conversation.relatedType as ConversationRelatedType,
           conversation.relatedId,
           tx,
+          conversation.inquiryTenantId,
         );
         if (!context.isLocked) {
           throw new ApiError(

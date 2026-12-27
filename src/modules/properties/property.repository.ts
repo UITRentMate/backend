@@ -35,6 +35,8 @@ export class PropertyRepository {
           landlordId,
           name: data.name,
           address: data.address,
+          latitude: data.latitude ?? null,
+          longitude: data.longitude ?? null,
           houseRules: data.houseRules,
           coverImageUrl: data.coverImageUrl,
           status: 'ACTIVE',
@@ -163,6 +165,9 @@ export class PropertyRepository {
         data: {
           name: data.name,
           address: data.address,
+          ...(data.latitude !== undefined && data.longitude !== undefined
+            ? { latitude: data.latitude, longitude: data.longitude }
+            : {}),
           houseRules: data.houseRules,
           coverImageUrl: data.coverImageUrl,
         },

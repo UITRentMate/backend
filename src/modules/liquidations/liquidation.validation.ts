@@ -154,7 +154,7 @@ export function authorizeLiquidationEvidencePreUpload(
           new ApiError(
             409,
             'INVALID_CONTRACT_STATUS',
-            'Chỉ có thể tải ảnh bằng chứng thanh lý khi hợp đồng đang ACTIVE, EXPIRED hoặc LIQUIDATING',
+            'Chỉ có thể tải ảnh bằng chứng thanh lý khi hợp đồng đang hiệu lực, đã hết hạn hoặc đang thanh lý',
           ),
         );
       }

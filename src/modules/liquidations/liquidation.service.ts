@@ -85,7 +85,7 @@ export async function createContractTerminationNotice(
         throw contractNotFound();
       }
       if (contract.status !== CONTRACT_STATUS.ACTIVE && contract.status !== CONTRACT_STATUS.EXPIRED) {
-        throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Chỉ có thể báo trả phòng cho hợp đồng đang ACTIVE hoặc EXPIRED');
+        throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Chỉ có thể báo trả phòng cho hợp đồng đang hiệu lực hoặc đã hết hạn');
       }
       if (contract.terminationNotices.length > 0) {
         throw new ApiError(409, 'ACTIVE_TERMINATION_NOTICE_EXISTS', 'Hợp đồng đang có thông báo trả phòng chờ xử lý');
@@ -277,7 +277,7 @@ export async function createContractLiquidation(
       throw new ApiError(409, 'LIQUIDATION_ALREADY_EXISTS', 'Hợp đồng này đã có bảng thanh lý');
     }
     if (contract.status !== CONTRACT_STATUS.ACTIVE && contract.status !== CONTRACT_STATUS.EXPIRED) {
-      throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Chỉ có thể lập bảng thanh lý khi hợp đồng ACTIVE hoặc EXPIRED');
+      throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Chỉ có thể lập bảng thanh lý khi hợp đồng đang hiệu lực hoặc đã hết hạn');
     }
 
     const [repairs, prevReadings] = await Promise.all([
@@ -408,7 +408,7 @@ export async function updateDisputedLiquidation(
 ) {
   return withLockedLiquidation(input.id, { id: landlordId, role: 'LANDLORD' }, async (tx, liq) => {
     if (liq.status !== LIQUIDATION_STATUS.DISPUTED) {
-      throw new ApiError(409, 'INVALID_LIQUIDATION_STATUS', 'Chỉ có thể chỉnh sửa bảng thanh lý đang ở trạng thái DISPUTED');
+      throw new ApiError(409, 'INVALID_LIQUIDATION_STATUS', 'Chỉ có thể chỉnh sửa bảng thanh lý đang tranh chấp');
     }
     if (await hasOpenComplaintForContract(liq.contractId, tx)) {
       throw new ApiError(409, 'OPEN_COMPLAINT_BLOCKS_LIQUIDATION', 'Không thể chỉnh sửa khi đang có khiếu nại mở');
@@ -554,12 +554,18 @@ export async function confirmLiquidation(tenantId: string, liquidationId: string
       newData: { status: nextStatus, finalBalance: balance },
     });
 
+    const nextStatusLabel =
+      nextStatus === LIQUIDATION_STATUS.CONFIRMED
+        ? 'đã hoàn tất'
+        : nextStatus === LIQUIDATION_STATUS.AWAITING_PAYMENT
+          ? 'chờ người thuê thanh toán'
+          : 'chờ hoàn cọc';
     await createNotificationsBatch(tx, [{
       recipientId: liq.contract.room.property.landlordId,
       title: 'Người thuê đã xác nhận bảng thanh lý',
       eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.LIQUIDATION_CONFIRMED,
       payload: {
-        content: `Người thuê đã đồng ý bảng thanh lý (${nextStatus}).`,
+        content: `Người thuê đã đồng ý bảng thanh lý (${nextStatusLabel}).`,
         actionUrl: `/landlord/contracts/${liq.contractId}`,
         relatedEntityType: 'LIQUIDATION',
         relatedEntityId: liq.id,

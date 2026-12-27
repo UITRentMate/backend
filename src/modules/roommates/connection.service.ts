@@ -90,7 +90,7 @@ export class ConnectionService {
       throw new ApiError(
         422,
         'ROOMMATE_PROFILE_PAUSED',
-        'Vui lòng bật trạng thái đang tìm bạn (SEARCHING) trước khi gửi lời mời kết nối',
+        'Vui lòng bật trạng thái đang tìm bạn trước khi gửi lời mời kết nối',
       );
     }
 

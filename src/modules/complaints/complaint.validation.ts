@@ -109,7 +109,7 @@ const createComplaintSchema = z
     targetRoomId: optionalUuidBodyField('Mã phòng trọ'),
     targetUserId: optionalUuidBodyField('Mã người dùng bị khiếu nại'),
     reason: z.enum(COMPLAINT_REASON_VALUES, {
-      error: 'Lý do khiếu nại không hợp lệ theo COMPLAINT_REASON_CODE',
+      error: 'Lý do khiếu nại không hợp lệ',
     }),
     subject: z
       .string({ error: 'Tiêu đề khiếu nại là bắt buộc' })

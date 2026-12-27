@@ -164,6 +164,7 @@ export interface RawConversation {
   category: string;
   relatedType: string;
   relatedId: string;
+  inquiryTenantId?: string | null;
   roomId: string | null;
   roommateGroupId: string | null;
   title: string | null;

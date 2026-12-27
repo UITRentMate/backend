@@ -129,6 +129,42 @@ paths:
             minimum: 1
             maximum: 50
           example: 2
+        - name: minLat
+          in: query
+          required: false
+          description: Vĩ độ nhỏ nhất của khung nhìn bản đồ (phải truyền đủ 4 tham số minLat, maxLat, minLng, maxLng).
+          schema:
+            type: number
+            minimum: -90
+            maximum: 90
+          example: 10.72
+        - name: maxLat
+          in: query
+          required: false
+          description: Vĩ độ lớn nhất của khung nhìn bản đồ (phải >= minLat).
+          schema:
+            type: number
+            minimum: -90
+            maximum: 90
+          example: 10.90
+        - name: minLng
+          in: query
+          required: false
+          description: Kinh độ nhỏ nhất của khung nhìn bản đồ.
+          schema:
+            type: number
+            minimum: -180
+            maximum: 180
+          example: 106.60
+        - name: maxLng
+          in: query
+          required: false
+          description: Kinh độ lớn nhất của khung nhìn bản đồ (phải >= minLng).
+          schema:
+            type: number
+            minimum: -180
+            maximum: 180
+          example: 106.85
         - name: amenities
           in: query
           required: false
@@ -593,6 +629,8 @@ components:
         - address
         - propertyId
         - propertyName
+        - latitude
+        - longitude
         - amenities
       properties:
         roomId:
@@ -648,6 +686,18 @@ components:
           type: string
           description: Tên khu trọ hoặc tòa nhà.
           example: "Khu trọ An Gia Building"
+        latitude:
+          type:
+            - number
+            - "null"
+          description: Vĩ độ của khu trọ (lấy từ `Property.latitude`). Trả về null nếu chưa ghim tọa độ.
+          example: 10.77758
+        longitude:
+          type:
+            - number
+            - "null"
+          description: Kinh độ của khu trọ (lấy từ `Property.longitude`). Trả về null nếu chưa ghim tọa độ.
+          example: 106.68089
         amenities:
           type: array
           description: Danh sách tối đa 4 tiện ích tiêu biểu của phòng/khu trọ để gắn badge trên Card (ưu tiên tiện ích phòng trước, khu trọ sau).
@@ -933,6 +983,8 @@ components:
         - id
         - name
         - address
+        - latitude
+        - longitude
         - houseRules
         - coverImageUrl
         - summary
@@ -950,6 +1002,18 @@ components:
           type: string
           description: Địa chỉ thực tế chi tiết của khu trọ.
           example: "285/12 CMT8, Phường 12, Quận 10, TP.HCM"
+        latitude:
+          type:
+            - number
+            - "null"
+          description: Vĩ độ của khu trọ (lấy từ `Property.latitude`). Trả về null nếu chưa ghim tọa độ.
+          example: 10.77758
+        longitude:
+          type:
+            - number
+            - "null"
+          description: Kinh độ của khu trọ (lấy từ `Property.longitude`). Trả về null nếu chưa ghim tọa độ.
+          example: 106.68089
         houseRules:
           type:
             - string
