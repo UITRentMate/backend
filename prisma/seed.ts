@@ -268,6 +268,8 @@ async function seedPropertiesAndRooms(dates: SeedDates): Promise<void> {
       update: {
         name: prop.name,
         address: prop.address,
+        latitude: prop.latitude,
+        longitude: prop.longitude,
         houseRules: prop.houseRules,
         coverImageUrl: prop.coverImageUrl,
         status: prop.status,

@@ -20,6 +20,12 @@ function toNumber(val: Decimal | number): number {
   return typeof val.toNumber === 'function' ? val.toNumber() : Number(val);
 }
 
+function toNullableNumber(val: Decimal | number | null | undefined): number | null {
+  if (val === null || val === undefined) return null;
+  const num = toNumber(val);
+  return Number.isFinite(num) ? num : null;
+}
+
 /**
  * Ánh xạ dữ liệu Prisma Room sang RoomCardDTO cho SEARCH-01.
  */
@@ -58,6 +64,8 @@ export function mapToRoomCardDTO(room: PrismaRoomCardRecord): RoomCardDTO {
     address: room.property.address,
     propertyId: room.property.id,
     propertyName: room.property.name,
+    latitude: toNullableNumber(room.property.latitude),
+    longitude: toNullableNumber(room.property.longitude),
     amenities: topAmenities,
   };
 }
@@ -125,6 +133,8 @@ export function mapToPublicRoomDetailDTO(
       id: room.property.id,
       name: room.property.name,
       address: room.property.address,
+      latitude: toNullableNumber(room.property.latitude),
+      longitude: toNullableNumber(room.property.longitude),
       houseRules: room.property.houseRules,
       coverImageUrl: room.property.coverImageUrl,
       summary: {

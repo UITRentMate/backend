@@ -68,6 +68,8 @@ export interface SeedPropertyDefinition {
   landlordId: string;
   name: string;
   address: string;
+  latitude: number;
+  longitude: number;
   houseRules: string;
   coverImageUrl: string;
   status: 'ACTIVE';
@@ -113,6 +115,8 @@ export const SEED_PROPERTIES: readonly SeedPropertyDefinition[] = [
     landlordId: SEED_IDS.users.landlord1,
     name: 'Khu trọ Hòa Hưng',
     address: '120 Cách Mạng Tháng 8, Phường 10, Quận 3, TP.HCM',
+    latitude: 10.77758,
+    longitude: 106.68089,
     houseRules: 'Giữ yên tĩnh sau 22h30, không nuôi thú cưng lớn trong phòng.',
     coverImageUrl: VERIFIED_ROOM_PHOTOS[24],
     status: 'ACTIVE',
@@ -122,6 +126,8 @@ export const SEED_PROPERTIES: readonly SeedPropertyDefinition[] = [
     landlordId: SEED_IDS.users.landlord1,
     name: 'Căn hộ Mini Làng Đại Học',
     address: 'Đường Hàn Thuyên, Khu phố 6, TP. Thủ Đức, TP.HCM',
+    latitude: 10.870008,
+    longitude: 106.803054,
     houseRules: 'Cổng khóa vân tay 24/7, khách ở qua đêm cần đăng ký tạm trú.',
     coverImageUrl: VERIFIED_ROOM_PHOTOS[25],
     status: 'ACTIVE',
@@ -131,6 +137,8 @@ export const SEED_PROPERTIES: readonly SeedPropertyDefinition[] = [
     landlordId: SEED_IDS.users.landlord2,
     name: 'Nhà trọ Tân Bình',
     address: '45 Nguyễn Thái Bình, Phường 4, Tân Bình, TP.HCM',
+    latitude: 10.79958,
+    longitude: 106.65384,
     houseRules: 'Không hút thuốc tại hành lang chung, giữ vệ sinh khu vực gửi xe.',
     coverImageUrl: VERIFIED_ROOM_PHOTOS[26],
     status: 'ACTIVE',
@@ -140,6 +148,8 @@ export const SEED_PROPERTIES: readonly SeedPropertyDefinition[] = [
     landlordId: SEED_IDS.users.landlord1,
     name: 'Khu trọ Sư Vạn Hạnh',
     address: '218 Sư Vạn Hạnh, Phường 12, Quận 10, TP.HCM',
+    latitude: 10.77074,
+    longitude: 106.66739,
     houseRules: 'Giờ giấc tự do bằng thẻ từ, phân loại rác tại tầng trệt.',
     coverImageUrl: VERIFIED_ROOM_PHOTOS[27],
     status: 'ACTIVE',
@@ -149,6 +159,8 @@ export const SEED_PROPERTIES: readonly SeedPropertyDefinition[] = [
     landlordId: SEED_IDS.users.landlord2,
     name: 'Studio D2 Bình Thạnh',
     address: '72 Nguyễn Gia Trí, Phường 25, Bình Thạnh, TP.HCM',
+    latitude: 10.80312,
+    longitude: 106.71559,
     houseRules: 'Hạn chế khoan tường; nuôi mèo nhỏ cần báo trước với chủ trọ.',
     coverImageUrl: VERIFIED_ROOM_PHOTOS[1],
     status: 'ACTIVE',
@@ -158,6 +170,8 @@ export const SEED_PROPERTIES: readonly SeedPropertyDefinition[] = [
     landlordId: SEED_IDS.users.landlord2,
     name: 'Căn hộ Mini Phan Văn Trị',
     address: '305 Phan Văn Trị, Phường 11, Gò Vấp, TP.HCM',
+    latitude: 10.81956,
+    longitude: 106.69049,
     houseRules: 'Có chỗ phơi đồ riêng trên sân thượng, giữ yên tĩnh sau 23h00.',
     coverImageUrl: VERIFIED_ROOM_PHOTOS[11],
     status: 'ACTIVE',
