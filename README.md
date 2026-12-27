@@ -1,201 +1,210 @@
 # RentMate — Backend
 
-Hệ thống quản lý và cho thuê phòng trọ thông minh — Phân hệ Dịch vụ Máy chủ & Cơ sở dữ liệu (Backend API Service).
+> Dịch vụ API máy chủ & cơ sở dữ liệu cho **RentMate** — nền tảng quản lý và cho thuê phòng trọ thông minh dành cho **Người thuê**, **Chủ trọ** và **Quản trị viên**.
+
+- **Môn học:** SE100 — Phát triển phần mềm hướng đối tượng (Trường Đại học Công nghệ Thông tin — UIT, ĐHQG TP.HCM)
+- **Nhóm thực hiện:** Nhóm 15 (3 Frontend, 2 Backend)
+- **Repo đồng hành:** [UITRentMate/frontend](https://github.com/UITRentMate/frontend)
 
 ---
 
-## 1. Giới thiệu dự án
+## Mục lục
 
-**RentMate Backend** cung cấp hệ thống API máy chủ, xử lý nghiệp vụ, kiểm soát giao dịch tài chính, quản lý dữ liệu cư trú, công tơ điện nước và nhật ký hệ thống cho toàn bộ nền tảng RentMate.
-
-- **Môn học:** SE100 — Phát triển phần mềm hướng đối tượng
-- **Đơn vị:** Trường Đại học Công nghệ Thông tin (UIT) — ĐHQG TP.HCM
-- **Nhóm thực hiện:** Nhóm 15 (5 thành viên: 3 Frontend, 2 Backend)
-- **Thời hạn dự kiến hoàn thành đồ án:** 27/12/2026
-- **Trạng thái hiện tại:** Nhánh `feat/auth` đã bổ sung API đăng ký, đăng nhập, làm mới token, đăng xuất và xem tài khoản cùng migration bảng phiên refresh. Cần áp dụng migration trên PostgreSQL và FE 1 review contract trước khi tích hợp.
-- **Tình trạng API Contract:** Authentication/User đang chờ FE 1 xác nhận; xem [đề xuất cho issue #7](docs/issues/7-auth-user-endpoint-proposal.md).
-
----
-
-## 2. Công nghệ sử dụng (Tech Stack)
-
-Mã nguồn Backend được xây dựng dựa trên các công nghệ thực tế sau:
-
-| Thành phần | Công nghệ / Thư viện | Phiên bản thực tế | Ghi chú |
-| :--- | :--- | :---: | :--- |
-| **Nền tảng máy chủ** | [Node.js](https://nodejs.org/) | `>= 24.x` | JavaScript runtime với tính năng `process.loadEnvFile()` |
-| **Web Framework** | [Express](https://expressjs.com/) | `^5.3.0` | Framework xây dựng RESTful API thế hệ mới |
-| **Ngôn ngữ** | [TypeScript](https://www.typescriptlang.org/) | `~5.8.0` | Định kiểu tĩnh với hệ thống module CommonJS |
-| **ORM / Data Access** | [Prisma ORM](https://www.prisma.io/) | `6.19.3` | Quản lý schema, migrations và truy vấn dữ liệu |
-| **Cơ sở dữ liệu** | [PostgreSQL](https://www.postgresql.org/) | `18.x` (hỗ trợ 16 - 18) | CSDL quan hệ lưu trữ chính (`rentmate_dev`) |
-| **Dev Execution** | [tsx](https://github.com/privatenumber/tsx) | `^4.23.15` | Trình chạy TypeScript tức thì với tính năng file watcher |
-| **Xác thực** | bcrypt, jsonwebtoken | Xem `package-lock.json` | Băm mật khẩu, ký JWT access token |
+1. [Tổng quan](#1-tổng-quan)
+2. [Tính năng chính](#2-tính-năng-chính)
+3. [Công nghệ sử dụng](#3-công-nghệ-sử-dụng)
+4. [Bắt đầu nhanh (Getting Started)](#4-bắt-đầu-nhanh-getting-started)
+5. [Cách sử dụng & Scripts](#5-cách-sử-dụng--scripts)
+6. [Cấu trúc thư mục](#6-cấu-trúc-thư-mục)
+7. [Kiểm thử (Testing)](#7-kiểm-thử-testing)
+8. [Định hướng phát triển (Roadmap)](#8-định-hướng-phát-triển-roadmap)
+9. [Quy tắc đóng góp](#9-quy-tắc-đóng-góp)
+10. [Giấy phép & Bản quyền](#10-giấy-phép--bản-quyền)
 
 ---
 
-## 3. Yêu cầu môi trường & Cài đặt
+## 1. Tổng quan
 
-### 3.1. Điều kiện tiên quyết
-- **Node.js:** Phiên bản `>= 24.0.0` (khuyến nghị Node.js v24.x LTS).
-- **PostgreSQL:** Phiên bản `16.x` đến `18.x` đã được cài đặt và đang chạy dịch vụ cục bộ trên máy.
-- **npm:** Phiên bản `>= 10.0.0`.
-
-### 3.2. Cài đặt dependencies
-Mở terminal tại thư mục `backend/` và thực hiện:
-
-- **Khuyến nghị (Clean Install):** Sử dụng `npm ci` để cài đặt phiên bản đồng nhất và chuẩn xác 100% theo file [package-lock.json](package-lock.json):
-  ```bash
-  npm ci
-  ```
-- **Tùy chọn:** Sử dụng `npm install` khi cần cập nhật hoặc bổ sung các package mới theo quy trình đã thống nhất:
-  ```bash
-  npm install
-  ```
+**RentMate Backend** cung cấp hệ thống RESTful API, kênh WebSocket realtime, xử lý giao dịch tài chính có kiểm soát khóa hàng (row-level locking), quản lý cư trú, hóa đơn điện nước, khiếu nại, tìm bạn ở ghép và trợ lý AI tích hợp Gemini function calling cho toàn bộ nền tảng RentMate.
 
 ---
 
-## 4. Hướng dẫn thiết lập môi trường cho thành viên mới (Setup Guide)
+## 2. Tính năng chính
 
-Quy trình tuần tự từng bước để một thành viên mới clone repository và khởi chạy Backend hoàn chỉnh trên máy cục bộ:
+- **Xác thực & Tài khoản (`auth`, `users`, `landlord-verifications`):** Đăng ký, đăng nhập JWT kèm `role` claim, refresh token xoay vòng trong HttpOnly Cookie (`SameSite=Lax`), quên/đặt lại mật khẩu qua SMTP, hồ sơ cá nhân và quy trình xét duyệt KYC chủ trọ.
+- **Khu trọ, Phòng & Khám phá (`properties`, `rooms`, `amenities`, `media`):** Quản lý khu trọ có tọa độ `latitude`/`longitude`, lọc phòng theo bounding box (`bbox`), tải ảnh qua Cloudinary, tiện ích và phí dịch vụ.
+- **Lịch hẹn, Yêu cầu thuê & Hợp đồng (`viewing-appointments`, `rental-requests`, `contracts`, `deposits`, `residents`):** Đặt lịch xem (nội bộ & khách vãng lai), giữ chỗ chống trùng lặp, biên nhận đặt cọc, bàn giao chỉ số đầu kỳ (E0/W0), quản lý người ở cùng & lời mời.
+- **Điện nước, Hóa đơn & Công nợ (`invoices`, `invoice-payments`):** Ghi chỉ số điện nước, phát hành hóa đơn hàng tháng / điều chỉnh / thanh lý, chiếu trạng thái `OVERDUE` & phí phạt trễ hạn động theo ngày UTC+7, đối soát chứng từ thanh toán từng phần và nhắc nợ.
+- **Gia hạn, Trả phòng & Thanh lý (`contract-renewals`, `liquidations`, `residence-reports`):** Yêu cầu gia hạn (truy ngược chuỗi `renewedFromId`), thông báo trả phòng, bảng thanh lý / đơn phương thanh lý và xuất báo cáo tạm trú **CT01** (ExcelJS).
+- **Sự cố & Khiếu nại (`repair-tickets`, `complaints`):** Phiếu sửa chữa kèm ảnh đính kèm, leo thang khiếu nại, bổ sung bằng chứng và đối chiếu kết quả.
+- **Ở ghép & Nhóm ở ghép (`roommates`):** Hồ sơ tiêu chí, chấm điểm tương thích, kết nối, lập nhóm tìm phòng chung.
+- **Trò chuyện & Thông báo realtime (`conversations`, `notifications`):** Socket.IO cho tin nhắn, trạng thái đang gõ, đánh dấu đã đọc và thông báo tức thời; hỗ trợ hội thoại hỏi thuê phòng (`ROOM_INQUIRY`).
+- **Trợ lý AI (`ai`):** Kết nối Gemini REST API hỗ trợ function calling, SSE streaming và lưu lịch sử hội thoại.
+- **Quản trị & Dashboard (`admin`, `admin-dashboard`, `landlord-dashboard`):** Thống kê tổng quan, khóa/mở tài khoản & tin đăng, cảnh báo công nợ xấu và nhật ký kiểm toán bất biến (Audit Logs).
 
-### Bước 1: Cài đặt thư viện
+---
+
+## 3. Công nghệ sử dụng
+
+| Thành phần | Công nghệ / Thư viện | Phiên bản (`package.json`) |
+| :--- | :--- | :---: |
+| **Runtime** | [Node.js](https://nodejs.org/) | `>= 24.x` |
+| **Web Framework** | [Express](https://expressjs.com/) | `^5.3.0` |
+| **Ngôn ngữ** | [TypeScript](https://www.typescriptlang.org/) (CommonJS) | `~5.8.0` |
+| **ORM & Database** | [Prisma ORM](https://www.prisma.io/) · [PostgreSQL](https://www.postgresql.org/) | `6.19.3` · `16–18.x` |
+| **Realtime** | [Socket.IO](https://socket.io/) | `^4.8.4` |
+| **Validation & Security** | Zod · bcrypt · jsonwebtoken | `^4.6.7` · `^6.0.0` · `^9.0.3` |
+| **Dịch vụ tích hợp** | Cloudinary · Multer · Nodemailer · ExcelJS · Gemini API | Xem `package.json` |
+| **Dev Execution** | tsx | `^4.23.15` |
+
+---
+
+## 4. Bắt đầu nhanh (Getting Started)
+
+### Điều kiện tiên quyết
+- **Node.js** `>= 24.0.0` (khuyến nghị v24.x LTS) và **npm** `>= 10.0.0`.
+- **PostgreSQL** `16.x`–`18.x` đang chạy cục bộ.
+
+### Các bước cài đặt
+
 ```bash
+# 1. Clone mã nguồn
+git clone https://github.com/UITRentMate/backend.git
+cd backend
+
+# 2. Cài đặt dependencies đúng phiên bản lockfile
 npm ci
-```
 
-### Bước 2: Cấu hình biến môi trường (.env) và Tạo Database development
-1. Tạo bản sao từ file mẫu [.env.example](.env.example):
-   ```bash
-   cp .env.example .env
-   # Hoặc trên Windows PowerShell:
-   Copy-Item .env.example .env
-   ```
-2. Mở file `.env` và điền cấu hình PostgreSQL thực tế trên máy của bạn:
-   ```env
-   PORT=5000
-   DATABASE_URL="postgresql://postgres:mat_khau_cua_ban@localhost:5432/rentmate_dev?schema=public"
-   JWT_SECRET="REPLACE_ME"
-   CORS_ORIGINS="http://localhost:3000,http://localhost:5173"
-   ```
-   Thay `REPLACE_ME` bằng chuỗi ngẫu nhiên bí mật dài ít nhất 32 ký tự trước khi chạy API xác thực. Cập nhật `CORS_ORIGINS` theo origin chính xác của Frontend, phân cách nhiều origin bằng dấu phẩy.
-3. Mở pgAdmin 4 hoặc `psql`, tạo một database trống tên là **`rentmate_dev`**:
-   ```sql
-   CREATE DATABASE rentmate_dev;
-   ```
+# 3. Tạo file biến môi trường cục bộ
+cp .env.example .env
+# Windows PowerShell:
+# Copy-Item .env.example .env
 
-> [!CAUTION]
-> **Quy tắc bảo mật nghiêm ngặt:** File `.env` chứa mật khẩu CSDL cá nhân và đã được đưa vào [.gitignore](.gitignore). **Tuyệt đối không đưa file `.env` hoặc bất kỳ mật khẩu nào vào các commit trên Git.**
+# 4. Tạo database trống trên PostgreSQL:
+#    CREATE DATABASE rentmate_dev;
 
-### Bước 3: Sinh Prisma Client
-Sinh bộ types và phương thức truy vấn cho Prisma Client v6.19.3 từ [prisma/schema.prisma](prisma/schema.prisma):
-```bash
+# 5. Sinh Prisma Client và áp dụng migrations an toàn
 npx prisma generate
-```
-
-### Bước 4: Áp dụng Migration đã có vào CSDL
-Đồng bộ cấu trúc 32 bảng nghiệp vụ từ thư mục `prisma/migrations/20261030052416_init_schema/` vào `rentmate_dev`:
-```bash
 npx prisma migrate deploy
-```
 
-> [!WARNING]
-> **Quy định an toàn Migration:**
-> - Sử dụng lệnh **`npx prisma migrate deploy`** để áp dụng migration đã qua kiểm duyệt một cách an toàn.
-> - **Tuyệt đối KHÔNG** chạy các lệnh phá hủy như `npx prisma db push` hoặc `npx prisma migrate reset`.
-> - Không tự ý sửa đổi file [prisma/schema.prisma](prisma/schema.prisma) hoặc tạo migration mới khi chưa có kế hoạch được phê duyệt.
-
-Nhánh `feat/auth` bổ sung migration `20261105000000_refresh_sessions` cho refresh token. Dùng `migrate deploy` sau khi tạo database để áp dụng cả initial migration và migration này.
-
-### Bước 5: Kiểm tra kết nối CSDL
-Kiểm tra kết nối an toàn từ Backend tới cơ sở dữ liệu `rentmate_dev` (truy vấn `SELECT 1`, không đổi dữ liệu):
-```bash
+# 6. Kiểm tra kết nối CSDL
 npm run db:check
-```
-*Khi kết nối thành công, script sẽ hiển thị: `✓ Kết nối PostgreSQL thành công! (Thao tác: SELECT 1 - OK)`.*
 
-### Bước 6: Khởi chạy máy chủ phát triển
-```bash
+# 7. (Tùy chọn) Seed dữ liệu mẫu phát triển
+#    Đặt SEED_DEFAULT_PASSWORD (>= 8 ký tự) trong môi trường rồi chạy:
+npm run db:seed
+
+# 8. Khởi chạy development server
 npm run dev
 ```
-Máy chủ sẽ khởi chạy tại `http://localhost:5000`. Bạn có thể truy cập `http://localhost:5000/health` để kiểm tra máy chủ đã sẵn sàng.
 
----
+### Biến môi trường (`.env`)
 
-## 5. Các lệnh chạy dự án (Scripts)
+Tham khảo mẫu đầy đủ tại [.env.example](.env.example):
 
-Các lệnh phát triển được định nghĩa trong [package.json](package.json):
-
-| Lệnh | Cú pháp | Mục đích |
+| Nhóm | Biến chính | Ghi chú |
 | :--- | :--- | :--- |
-| **Chạy Development Server** | `npm run dev` | Khởi chạy máy chủ Express với hot-reload qua `tsx watch src/server.ts` tại cổng cấu hình (mặc định 5000). |
-| **Kiểm tra TypeScript (Typecheck)** | `npm run typecheck` | Chạy `tsc --noEmit` kiểm tra toàn bộ kiểu dữ liệu mà không sinh file JavaScript. |
-| **Biên dịch Production (Build)** | `npm run build` | Chạy trình biên dịch TypeScript (`tsc`) để xuất mã nguồn JavaScript sang thư mục `dist/`. |
-| **Chạy Production Server** | `npm start` | Chạy máy chủ từ mã nguồn đã biên dịch tại `dist/server.js`. |
-| **Kiểm tra kết nối Database** | `npm run db:check` | Thực thi truy vấn `SELECT 1` bằng Prisma Client để xác minh trạng thái kết nối tới PostgreSQL. |
-| **Kiểm thử API** | `npm test` | Chạy test cho các luồng xác thực và lỗi quan trọng. |
+| **Server & CORS** | `PORT`, `CORS_ORIGINS` | Mặc định `5000`; liệt kê origin FE chính xác (phân cách dấu phẩy) |
+| **Database** | `DATABASE_URL` | Chuỗi kết nối PostgreSQL tới `rentmate_dev` |
+| **Auth** | `JWT_SECRET` | Chuỗi bí mật ngẫu nhiên tối thiểu 32 ký tự |
+| **Media** | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Lưu trữ ảnh phòng, biên nhận, sự cố |
+| **Email (SMTP)** | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `FRONTEND_RESET_PASSWORD_URL` | Gửi email đặt lại mật khẩu |
+| **AI Assistant** | `GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_TIMEOUT_MS` | Tích hợp Gemini REST API |
+| **Seed** | `SEED_DEFAULT_PASSWORD` | Mật khẩu mặc định cho `npm run db:seed` (`>= 8` ký tự) |
+
+> **Quy tắc an toàn Migration & Bảo mật:**
+> - **Tuyệt đối không commit file `.env`** hay bất kỳ khóa bí mật/mật khẩu thật nào lên Git.
+> - Chỉ dùng `npx prisma migrate deploy` để áp dụng migration; **không** chạy `npx prisma db push` hoặc `npx prisma migrate reset` trên CSDL dùng chung.
 
 ---
 
-## 6. Chi tiết Endpoint `/health`
+## 5. Cách sử dụng & Scripts
 
-Hệ thống cung cấp sẵn một endpoint kiểm tra trạng thái hoạt động:
+| Lệnh | Mục đích |
+| :--- | :--- |
+| `npm run dev` | Chạy Express server với hot-reload (`tsx watch src/server.ts`) |
+| `npm run typecheck` | Kiểm tra kiểu tĩnh TypeScript (`tsc --noEmit`) |
+| `npm run build` | Sinh Prisma Client (`prebuild`) và biên dịch sang `dist/` (`tsc`) |
+| `npm start` | Chạy bản production từ `dist/server.js` |
+| `npm run db:check` | Kiểm tra kết nối PostgreSQL bằng truy vấn `SELECT 1` |
+| `npm run db:seed` | Nạp dữ liệu mẫu idempotent (yêu cầu `SEED_DEFAULT_PASSWORD`) |
+| `npm test` | Chạy bộ kiểm thử tự động (`tsx --test tests/**/*.test.ts tests/*.test.ts`) |
 
-- **URL:** `GET http://localhost:5000/health`
-- **Mã phản hồi HTTP:** `200 OK`
-- **Dữ liệu trả về (JSON):**
-  ```json
-  {
-    "status": "ok",
-    "service": "rentmate-backend"
-  }
-  ```
-- **Mục đích:** Phục vụ kiểm tra tình trạng sống cơ bản (Liveness / Basic HTTP Health Check) của máy chủ Express mà không yêu cầu xác thực hoặc truy vấn cơ sở dữ liệu. *(Lưu ý: Endpoint này không đóng vai trò Database Readiness Check vì hiện chưa kiểm tra kết nối tới PostgreSQL).*
+### Kiểm tra sức khỏe máy chủ
 
----
-
-## 7. Authentication & User API trên `feat/auth`
-
-| Method | Endpoint | Chức năng |
-| :--- | :--- | :--- |
-| `POST` | `/api/v1/auth/register` | Tạo tài khoản `TENANT`/`ACTIVE`. |
-| `POST` | `/api/v1/auth/login` | Đăng nhập bằng email hoặc số điện thoại; JSON trả JWT access token hạn 1 giờ. |
-| `POST` | `/api/v1/auth/refresh` | Dùng refresh token trong HttpOnly Cookie để xoay vòng token và cấp JWT mới. |
-| `POST` | `/api/v1/auth/logout` | Thu hồi refresh session hiện tại và xóa cookie. |
-| `GET` | `/api/v1/users/me` | Xem tài khoản hiện tại với `Authorization: Bearer <accessToken>`. |
-
-Refresh token chỉ nằm trong HttpOnly Cookie và được lưu dạng hash trong PostgreSQL. Phiên hết hạn sau 7 ngày tính từ lần đăng nhập; refresh không kéo dài hạn này. Access token đã cấp vẫn có hiệu lực tới khi hết hạn, tối đa 1 giờ sau logout. Backend chỉ trả CORS headers cho origin có trong `CORS_ORIGINS` và cho phép credentials; các request Frontend cần gửi/nhận cookie (login, refresh, logout) phải dùng `credentials: 'include'`. Cookie dùng `SameSite=Lax`, nên Frontend và Backend cần cùng site (ví dụ hai cổng localhost khi phát triển).
-
----
-
-## 8. Cấu trúc thư mục mã nguồn
-
-Backend áp dụng kiến trúc **Modular Monolith kết hợp Lightweight Layered Architecture**:
-
+```http
+GET http://localhost:5000/health
 ```
+
+Phản hồi `200 OK`:
+
+```json
+{
+  "status": "ok",
+  "service": "rentmate-backend"
+}
+```
+
+---
+
+## 6. Cấu trúc thư mục
+
+Áp dụng kiến trúc **Modular Monolith kết hợp Lightweight Layered Architecture**:
+
+```text
 backend/
 ├── prisma/
-│   ├── migrations/         # Lịch sử các migration đã được kiểm toán
-│   │   └── 20261030052416_init_schema/
-│   └── schema.prisma       # Định nghĩa 32 models, 59 quan hệ và ràng buộc CSDL
+│   ├── migrations/         # Lịch sử migration đã kiểm toán
+│   ├── schema.prisma       # Định nghĩa models, quan hệ và ràng buộc CSDL
+│   ├── seed.ts             # Entrypoint nạp dữ liệu mẫu idempotent
+│   ├── seed.catalog.ts     # Dữ liệu khu trọ & phòng mẫu
+│   └── seed.helpers.ts     # Helpers và kiểm tra an toàn cho seed
 ├── src/
-│   ├── common/             # Thành phần dùng chung (middlewares, errors, constants...)
-│   ├── config/             # Nạp và quản lý biến môi trường an toàn (`env.ts`)
-│   ├── infrastructure/     # Kết nối hạ tầng ngoài, cơ sở dữ liệu (`prisma.ts`, `check-connection.ts`)
-│   ├── modules/            # Các module chức năng nghiệp vụ tự đóng gói
-│   ├── app.ts              # Khởi tạo và cấu hình ứng dụng Express
-│   └── server.ts           # Điểm nhập chạy máy chủ và lắng nghe cổng HTTP
-├── tests/                  # Thư mục dành cho kiểm thử tự động
-├── .env.example            # Mẫu cấu hình môi trường chuẩn
-├── .gitignore              # Danh sách các file bị loại trừ khỏi Git
-├── package.json            # Khai báo dependencies và scripts
-└── tsconfig.json           # Cấu hình biên dịch TypeScript (CommonJS)
+│   ├── common/             # Hằng số, lỗi, middleware và tiện ích dùng chung
+│   ├── config/             # Nạp và kiểm tra biến môi trường (`env.ts`)
+│   ├── infrastructure/     # Kết nối PostgreSQL / Prisma Client
+│   ├── modules/            # 26 module nghiệp vụ tự đóng gói (auth, rooms, contracts, invoices, ai...)
+│   ├── app.ts              # Khởi tạo ứng dụng Express & middlewares
+│   └── server.ts           # Entrypoint HTTP server & Socket.IO
+├── tests/                  # Unit, HTTP và integration tests
+├── docs/                   # Tài liệu kiến trúc & hợp đồng API
+├── .env.example            # Mẫu cấu hình môi trường
+├── package.json            # Dependencies và npm scripts
+└── tsconfig.json           # Cấu hình biên dịch TypeScript
 ```
 
-> Chi tiết phân tầng kiến trúc, luồng dữ liệu và hướng dẫn mở rộng module xem tại: [docs/folder_structure.md](docs/folder_structure.md).
+Chi tiết phân tầng và quy ước mở rộng module xem tại [docs/folder_structure.md](docs/folder_structure.md).
 
 ---
 
-## 9. Quy tắc đóng góp & Hướng dẫn dành cho AI Agents
+## 7. Kiểm thử (Testing)
 
-- Hướng dẫn quy trình làm việc nhóm, phân chia nhánh, mở Pull Request và checklist review: xem tại [CONTRIBUTING.md](CONTRIBUTING.md).
-- Hướng dẫn và quy tắc an toàn dành cho AI Coding Assistants (Antigravity, Cursor, Copilot...): xem tại [AGENTS.md](AGENTS.md).
+Chạy kiểm tra kiểu và bộ kiểm thử tự động trước khi mở Pull Request:
+
+```bash
+npm run typecheck
+npm test
+```
+
+*(Các test tích hợp DB sẽ yêu cầu PostgreSQL cục bộ đang chạy và đã áp dụng đủ migrations.)*
+
+---
+
+## 8. Định hướng phát triển (Roadmap)
+
+- Bổ sung `newContractId` trong `RenewalRequestDTO` để giữ liên kết tới hợp đồng gia hạn mới sau khi tải lại trang.
+- Đồng bộ `lateFee` lưu trong DB khi chốt/đóng hợp đồng thanh lý và tách helper tính công nợ dùng chung.
+- Bổ sung API quản lý danh sách phòng yêu thích (favorites) để đồng bộ đa thiết bị.
+
+---
+
+## 9. Quy tắc đóng góp
+
+- Quy trình nhánh, Pull Request và review checklist: xem [CONTRIBUTING.md](CONTRIBUTING.md).
+- Quy tắc làm việc cho AI Coding Assistants: xem [AGENTS.md](AGENTS.md).
+
+---
+
+## 10. Giấy phép & Bản quyền
+
+Dự án phục vụ mục đích học tập cho môn **SE100 — Phát triển phần mềm hướng đối tượng** (UIT — ĐHQG TP.HCM), **Nhóm 15**. Vui lòng liên hệ nhóm trước khi sử dụng cho mục đích thương mại.
