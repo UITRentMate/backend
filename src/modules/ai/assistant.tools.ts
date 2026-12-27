@@ -269,15 +269,17 @@ export class AssistantToolCollector {
   }
 
   addSuggestedLink(link: SuggestedLink): boolean {
-    if (!isSafeInternalAssistantPath(link.path)) {
+    const rawPath = link.path.trim();
+    const normalizedPath = rawPath.startsWith('/?') ? `/rooms${rawPath.slice(1)}` : rawPath;
+    if (!isSafeInternalAssistantPath(normalizedPath)) {
       return false;
     }
-    if (this.linksMap.size >= AI_TOOL_LOOP_LIMITS.MAX_SUGGESTED_LINKS && !this.linksMap.has(link.path)) {
+    if (this.linksMap.size >= AI_TOOL_LOOP_LIMITS.MAX_SUGGESTED_LINKS && !this.linksMap.has(normalizedPath)) {
       return false;
     }
-    this.linksMap.set(link.path, {
+    this.linksMap.set(normalizedPath, {
       label: link.label.trim().slice(0, 80) || 'Xem chi tiết',
-      path: link.path.trim(),
+      path: normalizedPath,
     });
     return true;
   }
