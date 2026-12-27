@@ -17,6 +17,22 @@ export function mapAmenities(propertyAmenities?: Array<{ amenity: { id: string; 
   }));
 }
 
+function toNullableNumber(val: unknown): number | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    'toNumber' in val &&
+    typeof (val as { toNumber: unknown }).toNumber === 'function'
+  ) {
+    const num = (val as { toNumber: () => number }).toNumber();
+    return Number.isFinite(num) ? num : null;
+  }
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
 export function mapToLandlordPropertyCard(
   property: any,
   stats: LandlordPropertyStatsDTO,
@@ -25,6 +41,8 @@ export function mapToLandlordPropertyCard(
     id: property.id,
     name: property.name,
     address: property.address,
+    latitude: toNullableNumber(property.latitude),
+    longitude: toNullableNumber(property.longitude),
     houseRules: property.houseRules ?? null,
     coverImageUrl: property.coverImageUrl ?? null,
     status: property.status,
@@ -80,6 +98,8 @@ export function mapToPublicPropertyDetail(
     id: property.id,
     name: property.name,
     address: property.address,
+    latitude: toNullableNumber(property.latitude),
+    longitude: toNullableNumber(property.longitude),
     houseRules: property.houseRules ?? null,
     coverImageUrl: property.coverImageUrl ?? null,
     landlord: {

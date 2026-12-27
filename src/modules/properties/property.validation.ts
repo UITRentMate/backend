@@ -20,6 +20,20 @@ const propertyPayloadSchema = z
       .trim()
       .min(1, 'Địa chỉ không được để trống')
       .max(500, 'Địa chỉ không được vượt quá 500 ký tự'),
+    latitude: z
+      .number({ error: 'Vĩ độ phải là số hợp lệ' })
+      .finite('Vĩ độ phải là số hợp lệ')
+      .min(-90, 'Vĩ độ phải nằm trong khoảng -90 đến 90')
+      .max(90, 'Vĩ độ phải nằm trong khoảng -90 đến 90')
+      .nullable()
+      .optional(),
+    longitude: z
+      .number({ error: 'Kinh độ phải là số hợp lệ' })
+      .finite('Kinh độ phải là số hợp lệ')
+      .min(-180, 'Kinh độ phải nằm trong khoảng -180 đến 180')
+      .max(180, 'Kinh độ phải nằm trong khoảng -180 đến 180')
+      .nullable()
+      .optional(),
     houseRules: z
       .string()
       .trim()
@@ -39,7 +53,26 @@ const propertyPayloadSchema = z
       .default([])
       .transform((ids) => Array.from(new Set(ids))),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    const hasLat = data.latitude !== undefined;
+    const hasLng = data.longitude !== undefined;
+    if (hasLat !== hasLng) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [hasLat ? 'longitude' : 'latitude'],
+        message: 'Vĩ độ và kinh độ phải được gửi theo cặp',
+      });
+      return;
+    }
+    if (hasLat && hasLng && (data.latitude === null) !== (data.longitude === null)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [data.latitude === null ? 'latitude' : 'longitude'],
+        message: 'Vĩ độ và kinh độ phải cùng có giá trị hoặc cùng để trống',
+      });
+    }
+  });
 
 const createPropertySchema = propertyPayloadSchema;
 const updatePropertySchema = propertyPayloadSchema;

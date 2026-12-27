@@ -56,6 +56,8 @@ export const ROOM_CARD_SELECT = {
       id: true,
       name: true,
       address: true,
+      latitude: true,
+      longitude: true,
       propertyAmenities: {
         select: {
           amenity: {
@@ -137,6 +139,8 @@ export const ROOM_DETAIL_SELECT = {
       id: true,
       name: true,
       address: true,
+      latitude: true,
+      longitude: true,
       houseRules: true,
       coverImageUrl: true,
       propertyAmenities: {
@@ -178,6 +182,8 @@ export interface PrismaRoomCardRecord {
     id: string;
     name: string;
     address: string;
+    latitude: Decimal | number | null;
+    longitude: Decimal | number | null;
     propertyAmenities: Array<{
       amenity: {
         id: string;
@@ -231,6 +237,8 @@ export interface PrismaRoomDetailRecord {
     id: string;
     name: string;
     address: string;
+    latitude: Decimal | number | null;
+    longitude: Decimal | number | null;
     houseRules: string | null;
     coverImageUrl: string | null;
     propertyAmenities: Array<{
@@ -325,6 +333,21 @@ export class RoomRepository {
 
     if (query.capacity !== undefined) {
       conditions.push({ maxOccupants: { gte: query.capacity } });
+    }
+
+    // 3b. Map bounding-box filter (requires all 4 coordinates)
+    if (
+      query.minLat !== undefined &&
+      query.maxLat !== undefined &&
+      query.minLng !== undefined &&
+      query.maxLng !== undefined
+    ) {
+      conditions.push({
+        property: {
+          latitude: { gte: query.minLat, lte: query.maxLat },
+          longitude: { gte: query.minLng, lte: query.maxLng },
+        },
+      });
     }
 
     // 4. Amenities filter (AND logic giữa các tiện ích được yêu cầu)

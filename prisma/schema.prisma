@@ -119,6 +119,8 @@ model Property {
   landlordId    String   @map("landlord_id") @db.Uuid
   name          String   @db.VarChar(200)
   address       String   @db.Text
+  latitude      Decimal? @db.Decimal(9, 6)
+  longitude     Decimal? @db.Decimal(9, 6)
   houseRules    String?  @map("house_rules") @db.Text
   coverImageUrl String?  @map("cover_image_url") @db.Text
   status        String   @db.VarChar(20)
@@ -130,6 +132,7 @@ model Property {
   propertyAmenities PropertyAmenity[]
   repairTickets     RepairTicket[]
 
+  @@index([latitude, longitude])
   @@map("properties")
 }
 
