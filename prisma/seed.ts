@@ -66,6 +66,7 @@ import {
   buildSeedDates,
   type SeedDates,
 } from './seed.helpers';
+import { seedTenantDemoData } from './seed.tenant-demo';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -1744,6 +1745,7 @@ async function main(): Promise<void> {
   await seedLifecycleRepairsAndComplaints(dates, inv1Id, inv3Id);
   await seedRoommatesAndChat(dates);
   await seedNotificationsAndAuditLogs(dates);
+  await seedTenantDemoData(dates);
 
   const [users, properties, rooms, contracts, invoices, repairTickets, notifications] =
     await Promise.all([
