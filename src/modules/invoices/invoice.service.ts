@@ -12,6 +12,7 @@ import {
 } from '../../common/constants/billing.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
+import { calculateOverdueDays } from '../../common/utils/billing.util';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
 import {
@@ -174,20 +175,59 @@ function computeRemainingAmount(
   return Math.max(0, Number(remaining.toFixed(2)));
 }
 
+function computeLiveInvoiceProjection(
+  row: {
+    status: string;
+    totalAmount: Prisma.Decimal;
+    lateFee: Prisma.Decimal;
+    paidAmount: Prisma.Decimal;
+    dueAt: Date | null;
+  },
+  now: Date = new Date(),
+): { status: string; lateFee: number; remainingAmount: number } {
+  const storedLateFee = row.lateFee.toNumber();
+  const isOpenForPenalty =
+    row.status === INVOICE_STATUS.ISSUED ||
+    row.status === INVOICE_STATUS.PARTIALLY_PAID ||
+    row.status === INVOICE_STATUS.OVERDUE;
+  const overdueDays =
+    isOpenForPenalty && row.dueAt && row.dueAt < now
+      ? calculateOverdueDays(row.dueAt, now)
+      : 0;
+  const effectiveLateFee =
+    overdueDays > 0
+      ? Math.max(storedLateFee, overdueDays * BILLING_RULES.DAILY_LATE_FEE_VND)
+      : storedLateFee;
+  const effectiveStatus =
+    overdueDays > 0 &&
+    (row.status === INVOICE_STATUS.ISSUED || row.status === INVOICE_STATUS.PARTIALLY_PAID)
+      ? INVOICE_STATUS.OVERDUE
+      : row.status;
+  const remainingAmount =
+    effectiveStatus === INVOICE_STATUS.CANCELLED || effectiveStatus === INVOICE_STATUS.PAID
+      ? 0
+      : Math.max(
+          0,
+          Number((row.totalAmount.toNumber() + effectiveLateFee - row.paidAmount.toNumber()).toFixed(2)),
+        );
+  return { status: effectiveStatus, lateFee: effectiveLateFee, remainingAmount };
+}
+
 function mapInvoiceSummaryToDto(row: InvoiceSummaryRow): InvoiceSummaryDto {
+  const live = computeLiveInvoiceProjection(row);
   return {
     id: row.id,
     contractId: row.contractId,
     adjustsInvoiceId: row.adjustsInvoiceId,
     invoiceType: row.invoiceType,
     billingMonth: row.billingMonth ? formatBillingMonth(row.billingMonth) : null,
-    status: row.status,
+    status: live.status,
     baseAmount: row.baseAmount.toNumber(),
     oldDebt: row.oldDebt.toNumber(),
     totalAmount: row.totalAmount.toNumber(),
     paidAmount: row.paidAmount.toNumber(),
-    lateFee: row.lateFee.toNumber(),
-    remainingAmount: computeRemainingAmount(row.totalAmount, row.lateFee, row.paidAmount, row.status),
+    lateFee: live.lateFee,
+    remainingAmount: live.remainingAmount,
     isWaterEstimated: row.isWaterEstimated,
     cancelledReason: row.cancelledReason,
     dueAt: row.dueAt ? row.dueAt.toISOString() : null,
@@ -199,9 +239,12 @@ function mapInvoiceSummaryToDto(row: InvoiceSummaryRow): InvoiceSummaryDto {
 }
 
 function mapInvoiceDetailToDto(row: InvoiceLifecycleRow): InvoiceDetailDto {
+  const live = computeLiveInvoiceProjection(row);
   return {
     ...mapInvoiceToDto(row),
-    remainingAmount: computeRemainingAmount(row.totalAmount, row.lateFee, row.paidAmount, row.status),
+    status: live.status,
+    lateFee: live.lateFee,
+    remainingAmount: live.remainingAmount,
     paymentProofs: row.paymentProofs.map((proof) => ({
       id: proof.id,
       invoiceId: proof.invoiceId,
@@ -764,6 +807,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           validContract.roomId,
           draftInvoice.id,
           tx,
+          validContract.activatedAt,
         );
         const ticketIdsToMark: string[] = [];
         for (const ticket of repairTickets) {

@@ -122,7 +122,7 @@ export async function createContractTerminationNotice(
             ? `Thông báo trả phòng ngày ${input.plannedMoveout.toISOString().slice(0, 10)} (báo trước dưới 30 ngày hoặc trước hạn hợp đồng).`
             : `Thông báo trả phòng dự kiến ngày ${input.plannedMoveout.toISOString().slice(0, 10)}.`,
           actionUrl: recipientId === landlordId
-            ? `/landlord/contracts/${input.contractId}`
+            ? '/landlord/contracts'
             : `/contracts/${input.contractId}`,
           relatedEntityType: 'TERMINATION_NOTICE',
           relatedEntityId: notice.id,
@@ -137,6 +137,24 @@ export async function createContractTerminationNotice(
     }
     throw error;
   }
+}
+
+function computeLiveLateFee(
+  inv: { status?: string; lateFee: { toNumber: () => number }; dueAt: Date | null },
+  now: Date = new Date(),
+): number {
+  const baseLateFee = inv.lateFee.toNumber();
+  if (!inv.dueAt || inv.dueAt >= now) {
+    return baseLateFee;
+  }
+  if (inv.status === INVOICE_STATUS.PAID || inv.status === INVOICE_STATUS.CANCELLED || inv.status === INVOICE_STATUS.DRAFT) {
+    return baseLateFee;
+  }
+  const overdueDays = calculateOverdueDays(inv.dueAt, now);
+  if (overdueDays <= 0) {
+    return baseLateFee;
+  }
+  return Math.max(baseLateFee, overdueDays * BILLING_RULES.DAILY_LATE_FEE_VND);
 }
 
 function buildLiquidationInvoiceCalculation(
@@ -192,7 +210,7 @@ function buildLiquidationInvoiceCalculation(
   const oldDebt = contract.invoices
     .filter((inv) => OPEN_DEBT_INVOICE_STATUSES.some((s) => s === inv.status))
     .reduce((sum, inv) => {
-      const due = inv.totalAmount.toNumber() + inv.lateFee.toNumber() - inv.paidAmount.toNumber();
+      const due = inv.totalAmount.toNumber() + computeLiveLateFee(inv) - inv.paidAmount.toNumber();
       return sum + Math.max(0, due);
     }, 0);
 
@@ -281,7 +299,7 @@ export async function createContractLiquidation(
     }
 
     const [repairs, prevReadings] = await Promise.all([
-      findUnbilledTenantRepairTickets(tx, room.roomId),
+      findUnbilledTenantRepairTickets(tx, room.roomId, undefined, contract.activatedAt ?? contract.startDate),
       findLatestMeterReadings(tx, contract.id),
     ]);
     const calc = buildLiquidationInvoiceCalculation(contract, input, repairs, prevReadings);
@@ -418,7 +436,7 @@ export async function updateDisputedLiquidation(
     if (!contract) throw contractNotFound();
 
     const [repairs, prevReadings] = await Promise.all([
-      findUnbilledTenantRepairTickets(tx, contract.roomId, liq.invoiceId),
+      findUnbilledTenantRepairTickets(tx, contract.roomId, liq.invoiceId, contract.activatedAt ?? contract.startDate),
       findLatestMeterReadings(tx, contract.id, liq.invoiceId),
     ]);
     const calc = buildLiquidationInvoiceCalculation(contract, input, repairs, prevReadings);
@@ -566,7 +584,7 @@ export async function confirmLiquidation(tenantId: string, liquidationId: string
       eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.LIQUIDATION_CONFIRMED,
       payload: {
         content: `Người thuê đã đồng ý bảng thanh lý (${nextStatusLabel}).`,
-        actionUrl: `/landlord/contracts/${liq.contractId}`,
+        actionUrl: '/landlord/contracts',
         relatedEntityType: 'LIQUIDATION',
         relatedEntityId: liq.id,
       },
@@ -608,7 +626,7 @@ export async function disputeLiquidation(
       eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.LIQUIDATION_DISPUTED,
       payload: {
         content: input.disputeReason,
-        actionUrl: `/landlord/contracts/${liq.contractId}`,
+        actionUrl: '/landlord/contracts',
         relatedEntityType: 'LIQUIDATION',
         relatedEntityId: liq.id,
       },
@@ -708,7 +726,7 @@ export async function confirmLiquidationRefund(tenantId: string, liquidationId: 
       eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.LIQUIDATION_REFUND_CONFIRMED,
       payload: {
         content: 'Thanh lý hợp đồng đã hoàn tất và phòng đã được giải phóng.',
-        actionUrl: `/landlord/contracts/${liq.contractId}`,
+        actionUrl: '/landlord/contracts',
         relatedEntityType: 'LIQUIDATION',
         relatedEntityId: liq.id,
       },
@@ -825,7 +843,7 @@ export async function unilateralContractLiquidation(
           proratedRent = calculateProratedRent(contract.rentSnapshot.toNumber(), totalDays, activeDays);
         }
 
-        const repairTickets = await findUnbilledTenantRepairTickets(tx, contract.roomId);
+        const repairTickets = await findUnbilledTenantRepairTickets(tx, contract.roomId, undefined, contract.activatedAt ?? contract.startDate);
         const repairTotal = repairTickets.reduce((sum, t) => sum + (t.repairCost?.toNumber() ?? 0), 0);
 
         const oldDebt = openInvoices.reduce((sum, inv) => {
@@ -1034,7 +1052,7 @@ export async function listAdminBadDebts(page = 1, pageSize = 20) {
         const effectiveInvoices = liqInvoices.length > 0 ? liqInvoices : c.invoices;
         for (const inv of effectiveInvoices) {
           overdueInvoicesCount += 1;
-          const due = inv.totalAmount.toNumber() + inv.lateFee.toNumber() - inv.paidAmount.toNumber();
+          const due = inv.totalAmount.toNumber() + computeLiveLateFee(inv) - inv.paidAmount.toNumber();
           totalOverdueDebt += Math.max(0, due);
         }
       }

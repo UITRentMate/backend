@@ -68,7 +68,7 @@ async function closeHold(
     eventType: action,
     payload: {
       content: reason,
-      actionUrl: recipientId === landlordId ? `/landlord/contracts/${contract.id}` : `/contracts/${contract.id}`,
+      actionUrl: recipientId === landlordId ? '/landlord/contracts' : `/contracts/${contract.id}`,
       relatedEntityType: 'CONTRACT',
       relatedEntityId: contract.id,
     },
@@ -312,7 +312,7 @@ export function requestContractRevision(tenantId: string, contractId: string, no
       eventType: NOTIFICATION_EVENT_TYPE.CONTRACT_REVISION_REQUESTED,
       payload: {
         content: note,
-        actionUrl: `/landlord/contracts/${contractId}`,
+        actionUrl: '/landlord/contracts',
         relatedEntityType: 'CONTRACT',
         relatedEntityId: contractId,
       },
@@ -362,7 +362,7 @@ export function acceptContractTerms(tenantId: string, contractId: string) {
       eventType: NOTIFICATION_EVENT_TYPE.CONTRACT_ACCEPTED,
       payload: {
         content,
-        actionUrl: recipientId === landlordId ? `/landlord/contracts/${contractId}` : `/contracts/${contractId}`,
+        actionUrl: recipientId === landlordId ? '/landlord/contracts' : `/contracts/${contractId}`,
         relatedEntityType: 'CONTRACT',
         relatedEntityId: contractId,
       },

@@ -361,6 +361,7 @@ export function findBillableRepairTickets(
   roomId: string,
   draftInvoiceId: string,
   client: InvoiceDbClient = prisma,
+  contractStartedAt?: Date | null,
 ): Promise<BillableRepairTicketRow[]> {
   return client.repairTicket.findMany({
     where: {
@@ -368,6 +369,7 @@ export function findBillableRepairTickets(
       status: REPAIR_TICKET_STATUS.CLOSED,
       costBearer: REPAIR_COST_BEARER.TENANT,
       repairCost: { gt: 0 },
+      ...(contractStartedAt ? { createdAt: { gte: contractStartedAt } } : {}),
       OR: [{ billedInvoiceId: null }, { billedInvoiceId: draftInvoiceId }],
     },
     orderBy: [{ closedAt: 'asc' }, { createdAt: 'asc' }],

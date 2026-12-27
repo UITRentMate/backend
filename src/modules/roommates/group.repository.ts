@@ -453,7 +453,7 @@ async function addMemberAndSyncChat(
       title: `${fullName} đã tham gia nhóm ${group.name}`,
       payload: {
         content: `${fullName} vừa gia nhập nhóm ở ghép "${group.name}".`,
-        actionUrl: `/roommate-groups/${group.id}`,
+        actionUrl: '/roommates/groups',
         relatedEntityType: 'ROOMMATE_GROUP',
         relatedEntityId: group.id,
         metadata: {
@@ -942,7 +942,7 @@ export class RoommateGroupRepository {
         title: `Bạn đã được chuyển quyền trưởng nhóm ${lockedGroup.name}`,
         payload: {
           content: `${params.currentLeaderName} đã chuyển quyền trưởng nhóm "${lockedGroup.name}" cho bạn.`,
-          actionUrl: `/roommate-groups/${params.groupId}`,
+          actionUrl: '/roommates/groups',
           relatedEntityType: 'ROOMMATE_GROUP',
           relatedEntityId: params.groupId,
           metadata: {
@@ -1085,7 +1085,7 @@ export class RoommateGroupRepository {
           title: `${params.fullName} đã rời nhóm ${lockedGroup.name}`,
           payload: {
             content: `${params.fullName} đã rời khỏi nhóm ở ghép "${lockedGroup.name}".`,
-            actionUrl: `/roommate-groups/${params.groupId}`,
+            actionUrl: '/roommates/groups',
             relatedEntityType: 'ROOMMATE_GROUP',
             relatedEntityId: params.groupId,
             metadata: {
@@ -1216,7 +1216,7 @@ export class RoommateGroupRepository {
         title: `Bạn đã bị gỡ khỏi nhóm ${lockedGroup.name}`,
         payload: {
           content: `${params.leaderName} đã gỡ bạn khỏi nhóm ở ghép "${lockedGroup.name}".`,
-          actionUrl: `/roommate-groups`,
+          actionUrl: '/roommates/groups',
           relatedEntityType: 'ROOMMATE_GROUP',
           relatedEntityId: params.groupId,
           metadata: {
@@ -1321,7 +1321,7 @@ export class RoommateGroupRepository {
           title: `Nhóm ${lockedGroup.name} đã bị giải tán`,
           payload: {
             content: `${params.leaderName} đã giải tán nhóm ở ghép "${lockedGroup.name}".`,
-            actionUrl: `/roommate-groups`,
+            actionUrl: '/roommates/groups',
             relatedEntityType: 'ROOMMATE_GROUP',
             relatedEntityId: params.groupId,
             metadata: {

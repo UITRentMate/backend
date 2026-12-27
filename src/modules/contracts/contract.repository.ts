@@ -41,7 +41,14 @@ const contractDetailInclude = {
     select: {
       id: true,
       roomCode: true,
-      property: { select: { id: true, name: true } },
+      maxOccupants: true,
+      property: {
+        select: {
+          id: true,
+          name: true,
+          landlord: { select: { id: true, fullName: true } },
+        },
+      },
     },
   },
 } satisfies Prisma.ContractInclude;
