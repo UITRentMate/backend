@@ -16,7 +16,7 @@ import { createNotificationsBatch } from '../../common/utils/notification.util';
 import { hasOpenComplaintForContract } from '../complaints';
 import { getTodayUtc7Date } from '../contract-renewals/contract-renewal.service';
 import {
-  findContractRoom, lockHoldContract, lockHoldRoom, withHoldTransaction, type HoldActor,
+  findContractRoom, lockHoldContract, lockHoldRoom, resolveTenancyStartedAt, withHoldTransaction, type HoldActor,
 } from '../contracts/contract.repository';
 import { mediaService } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
@@ -298,8 +298,9 @@ export async function createContractLiquidation(
       throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Chỉ có thể lập bảng thanh lý khi hợp đồng đang hiệu lực hoặc đã hết hạn');
     }
 
+    const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
     const [repairs, prevReadings] = await Promise.all([
-      findUnbilledTenantRepairTickets(tx, room.roomId, undefined, contract.activatedAt ?? contract.startDate),
+      findUnbilledTenantRepairTickets(tx, room.roomId, undefined, tenancyStartedAt),
       findLatestMeterReadings(tx, contract.id),
     ]);
     const calc = buildLiquidationInvoiceCalculation(contract, input, repairs, prevReadings);
@@ -435,8 +436,9 @@ export async function updateDisputedLiquidation(
     const contract = await findContractForTerminationTx(tx, liq.contractId);
     if (!contract) throw contractNotFound();
 
+    const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
     const [repairs, prevReadings] = await Promise.all([
-      findUnbilledTenantRepairTickets(tx, contract.roomId, liq.invoiceId, contract.activatedAt ?? contract.startDate),
+      findUnbilledTenantRepairTickets(tx, contract.roomId, liq.invoiceId, tenancyStartedAt),
       findLatestMeterReadings(tx, contract.id, liq.invoiceId),
     ]);
     const calc = buildLiquidationInvoiceCalculation(contract, input, repairs, prevReadings);
@@ -843,7 +845,8 @@ export async function unilateralContractLiquidation(
           proratedRent = calculateProratedRent(contract.rentSnapshot.toNumber(), totalDays, activeDays);
         }
 
-        const repairTickets = await findUnbilledTenantRepairTickets(tx, contract.roomId, undefined, contract.activatedAt ?? contract.startDate);
+        const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
+        const repairTickets = await findUnbilledTenantRepairTickets(tx, contract.roomId, undefined, tenancyStartedAt);
         const repairTotal = repairTickets.reduce((sum, t) => sum + (t.repairCost?.toNumber() ?? 0), 0);
 
         const oldDebt = openInvoices.reduce((sum, inv) => {

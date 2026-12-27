@@ -626,3 +626,140 @@ test('P2: ADJUSTMENT nhắm vào hóa đơn LIQUIDATION bị chặn 409 LIQUIDAT
       err.code === 'LIQUIDATION_INVOICE_MANAGED_SEPARATELY',
   );
 });
+
+test('PR16: resolveTenancyStartedAt truy ngược chuỗi gia hạn cùng tenantId và dừng khi gặp tenant khác hoặc chu trình', async () => {
+  const { resolveTenancyStartedAt } = await import(
+    '../../src/modules/contracts/contract.repository'
+  );
+  const t0 = new Date('2025-01-15T00:00:00.000Z');
+  const t1 = new Date('2026-01-15T00:00:00.000Z');
+  const t2 = new Date('2027-01-15T00:00:00.000Z');
+  const otherTenantStart = new Date('2024-01-01T00:00:00.000Z');
+
+  const records = new Map([
+    ['c-other', { id: 'c-other', tenantId: 'other-tenant', renewedFromId: null, activatedAt: otherTenantStart, startDate: otherTenantStart }],
+    ['c-0', { id: 'c-0', tenantId, renewedFromId: 'c-other', activatedAt: null, startDate: t0 }],
+    ['c-1', { id: 'c-1', tenantId, renewedFromId: 'c-0', activatedAt: t1, startDate: t1 }],
+    ['c-cycle-a', { id: 'c-cycle-a', tenantId, renewedFromId: 'c-cycle-b', activatedAt: t1, startDate: t1 }],
+    ['c-cycle-b', { id: 'c-cycle-b', tenantId, renewedFromId: 'c-cycle-a', activatedAt: t0, startDate: t0 }],
+  ]);
+
+  const fakeClient = {
+    contract: {
+      findUnique: async ({ where }: { where: { id: string } }) => records.get(where.id) ?? null,
+    },
+  } as unknown as Parameters<typeof resolveTenancyStartedAt>[0];
+
+  const startedAt = await resolveTenancyStartedAt(fakeClient, {
+    id: 'c-2',
+    tenantId,
+    renewedFromId: 'c-1',
+    activatedAt: t2,
+    startDate: t2,
+  });
+  assert.equal(startedAt?.toISOString(), t0.toISOString());
+
+  const cycleStartedAt = await resolveTenancyStartedAt(fakeClient, {
+    id: 'c-cycle-a',
+    tenantId,
+    renewedFromId: 'c-cycle-b',
+    activatedAt: t1,
+    startDate: t1,
+  });
+  assert.equal(cycleStartedAt?.toISOString(), t0.toISOString());
+
+  let capturedStartedAt: Date | null | undefined;
+  const service = createInvoiceService(
+    makeDeps({
+      findContractForMeterReading: async () =>
+        makeContract({ id: 'c-2', renewedFromId: 'c-1', activatedAt: t2, startDate: t2 }),
+      resolveTenancyStartedAt: async () => t0,
+      findBillableRepairTickets: async (_roomId, _draftId, _tx, contractStartedAt) => {
+        capturedStartedAt = contractStartedAt;
+        return [];
+      },
+    }),
+  );
+  await service.createInvoice({ id: landlordId, role: 'LANDLORD' }, 'c-2', {
+    invoiceType: 'MONTHLY',
+    billingMonth: '2027-01',
+    useWaterEstimate: true,
+  });
+  assert.equal(capturedStartedAt?.toISOString(), t0.toISOString());
+});
+
+test('PR16: listInvoices chiếu OVERDUE động và findInvoicesForActor khớp bộ lọc status theo ngày UTC+7', async () => {
+  const { getStartOfVietnamDay } = await import('../../src/common/utils/billing.util');
+  const { findInvoicesForActor } = await import('../../src/modules/invoices/invoice.repository');
+
+  const pastDue = new Date(getStartOfVietnamDay().getTime() - 2 * 24 * 60 * 60 * 1000);
+  const service = createInvoiceService(
+    makeDeps({
+      findInvoicesForActor: async () => ({
+        items: [
+          {
+            id: invoiceId,
+            contractId,
+            adjustsInvoiceId: null,
+            invoiceType: INVOICE_TYPE.MONTHLY,
+            billingMonth: new Date('2026-04-01T00:00:00.000Z'),
+            status: INVOICE_STATUS.ISSUED,
+            baseAmount: new Prisma.Decimal('3000000.00'),
+            oldDebt: new Prisma.Decimal('0.00'),
+            totalAmount: new Prisma.Decimal('3000000.00'),
+            paidAmount: new Prisma.Decimal('0.00'),
+            lateFee: new Prisma.Decimal('0.00'),
+            isWaterEstimated: false,
+            cancelledReason: null,
+            dueAt: pastDue,
+            issuedAt: new Date(pastDue.getTime() - 5 * 24 * 60 * 60 * 1000),
+            paidAt: null,
+            createdAt: new Date(pastDue.getTime() - 5 * 24 * 60 * 60 * 1000),
+            contract: { room: { id: roomId, roomCode: 'P101' } },
+          },
+        ],
+        totalItems: 1,
+      }),
+    }),
+  );
+
+  const listResult = await service.listInvoices(
+    { id: tenantId, role: 'TENANT' },
+    { status: 'OVERDUE', page: 1, limit: 10 },
+  );
+  assert.equal(listResult.items[0]?.status, INVOICE_STATUS.OVERDUE);
+  assert.ok((listResult.items[0]?.lateFee ?? 0) >= 100_000);
+
+  let capturedWhere: unknown;
+  const fakePrisma = {
+    invoice: {
+      findMany: async ({ where }: { where: unknown }) => {
+        capturedWhere = where;
+        return [];
+      },
+      count: async () => 0,
+    },
+  } as unknown as Parameters<typeof findInvoicesForActor>[3];
+
+  await findInvoicesForActor(
+    { id: tenantId, role: 'TENANT' },
+    { status: 'OVERDUE', page: 1, limit: 10 },
+    undefined,
+    fakePrisma,
+  );
+  const overdueJson = JSON.stringify(capturedWhere);
+  assert.match(overdueJson, /"OVERDUE"/);
+  assert.match(overdueJson, /"ISSUED"/);
+  assert.match(overdueJson, /"PARTIALLY_PAID"/);
+  assert.match(overdueJson, /"lt"/);
+
+  await findInvoicesForActor(
+    { id: tenantId, role: 'TENANT' },
+    { status: 'ISSUED', page: 1, limit: 10 },
+    undefined,
+    fakePrisma,
+  );
+  const issuedJson = JSON.stringify(capturedWhere);
+  assert.match(issuedJson, /"gte"/);
+  assert.match(issuedJson, /"dueAt":null/);
+});

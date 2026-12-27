@@ -15,6 +15,7 @@ import { ApiError } from '../../common/errors/api-error';
 import { calculateOverdueDays } from '../../common/utils/billing.util';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
+import { resolveTenancyStartedAt } from '../contracts/contract.repository';
 import {
   calculateMeterUsage,
   calculateMonthlyRent,
@@ -160,19 +161,6 @@ function mapInvoiceToDto(row: InvoiceWithDetailsRow): InvoiceDto {
     })),
     meterReadings: row.meterReadings.map(mapMeterReadingToDto),
   };
-}
-
-function computeRemainingAmount(
-  totalAmount: Prisma.Decimal,
-  lateFee: Prisma.Decimal,
-  paidAmount: Prisma.Decimal,
-  status: string,
-): number {
-  if (status === INVOICE_STATUS.CANCELLED || status === INVOICE_STATUS.PAID) {
-    return 0;
-  }
-  const remaining = totalAmount.toNumber() + lateFee.toNumber() - paidAmount.toNumber();
-  return Math.max(0, Number(remaining.toFixed(2)));
 }
 
 function computeLiveInvoiceProjection(
@@ -356,6 +344,7 @@ export interface InvoiceServiceDeps {
   markInvoiceIssued: typeof markInvoiceIssued;
   markInvoiceCancelled: typeof markInvoiceCancelled;
   findBillableRepairTickets: typeof findBillableRepairTickets;
+  resolveTenancyStartedAt?: typeof resolveTenancyStartedAt;
   markRepairTicketsBilled: typeof markRepairTicketsBilled;
   releaseRepairTicketsForInvoice: typeof releaseRepairTicketsForInvoice;
   replaceInvoiceItemsAndUpdateTotals: typeof replaceInvoiceItemsAndUpdateTotals;
@@ -389,6 +378,7 @@ const defaultDeps: InvoiceServiceDeps = {
   markInvoiceIssued,
   markInvoiceCancelled,
   findBillableRepairTickets,
+  resolveTenancyStartedAt,
   markRepairTicketsBilled,
   releaseRepairTicketsForInvoice,
   replaceInvoiceItemsAndUpdateTotals,
@@ -803,11 +793,15 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         }
 
         // 5. Chi phí sửa chữa do người thuê chịu chưa được gắn hóa đơn
+        const tenancyStartedAt = await (deps.resolveTenancyStartedAt ?? resolveTenancyStartedAt)(
+          tx,
+          validContract,
+        );
         const repairTickets = await deps.findBillableRepairTickets(
           validContract.roomId,
           draftInvoice.id,
           tx,
-          validContract.activatedAt,
+          tenancyStartedAt,
         );
         const ticketIdsToMark: string[] = [];
         for (const ticket of repairTickets) {
