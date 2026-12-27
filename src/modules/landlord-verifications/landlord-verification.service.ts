@@ -416,7 +416,7 @@ export class LandlordVerificationService {
         eventType: NOTIFICATION_EVENT_TYPE.LANDLORD_VERIFICATION_REJECTED,
         payload: {
           content: `Hồ sơ xác minh Chủ trọ của bạn chưa được phê duyệt. Lý do: ${rejectionReason}`,
-          actionUrl: '/landlord-verification',
+          actionUrl: '/profile/landlord-verification',
           relatedEntityType: 'LandlordApplication',
           relatedEntityId: applicationId,
           applicationId,

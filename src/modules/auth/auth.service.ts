@@ -75,7 +75,7 @@ export async function login(input: ReturnType<typeof parseLogin>) {
     throw new ApiError(401, 'INVALID_CREDENTIALS', 'Thông tin đăng nhập không đúng');
   }
   if (user.accountStatus !== 'ACTIVE') throw new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản không thể đăng nhập');
-  const accessToken = signAccessToken(user.id);
+  const accessToken = signAccessToken(user.id, user.role);
   const refresh = newRefreshToken();
   await prisma.refreshSession.create({
     data: {
@@ -133,12 +133,12 @@ export async function refreshSession(token: string) {
         expiresAt: current.expiresAt,
       },
     });
-    return { status: 'ok' as const, userId: current.userId, expiresAt: current.expiresAt };
+    return { status: 'ok' as const, userId: current.userId, role: current.user.role, expiresAt: current.expiresAt };
   });
   if (result.status === 'locked') throw new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản không thể đăng nhập');
   if (result.status !== 'ok') throw new ApiError(401, 'UNAUTHORIZED', 'Refresh token không hợp lệ');
   return {
-    body: { accessToken: signAccessToken(result.userId), expiresIn: ACCESS_TTL_SECONDS },
+    body: { accessToken: signAccessToken(result.userId, result.role), expiresIn: ACCESS_TTL_SECONDS },
     refreshToken: next.token,
     maxAge: Math.max(0, result.expiresAt.getTime() - Date.now()),
   };

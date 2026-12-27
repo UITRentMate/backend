@@ -80,13 +80,15 @@ export function mapToContractDetail(contract: ContractDetailRecord) {
           joinedAt: contract.acceptedAt?.toISOString() ?? null,
         }]
       : []),
-    ...(contract.contractResidents ?? []).map((resident) => ({
-      id: resident.user.id,
-      fullName: resident.user.fullName,
-      avatarUrl: resident.user.avatarUrl,
-      role: 'CO_RESIDENT' as const,
-      joinedAt: resident.joinedAt.toISOString(),
-    })),
+    ...(contract.contractResidents ?? [])
+      .filter((resident) => resident.user.id !== contract.tenantId)
+      .map((resident) => ({
+        id: resident.user.id,
+        fullName: resident.user.fullName,
+        avatarUrl: resident.user.avatarUrl,
+        role: 'CO_RESIDENT' as const,
+        joinedAt: resident.joinedAt.toISOString(),
+      })),
   ];
 
   return {
@@ -113,11 +115,28 @@ export function mapToContractDetail(contract: ContractDetailRecord) {
       ? {
           id: contract.room.id,
           roomCode: contract.room.roomCode,
+          maxOccupants: contract.room.maxOccupants,
           property: {
             id: contract.room.property.id,
             name: contract.room.property.name,
+            ...(contract.room.property.landlord
+              ? {
+                  landlord: {
+                    id: contract.room.property.landlord.id,
+                    fullName: contract.room.property.landlord.fullName,
+                  },
+                }
+              : {}),
           },
         }
       : undefined,
+    ...(contract.room?.property.landlord
+      ? {
+          landlord: {
+            id: contract.room.property.landlord.id,
+            fullName: contract.room.property.landlord.fullName,
+          },
+        }
+      : {}),
   };
 }

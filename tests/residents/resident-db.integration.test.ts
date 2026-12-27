@@ -269,8 +269,8 @@ describe('Resident PostgreSQL Live DB Integration Tests', () => {
     for (const notif of joinedNotifs) {
       const expectedUrl =
         notif.recipientId === landlord.id
-          ? `/landlord/contracts/${contract.id}/residents`
-          : `/contracts/${contract.id}/residents`;
+          ? '/landlord/contracts'
+          : `/contracts/${contract.id}/co-residents`;
       assertStandardNotificationPayload(notif.payload, 'CONTRACT', contract.id, expectedUrl);
     }
 
@@ -571,9 +571,9 @@ describe('Resident PostgreSQL Live DB Integration Tests', () => {
     for (const notif of removedNotifs) {
       const expectedUrl =
         notif.recipientId === landlord.id
-          ? `/landlord/contracts/${contract.id}/residents`
+          ? '/landlord/contracts'
           : notif.recipientId === primary.id
-            ? `/contracts/${contract.id}/residents`
+            ? `/contracts/${contract.id}/co-residents`
             : '/contracts';
       assertStandardNotificationPayload(notif.payload, 'CONTRACT', contract.id, expectedUrl);
     }
@@ -634,7 +634,7 @@ describe('Resident PostgreSQL Live DB Integration Tests', () => {
       rejectNotifs[0].payload,
       'RESIDENT_INVITATION',
       invReject.body.invitationId,
-      `/landlord/contracts/${contract.id}/residents`,
+      '/landlord/contracts',
     );
 
     const rejectAudit = await prisma.auditLog.findFirst({
@@ -882,9 +882,9 @@ describe('Resident PostgreSQL Live DB Integration Tests', () => {
     for (const notif of removedNotifs) {
       const expectedUrl =
         notif.recipientId === landlord.id
-          ? `/landlord/contracts/${contract.id}/residents`
+          ? '/landlord/contracts'
           : notif.recipientId === primary.id
-            ? `/contracts/${contract.id}/residents`
+            ? `/contracts/${contract.id}/co-residents`
             : '/contracts';
       assertStandardNotificationPayload(notif.payload, 'CONTRACT', contract.id, expectedUrl);
       const metadata = (notif.payload as Record<string, any>).metadata as Record<string, unknown>;

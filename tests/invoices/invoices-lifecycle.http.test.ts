@@ -252,7 +252,7 @@ test('App mount: GET /invoices & GET /invoices/:invoiceId phân quyền và lọ
         lateFee: new Prisma.Decimal('0.00'),
         isWaterEstimated: false,
         cancelledReason: null,
-        dueAt: new Date('2026-04-09T00:00:00.000Z'),
+        dueAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
         issuedAt: new Date('2026-04-02T00:00:00.000Z'),
         paidAt: null,
         createdAt: new Date('2026-04-02T00:00:00.000Z'),

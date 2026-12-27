@@ -41,7 +41,14 @@ const contractDetailInclude = {
     select: {
       id: true,
       roomCode: true,
-      property: { select: { id: true, name: true } },
+      maxOccupants: true,
+      property: {
+        select: {
+          id: true,
+          name: true,
+          landlord: { select: { id: true, fullName: true } },
+        },
+      },
     },
   },
 } satisfies Prisma.ContractInclude;
@@ -313,4 +320,45 @@ export function activateRoomAsRented(tx: Prisma.TransactionClient, roomId: strin
     where: { id: roomId },
     data: { occupancyStatus: 'RENTED' },
   });
+}
+
+/**
+ * Truy ngược chuỗi hợp đồng gia hạn (`renewedFromId`) cùng `tenantId` để lấy
+ * thời điểm bắt đầu cư trú sớm nhất (ưu tiên `activatedAt`, dự phòng `startDate`).
+ */
+export async function resolveTenancyStartedAt(
+  client: Pick<Prisma.TransactionClient, 'contract'>,
+  contract: {
+    id: string;
+    tenantId: string;
+    renewedFromId?: string | null;
+    activatedAt: Date | null;
+    startDate?: Date | null;
+  },
+): Promise<Date | null> {
+  let startedAt = contract.activatedAt ?? contract.startDate ?? null;
+  let currentRenewedFromId = contract.renewedFromId ?? null;
+  const visited = new Set<string>([contract.id]);
+  const MAX_CHAIN_DEPTH = 50;
+
+  for (let depth = 0; depth < MAX_CHAIN_DEPTH && currentRenewedFromId; depth += 1) {
+    if (visited.has(currentRenewedFromId)) break;
+    visited.add(currentRenewedFromId);
+
+    const prev = await client.contract.findUnique({
+      where: { id: currentRenewedFromId },
+      select: {
+        id: true,
+        tenantId: true,
+        renewedFromId: true,
+        activatedAt: true,
+        startDate: true,
+      },
+    });
+    if (!prev || prev.tenantId !== contract.tenantId) break;
+    startedAt = prev.activatedAt ?? prev.startDate ?? startedAt;
+    currentRenewedFromId = prev.renewedFromId;
+  }
+
+  return startedAt;
 }

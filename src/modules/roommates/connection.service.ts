@@ -135,6 +135,7 @@ export class ConnectionService {
         title: `${senderProfile.user.fullName} đã gửi lời mời kết nối ở ghép`,
         payload: {
           content: input.message ?? 'Bạn có một lời mời kết nối ở ghép mới.',
+          actionUrl: '/roommates',
           relatedEntityType: 'ROOMMATE_CONNECTION',
           relatedEntityId: connectionId,
           metadata: {
@@ -223,6 +224,7 @@ export class ConnectionService {
         title: `${connection.receiverProfile.user.fullName} đã chấp nhận lời mời kết nối ở ghép`,
         payload: {
           content: 'Hai bạn đã kết nối ở ghép 1-1 và mở khóa thông tin liên lạc.',
+          actionUrl: '/roommates',
           relatedEntityType: 'ROOMMATE_CONNECTION',
           relatedEntityId: connection.id,
           metadata: {
@@ -272,6 +274,7 @@ export class ConnectionService {
         title: `${connection.receiverProfile.user.fullName} đã từ chối lời mời kết nối ở ghép`,
         payload: {
           content: 'Lời mời kết nối ở ghép của bạn đã bị từ chối.',
+          actionUrl: '/roommates',
           relatedEntityType: 'ROOMMATE_CONNECTION',
           relatedEntityId: connection.id,
           metadata: {
@@ -332,6 +335,7 @@ export class ConnectionService {
           content: isPending
             ? 'Lời mời kết nối ở ghép đang chờ đã được người gửi hủy.'
             : 'Kết nối ở ghép 1-1 đã bị ngắt và quyền mở khóa liên lạc đã được thu hồi.',
+          actionUrl: '/roommates',
           relatedEntityType: 'ROOMMATE_CONNECTION',
           relatedEntityId: connection.id,
           metadata: {
