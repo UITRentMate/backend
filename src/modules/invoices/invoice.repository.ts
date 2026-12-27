@@ -11,6 +11,7 @@ import {
   REPAIR_COST_BEARER,
   REPAIR_TICKET_STATUS,
 } from '../../common/constants/phase3-status';
+import { getStartOfVietnamDay } from '../../common/utils/billing.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type {
   BillableRepairTicketRow,
@@ -81,6 +82,8 @@ export function findContractForMeterReading(
       electricityRate: true,
       waterRate: true,
       rentSnapshot: true,
+      startDate: true,
+      renewedFromId: true,
       activatedAt: true,
       room: {
         select: {
@@ -361,6 +364,7 @@ export function findBillableRepairTickets(
   roomId: string,
   draftInvoiceId: string,
   client: InvoiceDbClient = prisma,
+  contractStartedAt?: Date | null,
 ): Promise<BillableRepairTicketRow[]> {
   return client.repairTicket.findMany({
     where: {
@@ -368,6 +372,7 @@ export function findBillableRepairTickets(
       status: REPAIR_TICKET_STATUS.CLOSED,
       costBearer: REPAIR_COST_BEARER.TENANT,
       repairCost: { gt: 0 },
+      ...(contractStartedAt ? { createdAt: { gte: contractStartedAt } } : {}),
       OR: [{ billedInvoiceId: null }, { billedInvoiceId: draftInvoiceId }],
     },
     orderBy: [{ closedAt: 'asc' }, { createdAt: 'asc' }],
@@ -686,14 +691,36 @@ export async function findInvoicesForActor(
         ],
       };
 
+  const vnTodayStart = getStartOfVietnamDay();
+  const buildEffectiveStatusFilter = (status: string): Prisma.InvoiceWhereInput => {
+    if (status === INVOICE_STATUS.OVERDUE) {
+      return {
+        OR: [
+          { status: INVOICE_STATUS.OVERDUE },
+          {
+            status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+            dueAt: { lt: vnTodayStart },
+          },
+        ],
+      };
+    }
+    if (status === INVOICE_STATUS.ISSUED || status === INVOICE_STATUS.PARTIALLY_PAID) {
+      return {
+        status,
+        OR: [{ dueAt: null }, { dueAt: { gte: vnTodayStart } }],
+      };
+    }
+    return { status };
+  };
+
   const statusFilter: Prisma.InvoiceWhereInput = isLandlord
     ? filter.status
-      ? { status: filter.status }
+      ? buildEffectiveStatusFilter(filter.status)
       : {}
     : filter.status
       ? filter.status === INVOICE_STATUS.DRAFT
         ? { status: '__NONE__' }
-        : { status: filter.status }
+        : buildEffectiveStatusFilter(filter.status)
       : { status: { not: INVOICE_STATUS.DRAFT } };
 
   const searchTerm = filter.search?.trim();
@@ -705,13 +732,16 @@ export async function findInvoicesForActor(
       ]
     : [];
 
+  const andConditions: Prisma.InvoiceWhereInput[] = [];
+  if (Object.keys(statusFilter).length > 0) andConditions.push(statusFilter);
+  if (searchOr.length > 0) andConditions.push({ OR: searchOr });
+
   const where: Prisma.InvoiceWhereInput = {
     ...(filter.contractId ? { contractId: filter.contractId } : {}),
     ...(filter.invoiceType ? { invoiceType: filter.invoiceType } : {}),
     ...(billingMonthDate ? { billingMonth: billingMonthDate } : {}),
-    ...statusFilter,
     contract: contractScope,
-    ...(searchOr.length > 0 ? { AND: [{ OR: searchOr }] } : {}),
+    ...(andConditions.length > 0 ? { AND: andConditions } : {}),
   };
 
   const skip = (filter.page - 1) * filter.limit;

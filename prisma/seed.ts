@@ -66,6 +66,7 @@ import {
   buildSeedDates,
   type SeedDates,
 } from './seed.helpers';
+import { seedTenantDemoData } from './seed.tenant-demo';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -732,11 +733,6 @@ async function seedContractsDepositsAndResidents(dates: SeedDates): Promise<void
         waterPhotoUrl: buildPlaceholderImageUrl('W0 A101'),
       },
     });
-    await prisma.contractResident.upsert({
-      where: { contractId_userId: { contractId: SEED_IDS.contracts.c1Active, userId: SEED_IDS.users.tenant1 } },
-      update: {},
-      create: { contractId: SEED_IDS.contracts.c1Active, userId: SEED_IDS.users.tenant1 },
-    });
   }
 
   if (c2Ok) {
@@ -761,11 +757,6 @@ async function seedContractsDepositsAndResidents(dates: SeedDates): Promise<void
         electricPhotoUrl: buildPlaceholderImageUrl('E0 A102'),
         waterPhotoUrl: buildPlaceholderImageUrl('W0 A102'),
       },
-    });
-    await prisma.contractResident.upsert({
-      where: { contractId_userId: { contractId: SEED_IDS.contracts.c2Active, userId: SEED_IDS.users.tenant2 } },
-      update: {},
-      create: { contractId: SEED_IDS.contracts.c2Active, userId: SEED_IDS.users.tenant2 },
     });
     await prisma.residentInvitation.upsert({
       where: { id: SEED_IDS.residentInvitations.invTenant3 },
@@ -798,11 +789,6 @@ async function seedContractsDepositsAndResidents(dates: SeedDates): Promise<void
         electricPhotoUrl: buildPlaceholderImageUrl('E0 C102'),
         waterPhotoUrl: buildPlaceholderImageUrl('W0 C102'),
       },
-    });
-    await prisma.contractResident.upsert({
-      where: { contractId_userId: { contractId: SEED_IDS.contracts.c5Active, userId: SEED_IDS.users.tenant5 } },
-      update: {},
-      create: { contractId: SEED_IDS.contracts.c5Active, userId: SEED_IDS.users.tenant5 },
     });
   }
 
@@ -1759,6 +1745,7 @@ async function main(): Promise<void> {
   await seedLifecycleRepairsAndComplaints(dates, inv1Id, inv3Id);
   await seedRoommatesAndChat(dates);
   await seedNotificationsAndAuditLogs(dates);
+  await seedTenantDemoData(dates);
 
   const [users, properties, rooms, contracts, invoices, repairTickets, notifications] =
     await Promise.all([

@@ -49,6 +49,13 @@ function getVietnamCalendarDayIndex(date: Date): number {
 }
 
 /**
+ * Trả về thời điểm bắt đầu ngày dương lịch Việt Nam (00:00:00.000 UTC+7) chứa `date`.
+ */
+export function getStartOfVietnamDay(date: Date = new Date()): Date {
+  return new Date(getVietnamCalendarDayIndex(date) * DAY_MS - VN_TIMEZONE_OFFSET_MS);
+}
+
+/**
  * Tính số ngày quá hạn theo ngày dương lịch Việt Nam (UTC+7).
  * Ví dụ: hạn đóng ngày 3, thời điểm kiểm tra/nộp ngày 7 -> trả đúng 4 ngày.
  */

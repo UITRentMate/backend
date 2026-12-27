@@ -167,6 +167,7 @@ test('login returns a one-hour JWT and sets a seven-day HttpOnly refresh cookie'
   assert.equal('refreshToken' in body, false);
   const decoded = jwt.verify(body.accessToken, process.env.JWT_SECRET!) as jwt.JwtPayload;
   assert.equal(decoded.sub, user.id);
+  assert.equal(decoded.role, user.role);
   assert.equal(decoded.exp! - decoded.iat!, 3600);
   assert.match(response.headers.get('set-cookie')!, /HttpOnly/i);
   assert.match(response.headers.get('set-cookie')!, /Max-Age=604800/i);
@@ -192,7 +193,9 @@ test('refresh rotates the cookie and keeps the original seven-day session deadli
   });
   assert.equal(response.status, 200);
   assert.equal(body.expiresIn, 3600);
-  assert.ok(jwt.verify(body.accessToken, process.env.JWT_SECRET!));
+  const refreshed = jwt.verify(body.accessToken, process.env.JWT_SECRET!) as jwt.JwtPayload;
+  assert.equal(refreshed.sub, user.id);
+  assert.equal(refreshed.role, user.role);
   assert.equal(revoked, true);
   assert.equal(replacement.familyId, 'family-id');
   assert.equal(replacement.expiresAt.getTime(), expiresAt.getTime());

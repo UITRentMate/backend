@@ -84,7 +84,7 @@ export async function submitDepositReceipt(tenantId: string, contractId: string,
         eventType: NOTIFICATION_EVENT_TYPE.DEPOSIT_RECEIPT_SUBMITTED,
         payload: {
           content: 'Người thuê đã gửi biên nhận tiền cọc để đối soát.',
-          actionUrl: `/landlord/contracts/${contractId}`,
+          actionUrl: '/landlord/contracts',
           relatedEntityType: 'DEPOSIT_RECEIPT',
           relatedEntityId: pending.id,
         },

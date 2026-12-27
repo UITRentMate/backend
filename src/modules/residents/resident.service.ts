@@ -401,7 +401,7 @@ export class ResidentService {
           eventType: NOTIFICATION_EVENT_TYPE.RESIDENT_JOINED,
           payload: {
             content: `${residentName} đã chấp nhận lời mời và tham gia phòng ${roomCode}`,
-            actionUrl: `/contracts/${invitation.contractId}/residents`,
+            actionUrl: `/contracts/${invitation.contractId}/co-residents`,
             relatedEntityType: 'CONTRACT',
             relatedEntityId: invitation.contractId,
             metadata: {
@@ -423,7 +423,7 @@ export class ResidentService {
             eventType: NOTIFICATION_EVENT_TYPE.RESIDENT_JOINED,
             payload: {
               content: `${residentName} đã chấp nhận lời mời và tham gia phòng ${roomCode}`,
-              actionUrl: `/landlord/contracts/${invitation.contractId}/residents`,
+              actionUrl: `/landlord/contracts`,
               relatedEntityType: 'CONTRACT',
               relatedEntityId: invitation.contractId,
               metadata: {
@@ -530,8 +530,8 @@ export class ResidentService {
           payload: {
             content: `${inviteeName} đã từ chối lời mời ở cùng phòng ${roomCode}`,
             actionUrl: isInviterLandlord
-              ? `/landlord/contracts/${invitation.contractId}/residents`
-              : `/contracts/${invitation.contractId}/residents`,
+              ? `/landlord/contracts`
+              : `/contracts/${invitation.contractId}/co-residents`,
             relatedEntityType: 'RESIDENT_INVITATION',
             relatedEntityId: invitation.id,
             metadata: {
@@ -798,7 +798,7 @@ export class ResidentService {
           recipientId: contract.room.property.landlordId,
           title,
           eventType: NOTIFICATION_EVENT_TYPE.RESIDENT_REMOVED,
-          payload: buildPayload(`/landlord/contracts/${contract.id}/residents`),
+          payload: buildPayload(`/landlord/contracts`),
         });
 
         if (!recipients.has(contract.tenantId)) {
@@ -806,7 +806,7 @@ export class ResidentService {
             recipientId: contract.tenantId,
             title,
             eventType: NOTIFICATION_EVENT_TYPE.RESIDENT_REMOVED,
-            payload: buildPayload(`/contracts/${contract.id}/residents`),
+            payload: buildPayload(`/contracts/${contract.id}/co-residents`),
           });
         }
 

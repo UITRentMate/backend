@@ -139,7 +139,7 @@ export async function createContractRenewal(
         eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.RENEWAL_REQUESTED,
         payload: {
           content: `Có đề xuất gia hạn hợp đồng đến ngày ${input.proposedEndDate.toISOString().slice(0, 10)}.`,
-          actionUrl: recipientId === landlordId ? `/landlord/contracts/${input.contractId}` : `/contracts/${input.contractId}`,
+          actionUrl: recipientId === landlordId ? '/landlord/contracts' : `/contracts/${input.contractId}`,
           relatedEntityType: 'RENEWAL_REQUEST',
           relatedEntityId: renewal.id,
         },
@@ -208,7 +208,7 @@ export async function respondContractRenewal(
         payload: {
           content: input.responseNote ?? 'Bên còn lại đã từ chối đề xuất gia hạn hợp đồng.',
           actionUrl: renewal.requestedById === landlordId
-            ? `/landlord/contracts/${input.contractId}`
+            ? '/landlord/contracts'
             : `/contracts/${input.contractId}`,
           relatedEntityType: 'RENEWAL_REQUEST',
           relatedEntityId: renewal.id,
@@ -277,7 +277,7 @@ export async function respondContractRenewal(
       payload: {
         content: `Hợp đồng đã được gia hạn thành công đến ngày ${renewal.proposedEndDate.toISOString().slice(0, 10)}.`,
         actionUrl: recipientId === landlordId
-          ? `/landlord/contracts/${newContract.id}`
+          ? '/landlord/contracts'
           : `/contracts/${newContract.id}`,
         relatedEntityType: 'CONTRACT',
         relatedEntityId: newContract.id,
@@ -357,7 +357,7 @@ export async function syncExpiredAndExpiringContracts(now = new Date(), scope?: 
           payload: {
             content: 'Hợp đồng đã quá ngày kết thúc và chuyển sang trạng thái hết hạn chờ thanh lý.',
             actionUrl: recipientId === landlordId
-              ? `/landlord/contracts/${contract.id}`
+              ? '/landlord/contracts'
               : `/contracts/${contract.id}`,
             relatedEntityType: 'CONTRACT',
             relatedEntityId: contract.id,
@@ -395,7 +395,7 @@ export async function syncExpiredAndExpiringContracts(now = new Date(), scope?: 
           payload: {
             content: `Hợp đồng sẽ hết hạn vào ngày ${contract.endDate.toISOString().slice(0, 10)}.`,
             actionUrl: recipientId === landlordId
-              ? `/landlord/contracts/${contract.id}`
+              ? '/landlord/contracts'
               : `/contracts/${contract.id}`,
             relatedEntityType: 'CONTRACT',
             relatedEntityId: contract.id,

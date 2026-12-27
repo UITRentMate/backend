@@ -61,6 +61,8 @@ export const EXTRA_ROOM_IDS = {
   f102: cid('13000000', 26),
   f201: cid('13000000', 27),
   f202: cid('13000000', 28),
+  a302: cid('13000000', 29),
+  d301: cid('13000000', 30),
 } as const;
 
 export interface SeedPropertyDefinition {
@@ -483,5 +485,30 @@ export const SEED_ROOMS: readonly SeedRoomDefinition[] = [
     electricityRate: 3500, waterRate: 15000, occupancyStatus: 'VACANT', visibilityStatus: 'VISIBLE',
     photoUrls: roomPhotos(27), imageIds: roomImageIds(28),
     serviceFees: [{ id: cid('15000000', 30), feeName: 'Wi-Fi chung', monthlyAmount: 80000, isRequired: true }],
+  },
+  {
+    id: EXTRA_ROOM_IDS.a302,
+    propertyId: SEED_IDS.properties.propA,
+    roomCode: 'A302',
+    description: 'Phòng tầng 3 cửa sổ đón gió tự nhiên, đang chờ người thuê xác nhận điều khoản hợp đồng điện tử trước khi giữ cọc.',
+    floor: 3, areaM2: 23, maxOccupants: 2, monthlyRent: 3600000, depositRequired: 3600000,
+    electricityRate: 3800, waterRate: 18000, occupancyStatus: 'HELD', visibilityStatus: 'VISIBLE',
+    photoUrls: roomPhotos(12), imageIds: roomImageIds(29),
+    serviceFees: [
+      { id: cid('15000000', 31), feeName: 'Phí rác sinh hoạt', monthlyAmount: 50000, isRequired: true },
+      { id: cid('15000000', 32), feeName: 'Wi-Fi tốc độ cao', monthlyAmount: 100000, isRequired: false },
+    ],
+  },
+  {
+    id: EXTRA_ROOM_IDS.d301,
+    propertyId: EXTRA_PROPERTY_IDS.propD,
+    roomCode: 'D301',
+    description: 'Studio tầng 3 gọn gàng gần Vạn Hạnh Mall, đang chờ hoàn tất kiểm tra biên nhận tiền đặt cọc để kích hoạt hợp đồng.',
+    floor: 3, areaM2: 26, maxOccupants: 2, monthlyRent: 4100000, depositRequired: 4100000,
+    electricityRate: 3800, waterRate: 18000, occupancyStatus: 'HELD', visibilityStatus: 'VISIBLE', hasBalcony: true,
+    photoUrls: roomPhotos(19), imageIds: roomImageIds(30),
+    serviceFees: [
+      { id: cid('15000000', 33), feeName: 'Phí rác & vệ sinh', monthlyAmount: 60000, isRequired: true },
+    ],
   },
 ];

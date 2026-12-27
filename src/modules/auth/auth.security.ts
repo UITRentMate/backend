@@ -16,8 +16,9 @@ export function assertJwtConfigured(): void {
   jwtSecret();
 }
 
-export function signAccessToken(userId: string): string {
-  return jwt.sign({}, jwtSecret(), {
+export function signAccessToken(userId: string, role?: string): string {
+  const payload = role ? { role } : {};
+  return jwt.sign(payload, jwtSecret(), {
     algorithm: 'HS256',
     subject: userId,
     issuer: 'rentmate',

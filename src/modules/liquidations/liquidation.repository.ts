@@ -116,6 +116,7 @@ export function findUnbilledTenantRepairTickets(
   tx: Prisma.TransactionClient,
   roomId: string,
   existingInvoiceId?: string,
+  contractStartedAt?: Date | null,
 ) {
   return tx.repairTicket.findMany({
     where: {
@@ -123,6 +124,7 @@ export function findUnbilledTenantRepairTickets(
       costBearer: 'TENANT',
       status: REPAIR_TICKET_STATUS.CLOSED,
       repairCost: { gt: 0 },
+      ...(contractStartedAt ? { createdAt: { gte: contractStartedAt } } : {}),
       ...(existingInvoiceId
         ? { OR: [{ billedInvoiceId: null }, { billedInvoiceId: existingInvoiceId }] }
         : { billedInvoiceId: null }),

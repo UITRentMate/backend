@@ -731,7 +731,7 @@ describe('ResidentService Unit Tests', () => {
     assert.equal(capture.notifications.length, 2);
     assert.equal(capture.notifications[0].eventType, 'RESIDENT_INVITATION_REJECTED');
     assert.equal(capture.notifications[0].recipientId, LANDLORD_ID);
-    assert.equal(capture.notifications[0].payload.actionUrl, `/landlord/contracts/${CONTRACT_ID}/residents`);
+    assert.equal(capture.notifications[0].payload.actionUrl, '/landlord/contracts');
     assert.equal(capture.notifications[1].eventType, 'RESIDENT_INVITATION_CANCELLED');
     assert.equal(capture.notifications[1].recipientId, INVITED_ID);
     assert.equal(capture.auditLogs.length, 2);
