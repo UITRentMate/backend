@@ -68,3 +68,80 @@ export interface AssistantQueryResponseDTO {
   references: AssistantReference[];
   suggestedLinks?: SuggestedLink[];
 }
+
+export interface AssistantRoomCard {
+  roomId: string;
+  roomCode: string;
+  title: string;
+  monthlyRent: number;
+  areaM2: number;
+  address: string;
+  propertyName: string;
+  coverImageUrl: string | null;
+}
+
+export type AssistantPendingActionStatus = 'DRAFT' | 'SUBMITTED' | 'CANCELLED';
+
+export type AssistantPendingActionType =
+  | 'CREATE_REPAIR_TICKET'
+  | 'CREATE_VIEWING_APPOINTMENT';
+
+export interface RepairTicketDraftPayload {
+  roomId: string | null;
+  propertyId: string;
+  roomLabel: string;
+  scope: 'ROOM' | 'COMMON_AREA';
+  title: string;
+  description: string;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+}
+
+export interface ViewingAppointmentDraftPayload {
+  roomId: string;
+  roomCode: string;
+  roomTitle: string;
+  propertyName: string;
+  address: string;
+  proposedSlots: string[];
+  contactPhone: string;
+  note: string;
+}
+
+export interface AssistantPendingAction {
+  type: AssistantPendingActionType;
+  status: AssistantPendingActionStatus;
+  summary: string;
+  payload: RepairTicketDraftPayload | ViewingAppointmentDraftPayload;
+  resultId?: string;
+  resultPath?: string;
+}
+
+export interface AssistantMessageMetadata {
+  aiStatus?: AiStatus;
+  fallbackUsed?: boolean;
+  foundRelevantData?: boolean;
+  references?: AssistantReference[];
+  suggestedLinks?: SuggestedLink[];
+  roomCards?: AssistantRoomCard[];
+  pendingAction?: AssistantPendingAction | null;
+}
+
+export interface AssistantHistoryMessageDTO {
+  id: string;
+  role: AssistantHistoryRole;
+  content: string;
+  metadata: AssistantMessageMetadata | null;
+  createdAt: string;
+}
+
+export interface AssistantStreamDoneDTO extends AssistantQueryResponseDTO {
+  assistantMessageId: string;
+  roomCards: AssistantRoomCard[];
+  pendingAction: AssistantPendingAction | null;
+}
+
+export interface UpdateMessageActionStatusInput {
+  status: 'SUBMITTED' | 'CANCELLED';
+  resultId?: string;
+  resultPath?: string;
+}
