@@ -231,7 +231,22 @@ describe('users.service — getCurrentUser & updateCurrentUser', () => {
 
   test('updateCurrentUser maps Prisma P2002 on phone to 409 PHONE_ALREADY_EXISTS', async () => {
     const txClient = {
-      $queryRaw: async () => [{ id: baseUser.id, account_status: 'ACTIVE' }],
+      $queryRaw: async () => [
+        {
+          id: baseUser.id,
+          account_status: 'ACTIVE',
+          full_name: baseUser.fullName,
+          date_of_birth: baseUser.dateOfBirth,
+          id_card_number: null,
+          id_card_number_hash: null,
+          id_card_issued_date: null,
+          id_card_issued_place: null,
+        },
+      ],
+      landlordApplication: { count: async () => 0 },
+      contract: { count: async () => 0 },
+      contractResident: { count: async () => 0 },
+      auditLog: { create: async () => ({}) },
       user: {
         update: async () => {
           throw { code: 'P2002', meta: { target: ['phone'] } };
@@ -398,7 +413,22 @@ describe('HTTP GET /api/v1/users/me & PUT /api/v1/users/me', () => {
     stub(prisma.user, 'findUnique', async () => baseUser);
 
     const txClient = {
-      $queryRaw: async () => [{ id: baseUser.id, account_status: 'ACTIVE' }],
+      $queryRaw: async () => [
+        {
+          id: baseUser.id,
+          account_status: 'ACTIVE',
+          full_name: baseUser.fullName,
+          date_of_birth: baseUser.dateOfBirth,
+          id_card_number: null,
+          id_card_number_hash: null,
+          id_card_issued_date: null,
+          id_card_issued_place: null,
+        },
+      ],
+      landlordApplication: { count: async () => 0 },
+      contract: { count: async () => 0 },
+      contractResident: { count: async () => 0 },
+      auditLog: { create: async () => ({}) },
       user: {
         update: async (args: any) => {
           capturedUpdateData = args.data;
@@ -490,7 +520,22 @@ describe('HTTP GET /api/v1/users/me & PUT /api/v1/users/me', () => {
     stub(prisma.user, 'findUnique', async () => baseUser);
 
     const txClient = {
-      $queryRaw: async () => [{ id: baseUser.id, account_status: 'ACTIVE' }],
+      $queryRaw: async () => [
+        {
+          id: baseUser.id,
+          account_status: 'ACTIVE',
+          full_name: baseUser.fullName,
+          date_of_birth: baseUser.dateOfBirth,
+          id_card_number: null,
+          id_card_number_hash: null,
+          id_card_issued_date: null,
+          id_card_issued_place: null,
+        },
+      ],
+      landlordApplication: { count: async () => 0 },
+      contract: { count: async () => 0 },
+      contractResident: { count: async () => 0 },
+      auditLog: { create: async () => ({}) },
       user: {
         update: async (args: any) => {
           capturedUpdateData = args.data;
@@ -562,7 +607,22 @@ describe('HTTP GET /api/v1/users/me & PUT /api/v1/users/me', () => {
     stub(prisma.user, 'findUnique', async () => baseUser);
 
     const txClient = {
-      $queryRaw: async () => [{ id: baseUser.id, account_status: 'ACTIVE' }],
+      $queryRaw: async () => [
+        {
+          id: baseUser.id,
+          account_status: 'ACTIVE',
+          full_name: baseUser.fullName,
+          date_of_birth: baseUser.dateOfBirth,
+          id_card_number: null,
+          id_card_number_hash: null,
+          id_card_issued_date: null,
+          id_card_issued_place: null,
+        },
+      ],
+      landlordApplication: { count: async () => 0 },
+      contract: { count: async () => 0 },
+      contractResident: { count: async () => 0 },
+      auditLog: { create: async () => ({}) },
       user: {
         update: async () => {
           throw { code: 'P2002', meta: { target: ['phone'] } };

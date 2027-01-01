@@ -38,9 +38,24 @@ export interface UpdateUserProfileInput {
   idCardIssuedPlace?: string | null;
 }
 
+export interface UpdateUserProfileDbInput extends UpdateUserProfileInput {
+  idCardNumberHash?: string | null;
+}
+
 export interface UserStatusContextRecord {
   id: string;
   accountStatus: string;
+}
+
+export interface UserIdentitySnapshotRecord {
+  id: string;
+  accountStatus: string;
+  fullName: string;
+  dateOfBirth: Date | string | null;
+  idCardNumber: string | null;
+  idCardNumberHash: string | null;
+  idCardIssuedDate: Date | string | null;
+  idCardIssuedPlace: string | null;
 }
 
 export interface UserAvatarContextRecord {

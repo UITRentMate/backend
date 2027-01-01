@@ -3,6 +3,7 @@ import { ApiError } from '../../common/errors/api-error';
 import type { CurrentUser } from '../../common/middleware/require-role';
 import { assertPropertyFound } from '../../common/ownership';
 import type { CreateNotificationInput } from '../../common/utils/notification.util';
+import { decryptIdCardNumber } from '../../common/utils/pii-crypto.util';
 import {
   buildExportFilename,
   buildResidenceReportCsv,
@@ -171,7 +172,21 @@ function extractDeduplicatedCandidates(
     }
   }
 
-  return Array.from(byRoomUser.values());
+  const decryptedByUserId = new Map<string, ResidenceUserRow>();
+  return Array.from(byRoomUser.values()).map((candidate) => {
+    let decryptedUser = decryptedByUserId.get(candidate.user.id);
+    if (!decryptedUser) {
+      decryptedUser = {
+        ...candidate.user,
+        idCardNumber: decryptIdCardNumber(candidate.user.idCardNumber),
+      };
+      decryptedByUserId.set(candidate.user.id, decryptedUser);
+    }
+    return {
+      ...candidate,
+      user: decryptedUser,
+    };
+  });
 }
 
 function toResidenceReportItemDTO(candidate: ResidentCandidate): ResidenceReportItemDTO {
