@@ -37,17 +37,18 @@ import {
   ROOMMATE_PROFILE_STATUS,
   SLEEP_SCHEDULE,
 } from '../src/common/constants/roommate.constants';
-import {
-  assertPiiKeysConfigured,
-  computeIdCardBlindIndex,
-  encryptIdCardNumber,
-} from '../src/common/utils/pii-crypto.util';
+import { assertPiiKeysConfigured } from '../src/common/utils/pii-crypto.util';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { shiftCalendarDate } from '../src/modules/admin-dashboard/admin-dashboard.helpers';
 import { parseBillingMonthToDate } from '../src/modules/invoices/invoice.calculator';
 import { VIEWING_SOURCE, VIEWING_STATUS } from '../src/modules/viewing-appointments/viewing-appointment.types';
 import { EXTRA_ROOM_IDS } from './seed.catalog';
-import { SEED_IDS, buildPlaceholderImageUrl, type SeedDates } from './seed.helpers';
+import {
+  SEED_IDS,
+  buildPlaceholderImageUrl,
+  buildSeedIdCardUpdate,
+  type SeedDates,
+} from './seed.helpers';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const tid = (prefix: string, seq: number): string =>
@@ -197,25 +198,29 @@ async function seedTenantProfilesForCt01(): Promise<void> {
   for (const p of profiles) {
     const existing = await prisma.user.findUnique({
       where: { id: p.id },
-      select: { id: true, idCardNumber: true, dateOfBirth: true, address: true },
+      select: {
+        id: true,
+        idCardNumber: true,
+        idCardNumberHash: true,
+        idCardIssuedDate: true,
+        idCardIssuedPlace: true,
+        dateOfBirth: true,
+        address: true,
+      },
     });
     if (!existing) continue;
-    if (existing.idCardNumber && existing.dateOfBirth && existing.address) continue;
-    const idCardData = existing.idCardNumber
-      ? {}
-      : {
-          idCardNumber: encryptIdCardNumber(p.idCardNumber),
-          idCardNumberHash: computeIdCardBlindIndex(p.idCardNumber),
-        };
+    const idCardData = buildSeedIdCardUpdate(existing, p.idCardNumber);
+    const updateData = {
+      ...(existing.dateOfBirth ? {} : { dateOfBirth: p.dateOfBirth }),
+      ...(existing.address ? {} : { address: p.address }),
+      ...idCardData,
+      ...(existing.idCardIssuedDate ? {} : { idCardIssuedDate: p.idCardIssuedDate }),
+      ...(existing.idCardIssuedPlace ? {} : { idCardIssuedPlace: p.idCardIssuedPlace }),
+    };
+    if (Object.keys(updateData).length === 0) continue;
     await prisma.user.update({
       where: { id: p.id },
-      data: {
-        dateOfBirth: existing.dateOfBirth ?? p.dateOfBirth,
-        address: existing.address ?? p.address,
-        ...idCardData,
-        idCardIssuedDate: p.idCardIssuedDate,
-        idCardIssuedPlace: p.idCardIssuedPlace,
-      },
+      data: updateData,
     });
   }
 }

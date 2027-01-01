@@ -156,9 +156,13 @@ backend/
 ├── prisma/
 │   ├── migrations/         # Lịch sử migration đã kiểm toán
 │   ├── schema.prisma       # Định nghĩa models, quan hệ và ràng buộc CSDL
-│   ├── seed.ts             # Entrypoint nạp dữ liệu mẫu idempotent
+│   ├── seed.ts             # Entrypoint nạp dữ liệu mẫu idempotent (tự nạp `.env`, kiểm tra khóa PII)
 │   ├── seed.catalog.ts     # Dữ liệu khu trọ & phòng mẫu
-│   └── seed.helpers.ts     # Helpers và kiểm tra an toàn cho seed
+│   ├── seed.helpers.ts     # Helpers (bao gồm mã hóa CCCD idempotent) và kiểm tra an toàn cho seed
+│   ├── seed.tenant-demo.ts # Kịch bản dữ liệu demo đầy đủ luồng Người thuê
+│   ├── seed.landlord-admin-demo.ts # Kịch bản dữ liệu demo đầy đủ luồng Chủ trọ & Admin
+│   └── scripts/            # Scripts backfill/migrate dữ liệu (`--dry-run` mặc định)
+├── scripts/                # Tiện ích CLI (ví dụ `pii-keygen.ts` cho `npm run pii:keygen`)
 ├── src/
 │   ├── common/             # Hằng số, lỗi, middleware và tiện ích dùng chung
 │   ├── config/             # Nạp và kiểm tra biến môi trường (`env.ts`)

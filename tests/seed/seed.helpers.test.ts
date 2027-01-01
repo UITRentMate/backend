@@ -12,7 +12,13 @@ import {
   assertSeedPassword,
   buildPlaceholderImageUrl,
   buildSeedDates,
+  buildSeedIdCardUpdate,
 } from '../../prisma/seed.helpers';
+import {
+  computeIdCardBlindIndex,
+  decryptIdCardNumber,
+  encryptIdCardNumber,
+} from '../../src/common/utils/pii-crypto.util';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -108,4 +114,41 @@ test('seed catalog covers 6 districts, >= 20 vacant rooms, real Unsplash photos,
   }
   const allImageIds = SEED_ROOMS.flatMap((room) => [...room.imageIds]);
   assert.equal(new Set(allImageIds).size, allImageIds.length, 'Duplicate roomImage IDs');
+});
+
+test('buildSeedIdCardUpdate encrypts null/legacy plaintext, backfills missing hash, and stays idempotent', () => {
+  const prevEnc = process.env.PII_ENCRYPTION_KEY;
+  const prevHmac = process.env.PII_HMAC_KEY;
+  process.env.PII_ENCRYPTION_KEY = Buffer.alloc(32, 0x11).toString('base64');
+  process.env.PII_HMAC_KEY = Buffer.alloc(32, 0x22).toString('base64');
+  try {
+    const plain = '079204001234';
+    const expectedHash = computeIdCardBlindIndex(plain);
+
+    const fromNull = buildSeedIdCardUpdate({ idCardNumber: null, idCardNumberHash: null }, plain);
+    assert.ok(fromNull.idCardNumber?.startsWith('v1:'));
+    assert.equal(decryptIdCardNumber(fromNull.idCardNumber), plain);
+    assert.equal(fromNull.idCardNumberHash, expectedHash);
+
+    const fromLegacy = buildSeedIdCardUpdate({ idCardNumber: plain, idCardNumberHash: null }, '075204008812');
+    assert.ok(fromLegacy.idCardNumber?.startsWith('v1:'));
+    assert.equal(decryptIdCardNumber(fromLegacy.idCardNumber), plain);
+    assert.equal(fromLegacy.idCardNumberHash, expectedHash);
+
+    const existingCipher = encryptIdCardNumber(plain);
+    const fromMissingHash = buildSeedIdCardUpdate({ idCardNumber: existingCipher, idCardNumberHash: null }, '075204008812');
+    assert.equal(fromMissingHash.idCardNumber, undefined);
+    assert.equal(fromMissingHash.idCardNumberHash, expectedHash);
+
+    const fromComplete = buildSeedIdCardUpdate(
+      { idCardNumber: existingCipher, idCardNumberHash: expectedHash },
+      plain,
+    );
+    assert.deepEqual(fromComplete, {});
+  } finally {
+    if (prevEnc === undefined) delete process.env.PII_ENCRYPTION_KEY;
+    else process.env.PII_ENCRYPTION_KEY = prevEnc;
+    if (prevHmac === undefined) delete process.env.PII_HMAC_KEY;
+    else process.env.PII_HMAC_KEY = prevHmac;
+  }
 });
