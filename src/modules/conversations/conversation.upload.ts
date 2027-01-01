@@ -108,9 +108,12 @@ export async function uploadConversationAttachment(
 ): Promise<UploadedConversationAttachment> {
   const publicId = buildConversationAttachmentPublicId(conversationId);
   try {
-    const result = await mediaService.uploadStream(file.buffer, { publicId });
+    const result = await mediaService.uploadStream(file.buffer, {
+      publicId,
+      preset: 'sensitive',
+    });
     return {
-      url: result.secureUrl,
+      url: result.assetRef,
       name: sanitizeAttachmentName(file.originalname),
       publicId: result.publicId || publicId,
     };
@@ -131,7 +134,9 @@ export async function cleanupConversationAttachments(
   }
 
   const results = await Promise.allSettled(
-    publicIds.map((publicId) => mediaService.deleteResource(publicId)),
+    publicIds.map((publicId) =>
+      mediaService.deleteResource(publicId, { type: 'authenticated' }),
+    ),
   );
 
   results.forEach((result, index) => {

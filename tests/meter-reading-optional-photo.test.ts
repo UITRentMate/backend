@@ -6,6 +6,7 @@ import express from 'express';
 
 import { ApiError } from '../src/common/errors/api-error';
 import { errorHandler } from '../src/common/middleware/error-handler';
+import { getCloudinaryClient } from '../src/infrastructure/cloudinary/cloudinary.client';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { signAccessToken } from '../src/modules/auth/auth.security';
 import { uploadOptionalMeterPhoto } from '../src/modules/invoices/invoice.middleware';
@@ -96,8 +97,11 @@ function makeHarness() {
     uploadPhoto: async () => {
       uploadCalls += 1;
       return {
-        secureUrl: 'https://res.cloudinary.com/demo/image/upload/v1/meter.png',
+        secureUrl: 'https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/meter.png',
         publicId: 'rentmate/meter-readings/m-1',
+        format: 'png',
+        deliveryType: 'authenticated',
+        assetRef: 'cloudinary-auth:v1:png:rentmate/meter-readings/m-1',
       };
     },
     rollbackPhoto: async () => {
@@ -148,15 +152,46 @@ test('recordMeterReading blocks TENANT from ELECTRICITY and allows optional phot
   assert.equal(harness.getUploadCalls(), 0);
 
   // LANDLORD + WATER with photo -> uploads to Cloudinary
-  const withPhoto = await harness.service.recordMeterReading(
-    { id: LANDLORD_ID, role: 'LANDLORD' },
-    CONTRACT_ID,
-    { billingMonth: '2026-12', meterType: 'WATER', currentValue: 28 },
-    VALID_PNG,
+  const client = getCloudinaryClient();
+  const origPrivateDownloadUrl = client.utils.private_download_url;
+  client.utils.private_download_url = (publicId: string, format: string, options: any) => {
+    const params = new URLSearchParams({
+      public_id: publicId,
+      format,
+      type: String(options?.type),
+      attachment: String(options?.attachment),
+      expires_at: String(options?.expires_at),
+    });
+    return `https://api.cloudinary.com/v1_1/test-cloud/image/download?${params.toString()}`;
+  };
+  let withPhoto;
+  try {
+    withPhoto = await harness.service.recordMeterReading(
+      { id: LANDLORD_ID, role: 'LANDLORD' },
+      CONTRACT_ID,
+      { billingMonth: '2026-12', meterType: 'WATER', currentValue: 28 },
+      VALID_PNG,
+    );
+  } finally {
+    client.utils.private_download_url = origPrivateDownloadUrl;
+  }
+  assert.equal(
+    harness.getSavedPhotoUrl(),
+    'cloudinary-auth:v1:png:rentmate/meter-readings/m-1',
+  );
+  assert.ok(
+    withPhoto.meterReading.photoUrl?.startsWith(
+      'https://api.cloudinary.com/v1_1/test-cloud/image/download?',
+    ),
+  );
+  assert.ok(!withPhoto.meterReading.photoUrl?.includes('cloudinary-auth:'));
+  assert.equal(
+    new URL(withPhoto.meterReading.photoUrl!).searchParams.get('public_id'),
+    'rentmate/meter-readings/m-1',
   );
   assert.equal(
-    withPhoto.meterReading.photoUrl,
-    'https://res.cloudinary.com/demo/image/upload/v1/meter.png',
+    new URL(withPhoto.meterReading.photoUrl!).searchParams.get('type'),
+    'authenticated',
   );
   assert.equal(harness.getUploadCalls(), 1);
 
@@ -279,7 +314,13 @@ test('real invoiceRouter handles TENANT ELECTRICITY 403, TENANT WATER JSON 201, 
     (prisma.meterReading as unknown as { findFirst: unknown }).findFirst = async () => null;
     (mediaService as unknown as { uploadStream: unknown }).uploadStream = async () => {
       uploadCalls += 1;
-      return { secureUrl: 'https://x/y.png', publicId: 'y' };
+      return {
+        secureUrl: 'https://x/y.png',
+        publicId: 'y',
+        format: 'png',
+        deliveryType: 'authenticated',
+        assetRef: 'cloudinary-auth:v1:png:y',
+      };
     };
     (prisma as unknown as { $transaction: unknown }).$transaction = async (
       fn: (tx: unknown) => Promise<unknown>,

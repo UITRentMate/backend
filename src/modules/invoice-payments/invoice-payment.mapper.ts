@@ -1,6 +1,7 @@
 import { BILLING_RULES, OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
 import { calculateDailyLateFee, calculateOverdueDays } from '../../common/utils/billing.util';
 import type { HoldActor } from '../contracts/contract.repository';
+import { resolveAssetUrl } from '../media/media.service';
 import type { DebtInvoiceRow, FlatPaymentProofRow, PaymentProofRow } from './invoice-payment.repository';
 
 export function mapToPaymentProof(proof: PaymentProofRow) {
@@ -10,7 +11,7 @@ export function mapToPaymentProof(proof: PaymentProofRow) {
     submittedById: proof.submittedById,
     amountReported: proof.amountReported.toNumber(),
     confirmedAmount: proof.confirmedAmount ? proof.confirmedAmount.toNumber() : null,
-    proofUrl: proof.proofUrl,
+    proofUrl: resolveAssetUrl(proof.proofUrl) ?? '',
     status: proof.status,
     confirmedById: proof.confirmedById,
     submittedAt: proof.submittedAt.toISOString(),

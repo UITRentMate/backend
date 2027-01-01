@@ -26,6 +26,7 @@ import {
   type ContractTargetRow,
   type OriginTicketContextRow,
 } from '../../src/modules/complaints/complaint.types';
+import { getCloudinaryClient } from '../../src/infrastructure/cloudinary/cloudinary.client';
 import { mediaService } from '../../src/modules/media/media.service';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
@@ -645,9 +646,24 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
     stubMethod(mediaService, 'uploadStream', async (_buf, options) => {
       uploadedPublicId = options.publicId ?? '';
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${uploadedPublicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${uploadedPublicId}.webp`,
         publicId: uploadedPublicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${uploadedPublicId}`,
       };
+    });
+
+    const client = getCloudinaryClient();
+    stubMethod(client.utils, 'private_download_url', (publicId: string, format: string, options: any) => {
+      const params = new URLSearchParams({
+        public_id: publicId,
+        format,
+        type: String(options?.type),
+        attachment: String(options?.attachment),
+        expires_at: String(options?.expires_at),
+      });
+      return `https://api.cloudinary.com/v1_1/test-cloud/image/download?${params.toString()}`;
     });
 
     const created = await ComplaintService.createComplaint(
@@ -660,7 +676,10 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
       makeFakeFile(),
       TENANT_USER,
     );
-    assert.ok(created.evidenceUrl?.includes('/initial_'));
+    assert.ok(created.evidenceUrl?.startsWith('https://api.cloudinary.com/v1_1/test-cloud/image/download?'));
+    assert.ok(!created.evidenceUrl?.includes('cloudinary-auth:'));
+    assert.ok(new URL(created.evidenceUrl!).searchParams.get('public_id')?.includes('/initial_'));
+    assert.equal(new URL(created.evidenceUrl!).searchParams.get('type'), 'authenticated');
     assert.equal(audits.length, 1);
     assert.equal(audits[0].entityType, AUDIT_ENTITY_TYPE.COMPLAINT);
     assert.equal(audits[0].action, AUDIT_ACTION.COMPLAINT_SUBMITTED);
@@ -1048,8 +1067,11 @@ describe('ComplaintService — Part 2 (Evidence Loop & Admin Workflows)', () => 
     );
     stubMethod(ComplaintRepository, 'findActiveAdminIds', async () => [ADMIN_ID]);
     stubMethod(mediaService, 'uploadStream', async (_buf, options) => ({
-      secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+      secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
       publicId: options.publicId ?? '',
+      format: 'webp',
+      deliveryType: 'authenticated',
+      assetRef: `cloudinary-auth:v1:webp:${options.publicId ?? ''}`,
     }));
 
     await ComplaintService.submitComplaintEvidence(

@@ -18,7 +18,11 @@ import { getTodayUtc7Date } from '../contract-renewals/contract-renewal.service'
 import {
   findContractRoom, lockHoldContract, lockHoldRoom, resolveTenancyStartedAt, withHoldTransaction, type HoldActor,
 } from '../contracts/contract.repository';
-import { mediaService } from '../media/media.service';
+import {
+  canonicalizeUploadedEvidenceRef,
+  mediaService,
+  resolveAssetUrl,
+} from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
 import { mapToLiquidation, mapToTerminationNotice } from './liquidation.mapper';
 import {
@@ -36,6 +40,27 @@ function contractNotFound() {
 function liquidationNotFound() {
   return new ApiError(404, 'NOT_FOUND', 'Không tìm thấy bảng thanh lý');
 }
+
+function canonicalizeContractEvidenceRef(
+  value: string,
+  contractId: string,
+  allowedFolders: readonly string[],
+): string {
+  let lastError: unknown;
+  for (const folder of allowedFolders) {
+    try {
+      return canonicalizeUploadedEvidenceRef(value, `${folder}/${contractId}/`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+const LIQUIDATION_METER_PHOTO_FOLDERS = [
+  'rentmate/liquidations',
+  'rentmate/meter-readings',
+] as const;
 
 async function withLockedLiquidation<T>(
   liquidationId: string,
@@ -298,12 +323,33 @@ export async function createContractLiquidation(
       throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Chỉ có thể lập bảng thanh lý khi hợp đồng đang hiệu lực hoặc đã hết hạn');
     }
 
+    const canonicalInput = {
+      ...input,
+      finalElectricPhotoUrl: canonicalizeContractEvidenceRef(
+        input.finalElectricPhotoUrl,
+        contract.id,
+        LIQUIDATION_METER_PHOTO_FOLDERS,
+      ),
+      finalWaterPhotoUrl: canonicalizeContractEvidenceRef(
+        input.finalWaterPhotoUrl,
+        contract.id,
+        LIQUIDATION_METER_PHOTO_FOLDERS,
+      ),
+      deductions: input.deductions.map((d) => ({
+        ...d,
+        evidenceUrl: canonicalizeUploadedEvidenceRef(
+          d.evidenceUrl,
+          `rentmate/liquidations/${contract.id}/`,
+        ),
+      })),
+    };
+
     const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
     const [repairs, prevReadings] = await Promise.all([
       findUnbilledTenantRepairTickets(tx, room.roomId, undefined, tenancyStartedAt),
       findLatestMeterReadings(tx, contract.id),
     ]);
-    const calc = buildLiquidationInvoiceCalculation(contract, input, repairs, prevReadings);
+    const calc = buildLiquidationInvoiceCalculation(contract, canonicalInput, repairs, prevReadings);
     const now = new Date();
     const responseDeadline = new Date(now.getTime() + CONTRACT_LIFECYCLE_RULES.LIQUIDATION_RESPONSE_WAIT_MS);
     const invoiceTotal = Math.max(0, calc.finalBalance);
@@ -341,7 +387,7 @@ export async function createContractLiquidation(
           previousValue: new Prisma.Decimal(calc.prevElec.toFixed(3)),
           currentValue: input.finalElectricity,
           unitPrice: contract.electricityRate,
-          photoUrl: input.finalElectricPhotoUrl,
+          photoUrl: canonicalInput.finalElectricPhotoUrl,
           recordedAt: now,
         },
         {
@@ -351,7 +397,7 @@ export async function createContractLiquidation(
           previousValue: new Prisma.Decimal(calc.prevWater.toFixed(3)),
           currentValue: input.finalWater,
           unitPrice: contract.waterRate,
-          photoUrl: input.finalWaterPhotoUrl,
+          photoUrl: canonicalInput.finalWaterPhotoUrl,
           recordedAt: now,
         },
       ],
@@ -436,12 +482,33 @@ export async function updateDisputedLiquidation(
     const contract = await findContractForTerminationTx(tx, liq.contractId);
     if (!contract) throw contractNotFound();
 
+    const canonicalInput = {
+      ...input,
+      finalElectricPhotoUrl: canonicalizeContractEvidenceRef(
+        input.finalElectricPhotoUrl,
+        liq.contractId,
+        LIQUIDATION_METER_PHOTO_FOLDERS,
+      ),
+      finalWaterPhotoUrl: canonicalizeContractEvidenceRef(
+        input.finalWaterPhotoUrl,
+        liq.contractId,
+        LIQUIDATION_METER_PHOTO_FOLDERS,
+      ),
+      deductions: input.deductions.map((d) => ({
+        ...d,
+        evidenceUrl: canonicalizeUploadedEvidenceRef(
+          d.evidenceUrl,
+          `rentmate/liquidations/${liq.contractId}/`,
+        ),
+      })),
+    };
+
     const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
     const [repairs, prevReadings] = await Promise.all([
       findUnbilledTenantRepairTickets(tx, contract.roomId, liq.invoiceId, tenancyStartedAt),
       findLatestMeterReadings(tx, contract.id, liq.invoiceId),
     ]);
-    const calc = buildLiquidationInvoiceCalculation(contract, input, repairs, prevReadings);
+    const calc = buildLiquidationInvoiceCalculation(contract, canonicalInput, repairs, prevReadings);
     const now = new Date();
     const responseDeadline = new Date(now.getTime() + CONTRACT_LIFECYCLE_RULES.LIQUIDATION_RESPONSE_WAIT_MS);
     const invoiceTotal = Math.max(0, calc.finalBalance);
@@ -457,7 +524,7 @@ export async function updateDisputedLiquidation(
           previousValue: new Prisma.Decimal(calc.prevElec.toFixed(3)),
           currentValue: input.finalElectricity,
           unitPrice: contract.electricityRate,
-          photoUrl: input.finalElectricPhotoUrl,
+          photoUrl: canonicalInput.finalElectricPhotoUrl,
           recordedAt: now,
         },
         {
@@ -467,7 +534,7 @@ export async function updateDisputedLiquidation(
           previousValue: new Prisma.Decimal(calc.prevWater.toFixed(3)),
           currentValue: input.finalWater,
           unitPrice: contract.waterRate,
-          photoUrl: input.finalWaterPhotoUrl,
+          photoUrl: canonicalInput.finalWaterPhotoUrl,
           recordedAt: now,
         },
       ],
@@ -605,12 +672,20 @@ export async function disputeLiquidation(
       throw new ApiError(409, 'INVALID_LIQUIDATION_STATUS', 'Chỉ có thể tranh chấp khi bảng thanh lý đang chờ xác nhận');
     }
 
+    const canonicalDisputeEvidenceUrl =
+      input.disputeEvidenceUrl !== null
+        ? canonicalizeUploadedEvidenceRef(
+            input.disputeEvidenceUrl,
+            `rentmate/liquidations/${liq.contractId}/`,
+          )
+        : null;
+
     const updated = await tx.liquidation.update({
       where: { id: liq.id },
       data: {
         status: LIQUIDATION_STATUS.DISPUTED,
         disputeReason: input.disputeReason,
-        disputeEvidenceUrl: input.disputeEvidenceUrl,
+        disputeEvidenceUrl: canonicalDisputeEvidenceUrl,
       },
     });
 
@@ -647,6 +722,7 @@ export async function uploadLiquidationRefundProof(landlordId: string, liquidati
     uploaded = await mediaService.uploadStream(proofBuffer, {
       publicId: randomUUID(),
       folder: `rentmate/liquidations/${liquidationId}`,
+      preset: 'sensitive',
     });
   } catch {
     throw new ApiError(502, 'CLOUDINARY_UPLOAD_FAILED', 'Không thể tải ảnh chứng từ hoàn tiền');
@@ -660,7 +736,7 @@ export async function uploadLiquidationRefundProof(landlordId: string, liquidati
       const updated = await tx.liquidation.update({
         where: { id: liq.id },
         data: {
-          refundProofUrl: uploaded.secureUrl,
+          refundProofUrl: uploaded.assetRef,
           status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
         },
       });
@@ -671,7 +747,7 @@ export async function uploadLiquidationRefundProof(landlordId: string, liquidati
         action: 'LIQUIDATION_REFUND_PROOF_UPLOADED',
         newData: {
           status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
-          refundProofUrl: uploaded.secureUrl,
+          refundProofUrl: uploaded.assetRef,
         },
       });
       await createNotificationsBatch(tx, [{
@@ -688,7 +764,7 @@ export async function uploadLiquidationRefundProof(landlordId: string, liquidati
       return mapToLiquidation(updated);
     });
   } catch (error) {
-    await mediaService.deleteResource(uploaded.publicId).catch(() => false);
+    await mediaService.deleteResource(uploaded.publicId, { type: 'authenticated' }).catch(() => false);
     throw error;
   }
 }
@@ -751,6 +827,7 @@ export async function unilateralContractLiquidation(
     uploaded = await mediaService.uploadStream(input.inspectionPhoto, {
       publicId: randomUUID(),
       folder: `rentmate/unilateral-liquidations/${input.contractId}`,
+      preset: 'sensitive',
     });
   } catch {
     throw new ApiError(502, 'CLOUDINARY_UPLOAD_FAILED', 'Không thể tải ảnh hiện trường bàn giao');
@@ -803,7 +880,7 @@ export async function unilateralContractLiquidation(
           data: {
             status: LIQUIDATION_STATUS.UNILATERALLY_LIQUIDATED,
             targetRoomStatus: input.targetRoomStatus,
-            inspectionUrl: uploaded.secureUrl,
+            inspectionUrl: uploaded.assetRef,
             unilateralReason: input.unilateralReason,
             finalizedAt: now,
           },
@@ -912,7 +989,7 @@ export async function unilateralContractLiquidation(
             finalBalance: new Prisma.Decimal(finalBalance.toFixed(2)),
             status: LIQUIDATION_STATUS.UNILATERALLY_LIQUIDATED,
             targetRoomStatus: input.targetRoomStatus,
-            inspectionUrl: uploaded.secureUrl,
+            inspectionUrl: uploaded.assetRef,
             unilateralReason: input.unilateralReason,
             finalizedAt: now,
           },
@@ -965,7 +1042,7 @@ export async function unilateralContractLiquidation(
       return mapToLiquidation(liquidation);
     });
   } catch (error) {
-    await mediaService.deleteResource(uploaded.publicId).catch(() => false);
+    await mediaService.deleteResource(uploaded.publicId, { type: 'authenticated' }).catch(() => false);
     throw error;
   }
 }
@@ -1021,7 +1098,7 @@ export async function syncAutoConfirmRefunds(now = new Date(), contractId?: stri
 
 export type LiquidationEvidenceUploader = (
   buffer: Buffer,
-  options: { folder: string; publicId: string },
+  options: { folder: string; publicId: string; preset: 'sensitive' },
 ) => Promise<UploadResult>;
 
 export async function uploadLiquidationEvidence(
@@ -1029,14 +1106,20 @@ export async function uploadLiquidationEvidence(
   fileBuffer: Buffer,
   uploader: LiquidationEvidenceUploader = (buffer, options) =>
     mediaService.uploadStream(buffer, options),
-): Promise<{ url: string; publicId: string }> {
+): Promise<{ ref: string; url: string; publicId: string }> {
   try {
     const uploaded = await uploader(fileBuffer, {
       folder: `rentmate/liquidations/${contractId}`,
       publicId: `evidence-${randomUUID()}`,
+      preset: 'sensitive',
     });
+    const signedUrl = resolveAssetUrl(uploaded.assetRef);
+    if (!signedUrl || !uploaded.assetRef.startsWith('cloudinary-auth:v1:')) {
+      throw new Error('Uploaded liquidation evidence did not return a valid authenticated assetRef');
+    }
     return {
-      url: uploaded.secureUrl,
+      ref: uploaded.assetRef,
+      url: signedUrl,
       publicId: uploaded.publicId,
     };
   } catch {

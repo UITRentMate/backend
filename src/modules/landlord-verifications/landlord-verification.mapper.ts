@@ -1,3 +1,4 @@
+import { resolveAssetUrl } from '../media/media.service';
 import type {
   AdminLandlordVerificationDTO,
   AdminLandlordVerificationRecord,
@@ -16,9 +17,9 @@ export function toLandlordVerificationDTO(
     id: record.id,
     userId: record.userId,
     status: record.status,
-    cccdFrontUrl: record.cccdFrontUrl,
-    cccdBackUrl: record.cccdBackUrl,
-    ownershipProofUrl: record.ownershipProofUrl,
+    cccdFrontUrl: resolveAssetUrl(record.cccdFrontUrl) ?? '',
+    cccdBackUrl: resolveAssetUrl(record.cccdBackUrl) ?? '',
+    ownershipProofUrl: resolveAssetUrl(record.ownershipProofUrl) ?? '',
     rejectionReason: record.rejectionReason ?? null,
     submittedAt: record.submittedAt.toISOString(),
     reviewedAt: record.reviewedAt ? record.reviewedAt.toISOString() : null,

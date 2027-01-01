@@ -358,7 +358,7 @@ test('ADJUSTMENT: cho phép tạo cho ISSUED/PARTIALLY_PAID/OVERDUE/PAID; chặn
       invoiceType: 'ADJUSTMENT',
       adjustsInvoiceId: targetInvoiceId,
       reason: 'Truy thu tiền điện ghi nhầm',
-      evidenceUrl: 'https://example.com/evidence.png',
+      evidenceUrl: `cloudinary-auth:v1:png:rentmate/liquidations/${contractId}/evidence-1`,
       items: [{ description: 'Chênh lệch 20 kWh', quantity: 20, unitPrice: 3500 }],
     });
 

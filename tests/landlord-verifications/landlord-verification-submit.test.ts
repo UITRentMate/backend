@@ -4,6 +4,7 @@ import { afterEach, describe, test } from 'node:test';
 import { app } from '../../src/app';
 import { LANDLORD_APPLICATION_STATUS } from '../../src/common/constants/phase3-status';
 import { ApiError } from '../../src/common/errors/api-error';
+import { getCloudinaryClient } from '../../src/infrastructure/cloudinary/cloudinary.client';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
 import {
@@ -95,8 +96,11 @@ describe('LandlordVerificationService — Unit Tests', () => {
     stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
       uploadedOptions.push({ publicId: options.publicId, transformation: options.transformation });
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
         publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
       };
     });
 
@@ -126,6 +130,18 @@ describe('LandlordVerificationService — Unit Tests', () => {
     };
     stub(prisma, '$transaction', async (callback: any) => callback(txClient));
 
+    const client = getCloudinaryClient();
+    stub(client.utils, 'private_download_url', (publicId: string, format: string, options: any) => {
+      const params = new URLSearchParams({
+        public_id: publicId,
+        format,
+        type: String(options?.type),
+        attachment: String(options?.attachment),
+        expires_at: String(options?.expires_at),
+      });
+      return `https://api.cloudinary.com/v1_1/test-cloud/image/download?${params.toString()}`;
+    });
+
     const result = await submitLandlordVerification(TENANT_USER.id, VALID_SERVICE_FILES);
 
     assert.equal(lockQueryCalled, true);
@@ -147,17 +163,34 @@ describe('LandlordVerificationService — Unit Tests', () => {
     }
 
     assert.equal(createPayload.data.status, LANDLORD_APPLICATION_STATUS.PENDING);
-    assert.deepEqual(result, {
-      id: 'app-001',
-      userId: TENANT_USER.id,
-      status: 'PENDING',
-      cccdFrontUrl: `https://res.cloudinary.com/demo/image/upload/v1/${uploadedOptions[0].publicId}.webp`,
-      cccdBackUrl: `https://res.cloudinary.com/demo/image/upload/v1/${uploadedOptions[1].publicId}.webp`,
-      ownershipProofUrl: `https://res.cloudinary.com/demo/image/upload/v1/${uploadedOptions[2].publicId}.webp`,
-      rejectionReason: null,
-      submittedAt: submittedAt.toISOString(),
-      reviewedAt: null,
-    });
+    assert.equal(
+      createPayload.data.cccdFrontUrl,
+      `cloudinary-auth:v1:webp:${uploadedOptions[0].publicId}`,
+    );
+    assert.equal(
+      createPayload.data.cccdBackUrl,
+      `cloudinary-auth:v1:webp:${uploadedOptions[1].publicId}`,
+    );
+    assert.equal(
+      createPayload.data.ownershipProofUrl,
+      `cloudinary-auth:v1:webp:${uploadedOptions[2].publicId}`,
+    );
+    assert.equal(result.id, 'app-001');
+    assert.equal(result.userId, TENANT_USER.id);
+    assert.equal(result.status, 'PENDING');
+    assert.equal(result.rejectionReason, null);
+    assert.equal(result.submittedAt, submittedAt.toISOString());
+    assert.equal(result.reviewedAt, null);
+    for (const [idx, field] of (
+      ['cccdFrontUrl', 'cccdBackUrl', 'ownershipProofUrl'] as const
+    ).entries()) {
+      const signed = result[field];
+      assert.ok(signed.startsWith('https://api.cloudinary.com/v1_1/test-cloud/image/download?'));
+      assert.ok(!signed.includes('cloudinary-auth:'));
+      const parsed = new URL(signed);
+      assert.equal(parsed.searchParams.get('public_id'), uploadedOptions[idx].publicId);
+      assert.equal(parsed.searchParams.get('type'), 'authenticated');
+    }
     assert.equal('reviewerId' in result, false);
   });
 
@@ -246,8 +279,11 @@ describe('LandlordVerificationService — Unit Tests', () => {
     stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
       uploadedPublicIds.push(options.publicId);
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
         publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
       };
     });
 
@@ -339,8 +375,11 @@ describe('LandlordVerificationService — Unit Tests', () => {
     stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
       uploadedPublicIds.push(options.publicId);
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
         publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
       };
     });
 
@@ -445,8 +484,11 @@ describe('HTTP POST /api/v1/landlord-verifications & GET /api/v1/landlord-verifi
     stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
       uploadedPublicIds.push(options.publicId);
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
         publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
       };
     });
 

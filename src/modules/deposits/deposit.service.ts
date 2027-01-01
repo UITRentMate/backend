@@ -8,7 +8,7 @@ import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification } from '../../common/utils/notification.util';
 import { expireHoldForContract } from '../contracts/contract.service';
-import { mediaService } from '../media/media.service';
+import { mediaService, resolveAssetUrl } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
 import {
   createPendingReceipt, findDepositHistory, findLandlordReceipt, findTenantDepositContract,
@@ -21,6 +21,7 @@ type DepositContract = NonNullable<Awaited<ReturnType<typeof findTenantDepositCo
 function toReceiptDto(receipt: ReceiptRow) {
   return {
     ...receipt,
+    proofUrl: resolveAssetUrl(receipt.proofUrl) ?? '',
     amount: receipt.amount.toFixed(2),
     submittedAt: receipt.submittedAt.toISOString(),
     confirmedAt: receipt.confirmedAt?.toISOString() ?? null,
@@ -62,7 +63,9 @@ export async function submitDepositReceipt(tenantId: string, contractId: string,
   let uploaded: UploadResult;
   try {
     uploaded = await mediaService.uploadStream(proof, {
-      publicId: randomUUID(), folder: `rentmate/deposits/${contractId}`,
+      publicId: randomUUID(),
+      folder: `rentmate/deposits/${contractId}`,
+      preset: 'sensitive',
     });
   } catch (error) {
     const httpStatus = typeof error === 'object' && error !== null && 'http_code' in error
@@ -77,7 +80,7 @@ export async function submitDepositReceipt(tenantId: string, contractId: string,
       // Upload ở ngoài giao dịch. Đọc lại quyền, trạng thái và thời hạn sau khi lấy khóa.
       await lockHoldContract(tx, contractId);
       const contract = assertCanSubmit(await findTenantDepositContract(contractId, tenantId, tx), amount, new Date());
-      const pending = await createPendingReceipt(tx, contractId, amount, uploaded.secureUrl);
+      const pending = await createPendingReceipt(tx, contractId, amount, uploaded.assetRef);
       await createNotification(tx, {
         recipientId: contract.room.property.landlordId,
         title: 'Có biên nhận tiền cọc mới',
@@ -92,7 +95,7 @@ export async function submitDepositReceipt(tenantId: string, contractId: string,
       return pending;
     });
   } catch (error) {
-    if (!(await mediaService.deleteResource(uploaded.publicId))) {
+    if (!(await mediaService.deleteResource(uploaded.publicId, { type: 'authenticated' }))) {
       console.warn('[Deposits] Không thể xóa ảnh biên nhận sau khi giao dịch thất bại', { publicId: uploaded.publicId });
     }
     if (error instanceof ApiError && error.code === 'DEPOSIT_DEADLINE_EXPIRED') {

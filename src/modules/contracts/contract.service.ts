@@ -376,7 +376,7 @@ export function acceptContractTerms(tenantId: string, contractId: string) {
 
 async function cleanupUploadedHandovers(uploads: UploadResult[]) {
   for (const upload of uploads) {
-    if (!(await mediaService.deleteResource(upload.publicId))) {
+    if (!(await mediaService.deleteResource(upload.publicId, { type: 'authenticated' }))) {
       console.warn('[Handover] Không thể xóa ảnh công tơ sau khi giao dịch thất bại', { publicId: upload.publicId });
     }
   }
@@ -408,11 +408,13 @@ export async function recordContractHandover(
     const electricUpload = await mediaService.uploadStream(input.electricPhoto, {
       publicId: randomUUID(),
       folder,
+      preset: 'sensitive',
     });
     uploads.push(electricUpload);
     const waterUpload = await mediaService.uploadStream(input.waterPhoto, {
       publicId: randomUUID(),
       folder,
+      preset: 'sensitive',
     });
     uploads.push(waterUpload);
   } catch (error) {
@@ -441,8 +443,8 @@ export async function recordContractHandover(
         contractId: input.contractId,
         electricityE0: input.electricityE0,
         waterW0: input.waterW0,
-        electricPhotoUrl: uploads[0].secureUrl,
-        waterPhotoUrl: uploads[1].secureUrl,
+        electricPhotoUrl: uploads[0].assetRef,
+        waterPhotoUrl: uploads[1].assetRef,
       });
       await recordAuditLog(tx, {
         actorId: landlordId,

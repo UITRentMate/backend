@@ -1,4 +1,5 @@
 import type { Liquidation } from '@prisma/client';
+import { resolveAssetUrl } from '../media/media.service';
 import type { LiquidationRow, TerminationNoticeRow } from './liquidation.repository';
 
 export function mapToTerminationNotice(notice: TerminationNoticeRow) {
@@ -26,12 +27,12 @@ export function mapToLiquidation(liq: Liquidation | LiquidationRow) {
     status: liq.status,
     targetRoomStatus: liq.targetRoomStatus,
     responseDeadline: liq.responseDeadline?.toISOString() ?? null,
-    inspectionUrl: liq.inspectionUrl,
+    inspectionUrl: resolveAssetUrl(liq.inspectionUrl),
     unilateralReason: liq.unilateralReason,
-    refundProofUrl: liq.refundProofUrl,
+    refundProofUrl: resolveAssetUrl(liq.refundProofUrl),
     refundConfirmedAt: liq.refundConfirmedAt?.toISOString() ?? null,
     disputeReason: liq.disputeReason,
-    disputeEvidenceUrl: liq.disputeEvidenceUrl,
+    disputeEvidenceUrl: resolveAssetUrl(liq.disputeEvidenceUrl),
     finalizedAt: liq.finalizedAt?.toISOString() ?? null,
     createdAt: liq.createdAt.toISOString(),
     updatedAt: liq.updatedAt.toISOString(),
@@ -52,7 +53,7 @@ export function mapToLiquidation(liq: Liquidation | LiquidationRow) {
               unitPrice: item.unitPrice.toNumber(),
               amount: item.amount.toNumber(),
               reason: item.reason,
-              evidenceUrl: item.evidenceUrl,
+              evidenceUrl: resolveAssetUrl(item.evidenceUrl),
             })),
           },
         }

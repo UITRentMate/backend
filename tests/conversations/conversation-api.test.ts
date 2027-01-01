@@ -378,8 +378,11 @@ describe('Conversations REST API (HTTP)', () => {
 
     // Multipart valid PNG
     mediaService.uploadStream = async () => ({
-      secureUrl: 'https://res.cloudinary.com/demo/image/upload/v1/rentmate/conversations/img.png',
+      secureUrl: 'https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/rentmate/conversations/img.png',
       publicId: 'rentmate/conversations/img',
+      format: 'png',
+      deliveryType: 'authenticated',
+      assetRef: 'cloudinary-auth:v1:png:rentmate/conversations/img',
     });
     const form = new FormData();
     form.append('file', new Blob([VALID_PNG], { type: 'image/png' }), 'room.png');

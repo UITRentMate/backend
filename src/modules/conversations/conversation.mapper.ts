@@ -3,6 +3,7 @@ import {
   type ConversationCategory,
   type ConversationRelatedType,
 } from '../../common/constants/chat.constants';
+import { resolveAssetUrl } from '../media/media.service';
 import type {
   ConversationDetailDto,
   ConversationSummaryDto,
@@ -43,7 +44,7 @@ export function toMessageDto(message: RawMessage, viewerUserId: string): Message
     direction: message.senderId === viewerUserId ? 'outgoing' : 'incoming',
     attachment: message.attachmentUrl
       ? {
-          url: message.attachmentUrl,
+          url: resolveAssetUrl(message.attachmentUrl) ?? '',
           name: message.attachmentName,
         }
       : null,

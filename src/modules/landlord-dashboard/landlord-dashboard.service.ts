@@ -5,6 +5,7 @@ import {
   toVnHalfOpenUtcRange,
 } from '../admin-dashboard/admin-dashboard.helpers';
 import { parseBillingMonthToDate } from '../invoices/invoice.calculator';
+import { resolveAssetUrl } from '../media/media.service';
 import {
   buildEmptyLandlordDashboard,
   resolveTodayScheduledSlot,
@@ -171,7 +172,7 @@ export const LandlordDashboardService = {
           roomCode: row.contract.room.roomCode,
           tenantName: row.contract.tenant.fullName,
           amount: toDecimalNumber(row.amount),
-          proofUrl: row.proofUrl,
+          proofUrl: resolveAssetUrl(row.proofUrl) ?? '',
           submittedAt: row.submittedAt.toISOString(),
         })),
         paymentProofs: data.pendingPaymentProofs.map((row) => ({
@@ -180,7 +181,7 @@ export const LandlordDashboardService = {
           roomCode: row.invoice.contract.room.roomCode,
           tenantName: row.invoice.contract.tenant.fullName,
           amountReported: toDecimalNumber(row.amountReported),
-          proofUrl: row.proofUrl,
+          proofUrl: resolveAssetUrl(row.proofUrl) ?? '',
           submittedAt: row.submittedAt.toISOString(),
         })),
       },

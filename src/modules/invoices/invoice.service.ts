@@ -16,6 +16,7 @@ import { calculateOverdueDays } from '../../common/utils/billing.util';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
 import { resolveTenancyStartedAt } from '../contracts/contract.repository';
+import { canonicalizeUploadedEvidenceRef, resolveAssetUrl } from '../media/media.service';
 import {
   calculateMeterUsage,
   calculateMonthlyRent,
@@ -98,6 +99,29 @@ function invoiceNotFound(): ApiError {
   return new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hóa đơn');
 }
 
+const INVOICE_EVIDENCE_ALLOWED_FOLDERS = [
+  'rentmate/liquidations',
+  'rentmate/meter-readings',
+] as const;
+
+function canonicalizeOptionalInvoiceEvidenceUrl(
+  value: string | null | undefined,
+  contractId: string,
+): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  let lastError: unknown;
+  for (const folder of INVOICE_EVIDENCE_ALLOWED_FOLDERS) {
+    try {
+      return canonicalizeUploadedEvidenceRef(value, `${folder}/${contractId}/`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 function assertNotLiquidationInvoice(invoiceType: string): void {
   if (invoiceType === INVOICE_TYPE.LIQUIDATION) {
     throw new ApiError(
@@ -122,7 +146,7 @@ function mapMeterReadingToDto(row: MeterReadingWithInvoiceRow): MeterReadingDto 
     currentValue,
     usage: roundTo3Decimals(currentValue - previousValue),
     unitPrice: row.unitPrice.toNumber(),
-    photoUrl: row.photoUrl ?? null,
+    photoUrl: resolveAssetUrl(row.photoUrl),
     recordedById: row.recordedById,
     recordedAt: row.recordedAt.toISOString(),
   };
@@ -157,7 +181,7 @@ function mapInvoiceToDto(row: InvoiceWithDetailsRow): InvoiceDto {
       unitPrice: item.unitPrice.toNumber(),
       amount: item.amount.toNumber(),
       reason: item.reason,
-      evidenceUrl: item.evidenceUrl,
+      evidenceUrl: resolveAssetUrl(item.evidenceUrl),
     })),
     meterReadings: row.meterReadings.map(mapMeterReadingToDto),
   };
@@ -239,7 +263,7 @@ function mapInvoiceDetailToDto(row: InvoiceLifecycleRow): InvoiceDetailDto {
       submittedById: proof.submittedById,
       amountReported: proof.amountReported.toNumber(),
       confirmedAmount: proof.confirmedAmount ? proof.confirmedAmount.toNumber() : null,
-      proofUrl: proof.proofUrl,
+      proofUrl: resolveAssetUrl(proof.proofUrl) ?? '',
       status: proof.status,
       confirmedById: proof.confirmedById,
       submittedAt: proof.submittedAt.toISOString(),
@@ -491,7 +515,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           (await deps.createDraftMonthlyInvoice(tx, validContract.id, billingMonthDate));
 
         const now = new Date();
-        const nextPhotoUrl = uploaded ? uploaded.secureUrl : null;
+        const nextPhotoUrl = uploaded ? uploaded.assetRef : null;
         const savedReading = await deps.upsertMeterReading(tx, {
           invoiceId: invoice.id,
           recordedById: actor.id,
@@ -923,6 +947,11 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         );
       }
 
+      const canonicalEvidenceUrl = canonicalizeOptionalInvoiceEvidenceUrl(
+        input.evidenceUrl,
+        contract.id,
+      );
+
       const prismaItems = input.items.map((item) => {
         const quantity = roundTo3Decimals(item.quantity);
         const amount = Math.round(quantity * item.unitPrice);
@@ -933,7 +962,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(2)),
           amount: new Prisma.Decimal(amount.toFixed(2)),
           reason: input.reason,
-          evidenceUrl: input.evidenceUrl ?? null,
+          evidenceUrl: canonicalEvidenceUrl,
         };
       });
 
@@ -1020,7 +1049,10 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(2)),
           amount: new Prisma.Decimal(amount.toFixed(2)),
           reason: item.reason ?? null,
-          evidenceUrl: item.evidenceUrl ?? null,
+          evidenceUrl: canonicalizeOptionalInvoiceEvidenceUrl(
+            item.evidenceUrl,
+            existing.contractId,
+          ),
         };
       });
 
