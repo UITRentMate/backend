@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import {
@@ -7,6 +8,7 @@ import {
   encryptIdCardNumber,
 } from '../../src/common/utils/pii-crypto.util';
 import {
+  applyPlannedUpdates,
   parseBackfillArgs,
   planUserPiiBackfill,
 } from '../../prisma/scripts/backfill-pii-encryption';
@@ -75,6 +77,8 @@ describe('backfill-pii-encryption', () => {
       const u1 = plan.updates[0];
       assert.equal(u1.id, 'user-1');
       assert.equal(u1.action, 'encrypt_and_hash');
+      assert.equal(u1.expectedIdCardNumber, '079204001234');
+      assert.equal(u1.expectedIdCardNumberHash, null);
       assert.ok(u1.idCardNumber?.startsWith('v1:'));
       assert.equal(decryptIdCardNumber(u1.idCardNumber), '079204001234');
       assert.match(u1.idCardNumberHash, /^[0-9a-f]{64}$/);
@@ -83,6 +87,8 @@ describe('backfill-pii-encryption', () => {
       const u2 = plan.updates[1];
       assert.equal(u2.id, 'user-2');
       assert.equal(u2.action, 'encrypt_and_hash');
+      assert.equal(u2.expectedIdCardNumber, ' 123456789 ');
+      assert.equal(u2.expectedIdCardNumberHash, null);
       assert.ok(u2.idCardNumber?.startsWith('v1:'));
       assert.equal(decryptIdCardNumber(u2.idCardNumber), '123456789');
       assert.equal(u2.idCardNumberHash, computeIdCardBlindIndex('123456789'));
@@ -106,11 +112,15 @@ describe('backfill-pii-encryption', () => {
       assert.equal(plan.updates[0].id, 'user-missing-hash');
       assert.equal(plan.updates[0].action, 'backfill_hash');
       assert.equal(plan.updates[0].idCardNumber, undefined);
+      assert.equal(plan.updates[0].expectedIdCardNumber, ciphertext);
+      assert.equal(plan.updates[0].expectedIdCardNumberHash, null);
       assert.equal(plan.updates[0].idCardNumberHash, computeIdCardBlindIndex('079204001234'));
 
       assert.equal(plan.updates[1].id, 'user-stale-hash');
       assert.equal(plan.updates[1].action, 'backfill_hash');
       assert.equal(plan.updates[1].idCardNumber, undefined);
+      assert.equal(plan.updates[1].expectedIdCardNumber, otherCiphertext);
+      assert.equal(plan.updates[1].expectedIdCardNumberHash, staleHash);
       assert.equal(plan.updates[1].idCardNumberHash, computeIdCardBlindIndex('074204005591'));
     });
 
@@ -204,6 +214,88 @@ describe('backfill-pii-encryption', () => {
       assert.equal(serialized.includes(wrongKeyCiphertext), false);
       assert.equal(serialized.includes('079204001111'), false);
       assert.equal(plan.updates.length, 0);
+    });
+
+    test('records whitespace-only decrypted v1 plaintext as a row error instead of throwing', () => {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', Buffer.from(HEX_ENC_KEY, 'hex'), iv);
+      const ct = Buffer.concat([cipher.update('   ', 'utf8'), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      const whitespaceCiphertext = `v1:${iv.toString('base64')}:${tag.toString('base64')}:${ct.toString('base64')}`;
+
+      const plan = planUserPiiBackfill([
+        { id: 'user-whitespace-v1', idCardNumber: whitespaceCiphertext, idCardNumberHash: null },
+      ]);
+
+      assert.equal(plan.errors.length, 1);
+      assert.equal(plan.errors[0].id, 'user-whitespace-v1');
+      assert.equal(plan.updates.length, 0);
+    });
+  });
+
+  describe('applyPlannedUpdates', () => {
+    test('uses optimistic concurrency where clause and reports concurrently skipped user IDs', async () => {
+      const plan = planUserPiiBackfill([
+        { id: 'user-1', idCardNumber: '079204001234', idCardNumberHash: null },
+        { id: 'user-2', idCardNumber: encryptIdCardNumber('074204005591'), idCardNumberHash: null },
+      ]);
+
+      const calls: Array<{
+        where: { id: string; idCardNumber: string; idCardNumberHash: string | null };
+        data: { idCardNumber?: string; idCardNumberHash: string };
+      }> = [];
+
+      const result = await applyPlannedUpdates(plan.safeUpdates, async (args) => {
+        calls.push(args);
+        return { count: args.where.id === 'user-1' ? 1 : 0 };
+      });
+
+      assert.equal(calls.length, 2);
+      assert.deepEqual(calls[0].where, {
+        id: 'user-1',
+        idCardNumber: '079204001234',
+        idCardNumberHash: null,
+      });
+      assert.equal('idCardNumber' in calls[0].data, true);
+      assert.deepEqual(calls[1].where, {
+        id: 'user-2',
+        idCardNumber: plan.safeUpdates[1].expectedIdCardNumber,
+        idCardNumberHash: null,
+      });
+      assert.equal('idCardNumber' in calls[1].data, false);
+      assert.deepEqual(result.updatedUserIds, ['user-1']);
+      assert.deepEqual(result.concurrentlySkippedUserIds, ['user-2']);
+    });
+
+    test('reports partial progress via callback when an error occurs mid-loop', async () => {
+      const plan = planUserPiiBackfill([
+        { id: 'user-1', idCardNumber: '079204001234', idCardNumberHash: null },
+        { id: 'user-2', idCardNumber: '075204008812', idCardNumberHash: null },
+      ]);
+
+      let capturedPartial: { updatedUserIds: string[]; concurrentlySkippedUserIds: string[] } | null = null;
+
+      await assert.rejects(
+        () =>
+          applyPlannedUpdates(
+            plan.safeUpdates,
+            async (args) => {
+              if (args.where.id === 'user-2') {
+                throw new Error('DB connection lost');
+              }
+              return { count: 1 };
+            },
+            (partial) => {
+              capturedPartial = partial;
+            },
+          ),
+        /DB connection lost/,
+      );
+
+      assert.deepEqual(capturedPartial, {
+        updatedUserIds: ['user-1'],
+        concurrentlySkippedUserIds: [],
+      });
     });
   });
 });

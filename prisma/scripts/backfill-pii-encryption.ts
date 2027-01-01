@@ -23,8 +23,15 @@ export interface UserPiiBackfillRow {
 export interface UserPiiPlannedUpdate {
   id: string;
   action: 'encrypt_and_hash' | 'backfill_hash';
+  expectedIdCardNumber: string;
+  expectedIdCardNumberHash: string | null;
   idCardNumber?: string;
   idCardNumberHash: string;
+}
+
+export interface ApplyUserPiiResult {
+  updatedUserIds: string[];
+  concurrentlySkippedUserIds: string[];
 }
 
 export interface UserPiiCollision {
@@ -111,7 +118,7 @@ export function planUserPiiBackfill(rows: readonly UserPiiBackfillRow[]): UserPi
         continue;
       }
 
-      if (!plaintext) {
+      if (!plaintext || !plaintext.trim()) {
         errors.push({ id: row.id, reason: 'Không thể giải mã số CCCD/CMND' });
         continue;
       }
@@ -125,6 +132,8 @@ export function planUserPiiBackfill(rows: readonly UserPiiBackfillRow[]): UserPi
         updates.push({
           id: row.id,
           action: 'backfill_hash',
+          expectedIdCardNumber: raw,
+          expectedIdCardNumberHash: row.idCardNumberHash,
           idCardNumberHash: expectedHash,
         });
       }
@@ -145,6 +154,8 @@ export function planUserPiiBackfill(rows: readonly UserPiiBackfillRow[]): UserPi
     updates.push({
       id: row.id,
       action: 'encrypt_and_hash',
+      expectedIdCardNumber: raw,
+      expectedIdCardNumberHash: row.idCardNumberHash,
       idCardNumber: encryptIdCardNumber(trimmed),
       idCardNumberHash: expectedHash,
     });
@@ -174,8 +185,67 @@ export function planUserPiiBackfill(rows: readonly UserPiiBackfillRow[]): UserPi
   };
 }
 
+export async function applyPlannedUpdates(
+  updates: readonly UserPiiPlannedUpdate[],
+  updateMany: (args: {
+    where: {
+      id: string;
+      idCardNumber: string;
+      idCardNumberHash: string | null;
+    };
+    data: { idCardNumber?: string; idCardNumberHash: string };
+  }) => Promise<{ count: number }>,
+  onPartialFailure?: (partial: ApplyUserPiiResult) => void,
+): Promise<ApplyUserPiiResult> {
+  const updatedUserIds: string[] = [];
+  const concurrentlySkippedUserIds: string[] = [];
+  let applyFailed = false;
+
+  try {
+    for (const update of updates) {
+      const data =
+        update.action === 'encrypt_and_hash'
+          ? {
+              idCardNumber: update.idCardNumber,
+              idCardNumberHash: update.idCardNumberHash,
+            }
+          : {
+              idCardNumberHash: update.idCardNumberHash,
+            };
+
+      const result = await updateMany({
+        where: {
+          id: update.id,
+          idCardNumber: update.expectedIdCardNumber,
+          idCardNumberHash: update.expectedIdCardNumberHash,
+        },
+        data,
+      });
+
+      if (result.count === 0) {
+        concurrentlySkippedUserIds.push(update.id);
+      } else {
+        updatedUserIds.push(update.id);
+      }
+    }
+  } catch (error: unknown) {
+    applyFailed = true;
+    throw error;
+  } finally {
+    if (applyFailed && onPartialFailure) {
+      onPartialFailure({
+        updatedUserIds: [...updatedUserIds],
+        concurrentlySkippedUserIds: [...concurrentlySkippedUserIds],
+      });
+    }
+  }
+
+  return { updatedUserIds, concurrentlySkippedUserIds };
+}
+
 async function runBackfill(): Promise<void> {
   const options = parseBackfillArgs(process.argv.slice(2));
+  await import('../../src/config/env');
   assertPiiKeysConfigured();
 
   const { prisma } = await import('../../src/infrastructure/database/prisma');
@@ -256,33 +326,41 @@ async function runBackfill(): Promise<void> {
       return;
     }
 
-    const updatedUserIds: string[] = [];
-    for (const update of plan.safeUpdates) {
-      if (update.action === 'encrypt_and_hash') {
-        await prisma.user.update({
-          where: { id: update.id },
-          data: {
-            idCardNumber: update.idCardNumber,
-            idCardNumberHash: update.idCardNumberHash,
-          },
-        });
-      } else {
-        await prisma.user.update({
-          where: { id: update.id },
-          data: {
-            idCardNumberHash: update.idCardNumberHash,
-          },
-        });
-      }
-      updatedUserIds.push(update.id);
+    const result = await applyPlannedUpdates(
+      plan.safeUpdates,
+      (args) => prisma.user.updateMany(args),
+      (partial) => {
+        console.error(
+          JSON.stringify(
+            {
+              status: 'APPLY_PARTIAL_FAILURE',
+              updatedCount: partial.updatedUserIds.length,
+              updatedUserIds: partial.updatedUserIds,
+              concurrentlySkippedCount: partial.concurrentlySkippedUserIds.length,
+              concurrentlySkippedUserIds: partial.concurrentlySkippedUserIds,
+            },
+            null,
+            2,
+          ),
+        );
+      },
+    );
+
+    if (result.concurrentlySkippedUserIds.length > 0) {
+      process.exitCode = 1;
     }
 
     console.log(
       JSON.stringify(
         {
-          status: 'APPLY_COMPLETE',
-          updatedCount: updatedUserIds.length,
-          updatedUserIds,
+          status:
+            result.concurrentlySkippedUserIds.length > 0
+              ? 'APPLY_COMPLETED_WITH_SKIPS'
+              : 'APPLY_COMPLETE',
+          updatedCount: result.updatedUserIds.length,
+          updatedUserIds: result.updatedUserIds,
+          concurrentlySkippedCount: result.concurrentlySkippedUserIds.length,
+          concurrentlySkippedUserIds: result.concurrentlySkippedUserIds,
         },
         null,
         2,
