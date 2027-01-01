@@ -1,4 +1,9 @@
 import {
+  computeIdCardBlindIndex,
+  decryptIdCardNumber,
+  encryptIdCardNumber,
+} from '../src/common/utils/pii-crypto.util';
+import {
   formatVietnamDate,
   shiftCalendarDate,
 } from '../src/modules/admin-dashboard/admin-dashboard.helpers';
@@ -257,6 +262,37 @@ export function assertSeedPassword(rawPassword: string | undefined): string {
 
 export function buildPlaceholderImageUrl(label: string): string {
   return `https://placehold.co/800x600/png?text=${encodeURIComponent(label)}`;
+}
+
+export function buildSeedIdCardUpdate(
+  existing: {
+    idCardNumber: string | null;
+    idCardNumberHash: string | null;
+  },
+  fallbackPlain: string,
+): { idCardNumber?: string; idCardNumberHash?: string } {
+  const raw = existing.idCardNumber?.trim() ?? '';
+  if (!raw) {
+    return {
+      idCardNumber: encryptIdCardNumber(fallbackPlain),
+      idCardNumberHash: computeIdCardBlindIndex(fallbackPlain),
+    };
+  }
+  if (raw.startsWith('v1:')) {
+    const plain = decryptIdCardNumber(raw);
+    if (!plain) {
+      return {
+        idCardNumber: encryptIdCardNumber(fallbackPlain),
+        idCardNumberHash: computeIdCardBlindIndex(fallbackPlain),
+      };
+    }
+    const expectedHash = computeIdCardBlindIndex(plain);
+    return existing.idCardNumberHash === expectedHash ? {} : { idCardNumberHash: expectedHash };
+  }
+  return {
+    idCardNumber: encryptIdCardNumber(raw),
+    idCardNumberHash: computeIdCardBlindIndex(raw),
+  };
 }
 
 function getPreviousBillingMonth(billingMonth: string): string {

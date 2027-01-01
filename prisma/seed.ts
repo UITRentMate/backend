@@ -1,3 +1,4 @@
+import '../src/config/env';
 import bcrypt from 'bcrypt';
 import {
   AUDIT_ACTION,
@@ -47,6 +48,7 @@ import {
   ROOMMATE_PROFILE_STATUS,
   SLEEP_SCHEDULE,
 } from '../src/common/constants/roommate.constants';
+import { assertPiiKeysConfigured } from '../src/common/utils/pii-crypto.util';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { shiftCalendarDate } from '../src/modules/admin-dashboard/admin-dashboard.helpers';
 import { BCRYPT_ROUNDS } from '../src/modules/auth/auth.service';
@@ -1732,6 +1734,7 @@ async function seedNotificationsAndAuditLogs(dates: SeedDates): Promise<void> {
 
 async function main(): Promise<void> {
   assertSeedAllowed({ nodeEnv: process.env.NODE_ENV, argv: process.argv });
+  assertPiiKeysConfigured();
   const rawPassword = assertSeedPassword(process.env.SEED_DEFAULT_PASSWORD);
   const passwordHash = await bcrypt.hash(rawPassword, BCRYPT_ROUNDS);
   const dates = buildSeedDates(new Date());
@@ -1749,16 +1752,30 @@ async function main(): Promise<void> {
   await seedTenantDemoData(dates);
   await seedLandlordAndAdminDemoData(passwordHash, dates);
 
-  const [users, properties, rooms, contracts, invoices, repairTickets, notifications] =
-    await Promise.all([
-      prisma.user.count(),
-      prisma.property.count(),
-      prisma.room.count(),
-      prisma.contract.count(),
-      prisma.invoice.count(),
-      prisma.repairTicket.count(),
-      prisma.notification.count(),
-    ]);
+  const [
+    users,
+    encryptedIdCards,
+    properties,
+    rooms,
+    contracts,
+    invoices,
+    repairTickets,
+    notifications,
+  ] = await Promise.all([
+    prisma.user.count(),
+    prisma.user.count({
+      where: {
+        idCardNumber: { startsWith: 'v1:' },
+        idCardNumberHash: { not: null },
+      },
+    }),
+    prisma.property.count(),
+    prisma.room.count(),
+    prisma.contract.count(),
+    prisma.invoice.count(),
+    prisma.repairTicket.count(),
+    prisma.notification.count(),
+  ]);
 
   console.log(
     JSON.stringify(
@@ -1766,7 +1783,16 @@ async function main(): Promise<void> {
         status: 'SEED_COMPLETE',
         billingMonth: dates.billingMonth,
         todayDate: dates.todayDate,
-        counts: { users, properties, rooms, contracts, invoices, repairTickets, notifications },
+        counts: {
+          users,
+          encryptedIdCards,
+          properties,
+          rooms,
+          contracts,
+          invoices,
+          repairTickets,
+          notifications,
+        },
       },
       null,
       2,

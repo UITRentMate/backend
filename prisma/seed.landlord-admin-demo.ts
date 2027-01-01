@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import {
   AUDIT_ACTION,
   AUDIT_ENTITY_TYPE,
@@ -38,7 +39,12 @@ import {
   VIEWING_STATUS,
 } from '../src/modules/viewing-appointments/viewing-appointment.types';
 import { EXTRA_PROPERTY_IDS, EXTRA_ROOM_IDS, VERIFIED_ROOM_PHOTOS } from './seed.catalog';
-import { SEED_IDS, buildPlaceholderImageUrl, type SeedDates } from './seed.helpers';
+import {
+  SEED_IDS,
+  buildPlaceholderImageUrl,
+  buildSeedIdCardUpdate,
+  type SeedDates,
+} from './seed.helpers';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const lid = (prefix: string, seq: number): string =>
@@ -216,9 +222,20 @@ async function seedAdminAndResidentUsers(passwordHash: string): Promise<void> {
   for (const user of extraUsers) {
     const existingByEmail = await prisma.user.findUnique({
       where: { email: user.email },
-      select: { id: true },
+      select: { id: true, idCardNumber: true, idCardNumberHash: true },
     });
-    if (existingByEmail) continue;
+    if (existingByEmail) {
+      if ('idCardNumber' in user && user.idCardNumber) {
+        const idCardUpdate = buildSeedIdCardUpdate(existingByEmail, user.idCardNumber);
+        if (Object.keys(idCardUpdate).length > 0) {
+          await prisma.user.update({
+            where: { id: existingByEmail.id },
+            data: idCardUpdate,
+          });
+        }
+      }
+      continue;
+    }
     const existingByPhone = await prisma.user.findUnique({
       where: { phone: user.phone },
       select: { id: true },
@@ -1102,7 +1119,7 @@ async function seedRepairsComplaintsNotificationsAndAudits(dates: SeedDates): Pr
       entityType: AUDIT_ENTITY_TYPE.LIQUIDATION,
       entityId: DEMO_LL_ADMIN_IDS.liquidations.c11AwaitingRefund,
       action: AUDIT_ACTION.LIQUIDATION_CREATED,
-      oldData: null,
+      oldData: Prisma.DbNull,
       newData: { status: 'AWAITING_REFUND', finalBalance: -1500000 },
       createdAt: new Date(dates.now.getTime() - 2 * DAY_MS),
     },
