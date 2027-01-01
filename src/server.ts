@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 
 import { app } from './app';
+import { assertPiiKeysConfigured } from './common/utils/pii-crypto.util';
 import { PORT } from './config/env';
 import {
   registerContractHoldExpiryJob,
@@ -17,6 +18,10 @@ import {
   getSocketServer,
   initSocketServer,
 } from './infrastructure/socket/socket.server';
+
+if (process.env.NODE_ENV === 'production') {
+  assertPiiKeysConfigured();
+}
 
 registerRepairTicketAutoCloseJob();
 registerContractHoldExpiryJob();
