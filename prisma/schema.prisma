@@ -23,7 +23,9 @@ model User {
   avatarCloudinaryPublicId String?   @map("avatar_cloudinary_public_id") @db.VarChar(255)
   dateOfBirth              DateTime? @map("date_of_birth") @db.Date
   address                  String?   @db.Text
-  idCardNumber             String?   @map("id_card_number") @db.VarChar(20)
+  idCardNumber             String?   @map("id_card_number") @db.Text
+  // Partial unique index "uq_users_id_card_number_hash" (WHERE "id_card_number_hash" IS NOT NULL) is defined in migration SQL
+  idCardNumberHash         String?   @map("id_card_number_hash") @db.VarChar(64)
   idCardIssuedDate         DateTime? @map("id_card_issued_date") @db.Date
   idCardIssuedPlace        String?   @map("id_card_issued_place") @db.VarChar(200)
   hasBadDebt               Boolean   @default(false) @map("has_bad_debt")

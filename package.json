@@ -11,7 +11,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "db:check": "tsx src/infrastructure/database/check-connection.ts",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "pii:keygen": "tsx scripts/pii-keygen.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

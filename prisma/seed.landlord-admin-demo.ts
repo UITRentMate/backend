@@ -25,6 +25,11 @@ import {
   REPAIR_TICKET_PRIORITY,
   REPAIR_TICKET_STATUS,
 } from '../src/common/constants/phase3-status';
+import {
+  assertPiiKeysConfigured,
+  computeIdCardBlindIndex,
+  encryptIdCardNumber,
+} from '../src/common/utils/pii-crypto.util';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { shiftCalendarDate } from '../src/modules/admin-dashboard/admin-dashboard.helpers';
 import { parseBillingMonthToDate } from '../src/modules/invoices/invoice.calculator';
@@ -171,6 +176,8 @@ function getNextMonth(billingMonth: string): string {
 }
 
 async function seedAdminAndResidentUsers(passwordHash: string): Promise<void> {
+  assertPiiKeysConfigured();
+
   const extraUsers = [
     {
       id: DEMO_LL_ADMIN_IDS.users.lockedTenant,
@@ -217,8 +224,15 @@ async function seedAdminAndResidentUsers(passwordHash: string): Promise<void> {
       select: { id: true },
     });
     if (existingByPhone) continue;
+    const idCardData =
+      'idCardNumber' in user && user.idCardNumber
+        ? {
+            idCardNumber: encryptIdCardNumber(user.idCardNumber),
+            idCardNumberHash: computeIdCardBlindIndex(user.idCardNumber),
+          }
+        : {};
     await prisma.user.create({
-      data: { ...user, passwordHash },
+      data: { ...user, ...idCardData, passwordHash },
     });
   }
 }

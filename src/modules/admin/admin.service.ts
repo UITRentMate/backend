@@ -5,6 +5,10 @@ import {
 } from '../../common/constants/admin-complaint.constants';
 import { ApiError } from '../../common/errors/api-error';
 import type { CurrentUser } from '../../common/middleware/require-role';
+import {
+  decryptIdCardNumber,
+  maskIdCardNumber,
+} from '../../common/utils/pii-crypto.util';
 import { AdminRepository } from './admin.repository';
 import type {
   AdminAuditLogDTO,
@@ -46,19 +50,7 @@ function formatDateOnly(value: Date | null): string | null {
   return value.toISOString().slice(0, 10);
 }
 
-export function maskIdCardNumber(value: string | null): string | null {
-  if (!value) {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
-    return null;
-  }
-  if (trimmed.length <= 4) {
-    return '*'.repeat(trimmed.length);
-  }
-  return `${'*'.repeat(trimmed.length - 4)}${trimmed.slice(-4)}`;
-}
+export { maskIdCardNumber };
 
 function mapAdminUserSummary(row: AdminUserSummaryRow): AdminUserSummaryDTO {
   return {
@@ -86,7 +78,7 @@ function mapAdminUser(row: AdminUserRow): AdminUserDTO {
     avatarUrl: row.avatarUrl,
     dateOfBirth: formatDateOnly(row.dateOfBirth),
     address: row.address,
-    idCardNumber: maskIdCardNumber(row.idCardNumber),
+    idCardNumber: maskIdCardNumber(decryptIdCardNumber(row.idCardNumber)),
     idCardIssuedDate: formatDateOnly(row.idCardIssuedDate),
     idCardIssuedPlace: row.idCardIssuedPlace,
     hasBadDebt: row.hasBadDebt,
