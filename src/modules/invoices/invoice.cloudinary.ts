@@ -15,6 +15,7 @@ export async function uploadMeterReadingPhoto(
     return await mediaService.uploadStream(buffer, {
       publicId: randomUUID(),
       folder: `rentmate/meter-readings/${contractId}`,
+      preset: 'sensitive',
     });
   } catch (error) {
     const httpStatus =
@@ -36,7 +37,7 @@ export async function uploadMeterReadingPhoto(
  * Xóa ảnh đã tải lên Cloudinary khi giao dịch CSDL thất bại (không che khuất lỗi gốc).
  */
 export async function rollbackMeterReadingPhoto(publicId: string): Promise<void> {
-  const deleted = await mediaService.deleteResource(publicId);
+  const deleted = await mediaService.deleteResource(publicId, { type: 'authenticated' });
   if (!deleted) {
     console.warn('[Invoices] Không thể xóa ảnh chỉ số đồng hồ sau khi giao dịch thất bại', {
       publicId,

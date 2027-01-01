@@ -160,9 +160,13 @@ export async function uploadComplaintEvidenceToCloudinary(
   const publicId = buildComplaintEvidencePublicId(params.complaintId, params.stage);
 
   try {
-    const result = await mediaService.uploadStream(file.buffer, { publicId });
+    const result = await mediaService.uploadStream(file.buffer, {
+      publicId,
+      preset: 'sensitive',
+    });
     return {
-      secureUrl: result.secureUrl,
+      // Lưu assetRef (cloudinary-auth:v1:...) vào cột evidenceUrl/extraEvidenceUrl.
+      secureUrl: result.assetRef,
       publicId: result.publicId || publicId,
     };
   } catch {
@@ -185,7 +189,7 @@ export async function cleanupUploadedComplaintEvidence(
   }
 
   try {
-    const deleted = await mediaService.deleteResource(publicId);
+    const deleted = await mediaService.deleteResource(publicId, { type: 'authenticated' });
     if (!deleted) {
       console.warn(`[ComplaintUpload] Xóa ảnh rollback ${publicId} trả về false`);
     }

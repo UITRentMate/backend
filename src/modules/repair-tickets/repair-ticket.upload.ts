@@ -140,7 +140,9 @@ export async function cleanupUploadedRepairFiles(publicIds: readonly string[]): 
   }
 
   const results = await Promise.allSettled(
-    publicIds.map((publicId) => mediaService.deleteResource(publicId)),
+    publicIds.map((publicId) =>
+      mediaService.deleteResource(publicId, { type: 'authenticated' }),
+    ),
   );
 
   results.forEach((result, index) => {
@@ -173,10 +175,13 @@ export async function uploadRepairFilesToCloudinary(
     );
 
     try {
-      const result = await mediaService.uploadStream(file.buffer, { publicId });
+      const result = await mediaService.uploadStream(file.buffer, {
+        publicId,
+        preset: 'sensitive',
+      });
       uploaded.push({
         id: attachmentId,
-        fileUrl: result.secureUrl,
+        fileUrl: result.assetRef,
         publicId: result.publicId || publicId,
       });
     } catch {

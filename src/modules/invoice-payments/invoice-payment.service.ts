@@ -63,6 +63,7 @@ export async function submitPaymentProof(
     uploaded = await mediaService.uploadStream(proofBuffer, {
       publicId: randomUUID(),
       folder: `rentmate/payment-proofs/${invoiceId}`,
+      preset: 'sensitive',
     });
   } catch (error) {
     const httpStatus = typeof error === 'object' && error !== null && 'http_code' in error
@@ -91,7 +92,7 @@ export async function submitPaymentProof(
         invoiceId,
         submittedById: tenantId,
         amountReported,
-        proofUrl: uploaded.secureUrl,
+        proofUrl: uploaded.assetRef,
       });
       await createNotificationsBatch(tx, [{
         recipientId: invoice.contract.room.property.landlordId,
@@ -108,7 +109,7 @@ export async function submitPaymentProof(
     });
     return mapToPaymentProof(proof);
   } catch (error) {
-    if (!(await mediaService.deleteResource(uploaded.publicId))) {
+    if (!(await mediaService.deleteResource(uploaded.publicId, { type: 'authenticated' }))) {
       console.warn('[InvoicePayments] Không thể xóa ảnh chứng từ sau khi giao dịch thất bại', { publicId: uploaded.publicId });
     }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

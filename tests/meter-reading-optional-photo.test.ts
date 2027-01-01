@@ -96,8 +96,11 @@ function makeHarness() {
     uploadPhoto: async () => {
       uploadCalls += 1;
       return {
-        secureUrl: 'https://res.cloudinary.com/demo/image/upload/v1/meter.png',
+        secureUrl: 'https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/meter.png',
         publicId: 'rentmate/meter-readings/m-1',
+        format: 'png',
+        deliveryType: 'authenticated',
+        assetRef: 'cloudinary-auth:v1:png:rentmate/meter-readings/m-1',
       };
     },
     rollbackPhoto: async () => {
@@ -156,7 +159,7 @@ test('recordMeterReading blocks TENANT from ELECTRICITY and allows optional phot
   );
   assert.equal(
     withPhoto.meterReading.photoUrl,
-    'https://res.cloudinary.com/demo/image/upload/v1/meter.png',
+    'cloudinary-auth:v1:png:rentmate/meter-readings/m-1',
   );
   assert.equal(harness.getUploadCalls(), 1);
 
@@ -279,7 +282,13 @@ test('real invoiceRouter handles TENANT ELECTRICITY 403, TENANT WATER JSON 201, 
     (prisma.meterReading as unknown as { findFirst: unknown }).findFirst = async () => null;
     (mediaService as unknown as { uploadStream: unknown }).uploadStream = async () => {
       uploadCalls += 1;
-      return { secureUrl: 'https://x/y.png', publicId: 'y' };
+      return {
+        secureUrl: 'https://x/y.png',
+        publicId: 'y',
+        format: 'png',
+        deliveryType: 'authenticated',
+        assetRef: 'cloudinary-auth:v1:png:y',
+      };
     };
     (prisma as unknown as { $transaction: unknown }).$transaction = async (
       fn: (tx: unknown) => Promise<unknown>,

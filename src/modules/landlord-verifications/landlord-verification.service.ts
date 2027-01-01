@@ -110,7 +110,7 @@ async function rollbackCloudinaryAssets(publicIds: readonly string[]): Promise<v
 
   const results = await Promise.allSettled(
     publicIds.map(async (publicId) => {
-      const deleted = await mediaService.deleteResource(publicId);
+      const deleted = await mediaService.deleteResource(publicId, { type: 'authenticated' });
       if (!deleted) {
         console.warn(
           `[LandlordVerificationService] Failed to rollback Cloudinary asset ${publicId}`,
@@ -168,9 +168,9 @@ export class LandlordVerificationService {
     try {
       for (const item of uploadQueue) {
         const publicId = buildLandlordVerificationPublicId(userId, item.docType);
-        const result = await mediaService.uploadStream(item.buffer, { publicId });
+        const result = await mediaService.uploadStream(item.buffer, { publicId, preset: 'kyc' });
         uploadedPublicIds.push(result.publicId);
-        uploadedUrls[item.field] = result.secureUrl;
+        uploadedUrls[item.field] = result.assetRef;
       }
     } catch (uploadError) {
       await rollbackCloudinaryAssets(uploadedPublicIds);

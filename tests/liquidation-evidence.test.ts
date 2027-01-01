@@ -13,6 +13,7 @@ import { ApiError } from '../src/common/errors/api-error';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { signAccessToken } from '../src/modules/auth/auth.security';
 import { liquidationRouter } from '../src/modules/liquidations/liquidation.routes';
+import { getCloudinaryClient } from '../src/infrastructure/cloudinary/cloudinary.client';
 import { mediaService } from '../src/modules/media/media.service';
 
 const VALID_PNG = Buffer.from([
@@ -56,27 +57,46 @@ async function runWithServer(
 }
 
 test('uploadLiquidationEvidence uploads buffer and maps Cloudinary failures to 502', async () => {
-  const ok = await uploadLiquidationEvidence(CONTRACT_ID, VALID_PNG, async (buffer, options) => {
-    assert.equal(buffer, VALID_PNG);
-    assert.equal(options.folder, `rentmate/liquidations/${CONTRACT_ID}`);
-    return {
-      secureUrl: 'https://res.cloudinary.com/demo/image/upload/v1/evidence.png',
-      publicId: `rentmate/liquidations/${CONTRACT_ID}/ev-1`,
-    };
-  });
-  assert.deepEqual(ok, {
-    url: 'https://res.cloudinary.com/demo/image/upload/v1/evidence.png',
-    publicId: `rentmate/liquidations/${CONTRACT_ID}/ev-1`,
-  });
+  const client = getCloudinaryClient();
+  const origSign = client.utils.private_download_url;
+  (client.utils as unknown as { private_download_url: unknown }).private_download_url = (
+    publicId: string,
+    format: string,
+    options: { type: string; expires_at: number },
+  ) =>
+    `https://api.cloudinary.com/v1_1/demo/image/download?public_id=${encodeURIComponent(publicId)}&format=${format}&type=${options.type}&expires_at=${options.expires_at}`;
 
-  await assert.rejects(
-    () =>
-      uploadLiquidationEvidence(CONTRACT_ID, VALID_PNG, async () => {
-        throw new Error('cloudinary down');
-      }),
-    (err: unknown) =>
-      err instanceof ApiError && err.statusCode === 502 && err.code === 'CLOUDINARY_UPLOAD_FAILED',
-  );
+  try {
+    const publicId = `rentmate/liquidations/${CONTRACT_ID}/ev-1`;
+    const assetRef = `cloudinary-auth:v1:png:${publicId}`;
+    const ok = await uploadLiquidationEvidence(CONTRACT_ID, VALID_PNG, async (buffer, options) => {
+      assert.equal(buffer, VALID_PNG);
+      assert.equal(options.folder, `rentmate/liquidations/${CONTRACT_ID}`);
+      assert.equal(options.preset, 'sensitive');
+      return {
+        secureUrl: 'https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/evidence.png',
+        publicId,
+        format: 'png',
+        deliveryType: 'authenticated',
+        assetRef,
+      };
+    });
+    assert.equal(ok.ref, assetRef);
+    assert.equal(ok.publicId, publicId);
+    assert.ok(ok.url.startsWith('https://api.cloudinary.com/v1_1/demo/image/download?'));
+    assert.ok(ok.url.includes('type=authenticated'));
+
+    await assert.rejects(
+      () =>
+        uploadLiquidationEvidence(CONTRACT_ID, VALID_PNG, async () => {
+          throw new Error('cloudinary down');
+        }),
+      (err: unknown) =>
+        err instanceof ApiError && err.statusCode === 502 && err.code === 'CLOUDINARY_UPLOAD_FAILED',
+    );
+  } finally {
+    (client.utils as unknown as { private_download_url: unknown }).private_download_url = origSign;
+  }
 });
 
 test('liquidation-evidence route enforces actor scope, contract status, magic bytes, and 5 MiB limit', async () => {
@@ -113,8 +133,11 @@ test('liquidation-evidence route enforces actor scope, contract status, magic by
         String(req.params.contractId),
         req.file!.buffer,
         async () => ({
-          secureUrl: 'https://res.cloudinary.com/demo/image/upload/v1/ok.png',
+          secureUrl: 'https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/ok.png',
           publicId: 'rentmate/liquidations/test-1',
+          format: 'png',
+          deliveryType: 'authenticated',
+          assetRef: 'cloudinary-auth:v1:png:rentmate/liquidations/test-1',
         }),
       );
       res.status(201).json(result);
@@ -131,8 +154,9 @@ test('liquidation-evidence route enforces actor scope, contract status, magic by
       body: pngForm.body,
     });
     assert.equal(res1.status, 201);
-    const body1 = (await res1.json()) as { url: string; publicId: string };
-    assert.equal(body1.url, 'https://res.cloudinary.com/demo/image/upload/v1/ok.png');
+    const body1 = (await res1.json()) as { ref: string; url: string; publicId: string };
+    assert.equal(body1.ref, 'cloudinary-auth:v1:png:rentmate/liquidations/test-1');
+    assert.ok(body1.url.includes('/image/download?'));
     assert.equal(uploadCalls, 1);
 
     // 2. Primary tenant on LIQUIDATING -> 201
@@ -250,8 +274,11 @@ test('real liquidationRouter enforces 401/403, excludes CO_RESIDENT, handles mal
       (mediaService as unknown as { uploadStream: unknown }).uploadStream = async () => {
         uploadCalls += 1;
         return {
-          secureUrl: 'https://res.cloudinary.com/demo/image/upload/v1/real-router.png',
+          secureUrl: 'https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/real-router.png',
           publicId: 'rentmate/liquidations/real-router',
+          format: 'png',
+          deliveryType: 'authenticated',
+          assetRef: 'cloudinary-auth:v1:png:rentmate/liquidations/real-router',
         };
       };
       const pngForm = buildMultipart('file', 'meter.png', 'image/png', VALID_PNG);
@@ -290,7 +317,7 @@ test('real liquidationRouter enforces 401/403, excludes CO_RESIDENT, handles mal
       assert.equal(((await malformedRes.json()) as { code: string }).code, 'INVALID_FILE_UPLOAD');
       assert.equal(uploadCalls, 0);
 
-      // Valid owner landlord upload -> 201 { url, publicId }
+      // Valid owner landlord upload -> 201 { ref, url, publicId }
       const okRes = await fetch(`${baseUrl}/api/v1/contracts/${CONTRACT_ID}/liquidation-evidence`, {
         method: 'POST',
         headers: {
@@ -300,10 +327,11 @@ test('real liquidationRouter enforces 401/403, excludes CO_RESIDENT, handles mal
         body: pngForm.body,
       });
       assert.equal(okRes.status, 201);
-      assert.deepEqual(await okRes.json(), {
-        url: 'https://res.cloudinary.com/demo/image/upload/v1/real-router.png',
-        publicId: 'rentmate/liquidations/real-router',
-      });
+      const okBody = (await okRes.json()) as { ref: string; url: string; publicId: string };
+      assert.equal(okBody.ref, 'cloudinary-auth:v1:png:rentmate/liquidations/real-router');
+      assert.equal(okBody.publicId, 'rentmate/liquidations/real-router');
+      assert.ok(okBody.url.includes('/image/download?'));
+      assert.ok(okBody.url.includes('type=authenticated'));
       assert.equal(uploadCalls, 1);
     });
   } finally {

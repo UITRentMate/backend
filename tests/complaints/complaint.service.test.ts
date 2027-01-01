@@ -645,8 +645,11 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
     stubMethod(mediaService, 'uploadStream', async (_buf, options) => {
       uploadedPublicId = options.publicId ?? '';
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${uploadedPublicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${uploadedPublicId}.webp`,
         publicId: uploadedPublicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${uploadedPublicId}`,
       };
     });
 
@@ -1048,8 +1051,11 @@ describe('ComplaintService — Part 2 (Evidence Loop & Admin Workflows)', () => 
     );
     stubMethod(ComplaintRepository, 'findActiveAdminIds', async () => [ADMIN_ID]);
     stubMethod(mediaService, 'uploadStream', async (_buf, options) => ({
-      secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+      secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
       publicId: options.publicId ?? '',
+      format: 'webp',
+      deliveryType: 'authenticated',
+      assetRef: `cloudinary-auth:v1:webp:${options.publicId ?? ''}`,
     }));
 
     await ComplaintService.submitComplaintEvidence(

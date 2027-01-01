@@ -95,8 +95,11 @@ describe('LandlordVerificationService — Unit Tests', () => {
     stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
       uploadedOptions.push({ publicId: options.publicId, transformation: options.transformation });
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
         publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
       };
     });
 
@@ -151,9 +154,9 @@ describe('LandlordVerificationService — Unit Tests', () => {
       id: 'app-001',
       userId: TENANT_USER.id,
       status: 'PENDING',
-      cccdFrontUrl: `https://res.cloudinary.com/demo/image/upload/v1/${uploadedOptions[0].publicId}.webp`,
-      cccdBackUrl: `https://res.cloudinary.com/demo/image/upload/v1/${uploadedOptions[1].publicId}.webp`,
-      ownershipProofUrl: `https://res.cloudinary.com/demo/image/upload/v1/${uploadedOptions[2].publicId}.webp`,
+      cccdFrontUrl: `cloudinary-auth:v1:webp:${uploadedOptions[0].publicId}`,
+      cccdBackUrl: `cloudinary-auth:v1:webp:${uploadedOptions[1].publicId}`,
+      ownershipProofUrl: `cloudinary-auth:v1:webp:${uploadedOptions[2].publicId}`,
       rejectionReason: null,
       submittedAt: submittedAt.toISOString(),
       reviewedAt: null,
@@ -246,8 +249,11 @@ describe('LandlordVerificationService — Unit Tests', () => {
     stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
       uploadedPublicIds.push(options.publicId);
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
         publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
       };
     });
 
@@ -339,8 +345,11 @@ describe('LandlordVerificationService — Unit Tests', () => {
     stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
       uploadedPublicIds.push(options.publicId);
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
         publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
       };
     });
 
@@ -445,8 +454,11 @@ describe('HTTP POST /api/v1/landlord-verifications & GET /api/v1/landlord-verifi
     stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
       uploadedPublicIds.push(options.publicId);
       return {
-        secureUrl: `https://res.cloudinary.com/demo/image/upload/v1/${options.publicId}.webp`,
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
         publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
       };
     });
 
