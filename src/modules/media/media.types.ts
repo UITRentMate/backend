@@ -1,8 +1,13 @@
+export type MediaPreset = 'default' | 'sensitive' | 'kyc';
+
+export type MediaDeliveryType = 'upload' | 'authenticated';
+
 export interface UploadTransformationOptions {
   width?: number;
   height?: number;
   crop?: string;
   gravity?: string;
+  flags?: string;
   [key: string]: any;
 }
 
@@ -10,11 +15,16 @@ export interface UploadStreamOptions {
   publicId: string;
   folder?: string;
   transformation?: UploadTransformationOptions;
+  deliveryType?: MediaDeliveryType;
+  preset?: MediaPreset;
 }
 
 export interface UploadResult {
   secureUrl: string;
   publicId: string;
+  format: string;
+  deliveryType: MediaDeliveryType;
+  assetRef: string;
 }
 
 export interface BatchUploadItem {

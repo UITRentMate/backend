@@ -1,39 +1,110 @@
 import { randomUUID } from 'node:crypto';
 
+const AUTH_ASSET_REF_PREFIX = 'cloudinary-auth:v1:';
+const AUTH_FORMAT_REGEX = /^[a-z0-9]+$/;
+
+function isValidAuthenticatedPublicId(publicId: string): boolean {
+  if (!publicId || typeof publicId !== 'string') {
+    return false;
+  }
+  if (
+    publicId.startsWith('/') ||
+    publicId.endsWith('/') ||
+    publicId.includes('..') ||
+    publicId.includes('//') ||
+    publicId.includes('\\') ||
+    publicId.includes('?') ||
+    publicId.includes('#') ||
+    /[\s\x00-\x1f\x7f]/.test(publicId)
+  ) {
+    return false;
+  }
+  return publicId.split('/').every((segment) => segment !== '' && segment !== '.');
+}
+
 /**
- * Trích xuất public_id từ URL Cloudinary
- * Ví dụ:
- * https://res.cloudinary.com/demo/image/upload/v1731835000/rentmate/rooms/r-101/img-001.webp
- * -> rentmate/rooms/r-101/img-001
+ * Tạo chuỗi tham chiếu tài nguyên Cloudinary authenticated theo định dạng:
+ * cloudinary-auth:v1:<format>:<publicId>
  */
-export function extractCloudinaryPublicId(url: string): string | null {
-  if (!url || typeof url !== 'string' || !url.includes('res.cloudinary.com')) {
+export function buildAuthenticatedAssetRef(publicId: string, format: string): string {
+  if (typeof format !== 'string' || !AUTH_FORMAT_REGEX.test(format)) {
+    throw new Error(`Invalid Cloudinary asset format: ${String(format)}`);
+  }
+  if (!isValidAuthenticatedPublicId(publicId)) {
+    throw new Error('Invalid Cloudinary authenticated publicId');
+  }
+  return `${AUTH_ASSET_REF_PREFIX}${format}:${publicId}`;
+}
+
+/**
+ * Phân tích chuỗi tham chiếu cloudinary-auth:v1:<format>:<publicId>.
+ * Trả về null nếu sai định dạng hoặc chứa ký tự không an toàn.
+ */
+export function parseAuthenticatedAssetRef(
+  value: string,
+): { format: string; publicId: string } | null {
+  if (typeof value !== 'string' || !value.startsWith(AUTH_ASSET_REF_PREFIX)) {
     return null;
   }
 
+  const remainder = value.slice(AUTH_ASSET_REF_PREFIX.length);
+  const colonIndex = remainder.indexOf(':');
+  if (colonIndex <= 0) {
+    return null;
+  }
+
+  const format = remainder.slice(0, colonIndex);
+  const publicId = remainder.slice(colonIndex + 1);
+  if (!AUTH_FORMAT_REGEX.test(format) || !isValidAuthenticatedPublicId(publicId)) {
+    return null;
+  }
+
+  return { format, publicId };
+}
+
+/**
+ * Trích xuất public_id từ tham chiếu authenticated hoặc URL Cloudinary (/upload/, /authenticated/)
+ * Ví dụ:
+ * - cloudinary-auth:v1:jpg:rentmate/verifications/u-1/cccd_front -> rentmate/verifications/u-1/cccd_front
+ * - https://res.cloudinary.com/demo/image/upload/v1731835000/rentmate/rooms/r-101/img-001.webp
+ *   -> rentmate/rooms/r-101/img-001
+ * - https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1731835000/rentmate/deposits/d-1/proof.png
+ *   -> rentmate/deposits/d-1/proof
+ */
+export function extractCloudinaryPublicId(urlOrRef: string): string | null {
+  if (!urlOrRef || typeof urlOrRef !== 'string') {
+    return null;
+  }
+
+  if (urlOrRef.startsWith('cloudinary-auth:')) {
+    return parseAuthenticatedAssetRef(urlOrRef)?.publicId ?? null;
+  }
+
   try {
-    const uploadIndex = url.indexOf('/upload/');
-    if (uploadIndex === -1) {
+    const parsedUrl = new URL(urlOrRef);
+    if (parsedUrl.hostname !== 'res.cloudinary.com') {
       return null;
     }
 
-    // Lấy phần đường dẫn sau /upload/
-    let pathAfterUpload = url.substring(uploadIndex + '/upload/'.length);
+    const markerMatch = parsedUrl.pathname.match(/\/(?:upload|authenticated)\//);
+    if (!markerMatch || markerMatch.index === undefined) {
+      return null;
+    }
 
-    // Tách các path segments
-    const segments = pathAfterUpload.split('/');
+    const pathAfterMarker = parsedUrl.pathname.substring(
+      markerMatch.index + markerMatch[0].length,
+    );
+    const segments = pathAfterMarker.split('/').filter(Boolean);
 
-    // Bỏ qua các segments là transformation (ví dụ: c_limit,w_1920 hoặc f_auto,q_auto) và version (v1731835000)
+    // Bỏ qua chữ ký (s--...--), transformation (chứa _ hoặc ,) và version (v1731835000)
     let startIndex = 0;
     while (startIndex < segments.length) {
       const segment = segments[startIndex];
-      // Nếu là version: v followed by digits
       if (/^v\d+$/.test(segment)) {
         startIndex++;
         break; // Sau version luôn là public_id path
       }
-      // Nếu là transformation (chứa dấu phẩy, gạch dưới phổ biến như c_fill, w_500, etc.)
-      if (segment.includes('_') || segment.includes(',')) {
+      if (/^s--[^/]+--$/.test(segment) || segment.includes('_') || segment.includes(',')) {
         startIndex++;
         continue;
       }
@@ -45,9 +116,10 @@ export function extractCloudinaryPublicId(url: string): string | null {
     }
 
     const publicIdWithExt = segments.slice(startIndex).join('/');
-    // Bỏ đuôi mở rộng file (.jpg, .png, .webp, ...)
+    // Bỏ đuôi mở rộng file ở segment cuối (.jpg, .png, .webp, ...)
     const lastDotIndex = publicIdWithExt.lastIndexOf('.');
-    if (lastDotIndex !== -1) {
+    const lastSlashIndex = publicIdWithExt.lastIndexOf('/');
+    if (lastDotIndex > lastSlashIndex) {
       return publicIdWithExt.substring(0, lastDotIndex);
     }
 
