@@ -2,6 +2,7 @@ import {
   AUDIT_ACTION,
   type ComplaintStatus,
 } from '../../common/constants/admin-complaint.constants';
+import { resolveAssetUrl } from '../media/media.service';
 import {
   COMPLAINT_EVIDENCE_SUBMITTED_AUDIT_ACTION,
   type ComplaintContractSummaryDTO,
@@ -107,7 +108,8 @@ export function mapEvidenceHistory(
         actorId: log.actorId ?? null,
         recipientUserId: null,
         message: typeof data.evidenceNote === 'string' ? data.evidenceNote : null,
-        evidenceUrl: typeof data.evidenceUrl === 'string' ? data.evidenceUrl : null,
+        evidenceUrl:
+          typeof data.evidenceUrl === 'string' ? resolveAssetUrl(data.evidenceUrl) : null,
         createdAt: log.createdAt.toISOString(),
       });
     }
@@ -150,9 +152,9 @@ export function mapComplaintDetail(
     targetRoom: row.targetRoom ? mapRoomSummary(row.targetRoom) : null,
     originTicket: row.originTicket ? mapOriginTicketSummary(row.originTicket) : null,
     contract: row.contract ? mapContractSummary(row.contract) : null,
-    evidenceUrl: row.evidenceUrl ?? null,
+    evidenceUrl: resolveAssetUrl(row.evidenceUrl),
     evidenceRequestMessage: row.evidenceRequestMessage ?? null,
-    extraEvidenceUrl: row.extraEvidenceUrl ?? null,
+    extraEvidenceUrl: resolveAssetUrl(row.extraEvidenceUrl),
     evidenceNote: row.evidenceNote ?? null,
     handledBy: row.handledBy ? mapUserSummary(row.handledBy) : null,
     resolution: row.resolution ?? null,

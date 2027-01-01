@@ -16,7 +16,7 @@ import { calculateOverdueDays } from '../../common/utils/billing.util';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
 import { resolveTenancyStartedAt } from '../contracts/contract.repository';
-import { canonicalizeUploadedEvidenceRef } from '../media/media.service';
+import { canonicalizeUploadedEvidenceRef, resolveAssetUrl } from '../media/media.service';
 import {
   calculateMeterUsage,
   calculateMonthlyRent,
@@ -146,7 +146,7 @@ function mapMeterReadingToDto(row: MeterReadingWithInvoiceRow): MeterReadingDto 
     currentValue,
     usage: roundTo3Decimals(currentValue - previousValue),
     unitPrice: row.unitPrice.toNumber(),
-    photoUrl: row.photoUrl ?? null,
+    photoUrl: resolveAssetUrl(row.photoUrl),
     recordedById: row.recordedById,
     recordedAt: row.recordedAt.toISOString(),
   };
@@ -181,7 +181,7 @@ function mapInvoiceToDto(row: InvoiceWithDetailsRow): InvoiceDto {
       unitPrice: item.unitPrice.toNumber(),
       amount: item.amount.toNumber(),
       reason: item.reason,
-      evidenceUrl: item.evidenceUrl,
+      evidenceUrl: resolveAssetUrl(item.evidenceUrl),
     })),
     meterReadings: row.meterReadings.map(mapMeterReadingToDto),
   };
@@ -263,7 +263,7 @@ function mapInvoiceDetailToDto(row: InvoiceLifecycleRow): InvoiceDetailDto {
       submittedById: proof.submittedById,
       amountReported: proof.amountReported.toNumber(),
       confirmedAmount: proof.confirmedAmount ? proof.confirmedAmount.toNumber() : null,
-      proofUrl: proof.proofUrl,
+      proofUrl: resolveAssetUrl(proof.proofUrl) ?? '',
       status: proof.status,
       confirmedById: proof.confirmedById,
       submittedAt: proof.submittedAt.toISOString(),

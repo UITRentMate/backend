@@ -1,3 +1,4 @@
+import { resolveAssetUrl } from '../media/media.service';
 import type { ContractDetailRecord, ContractWithFees, HandoverRecordRow } from './contract.repository';
 
 export function mapToHandoverRecord(record: HandoverRecordRow) {
@@ -7,8 +8,8 @@ export function mapToHandoverRecord(record: HandoverRecordRow) {
     handoverAt: record.handoverAt.toISOString(),
     electricityE0: record.electricityE0.toNumber(),
     waterW0: record.waterW0.toNumber(),
-    electricPhotoUrl: record.electricPhotoUrl,
-    waterPhotoUrl: record.waterPhotoUrl,
+    electricPhotoUrl: resolveAssetUrl(record.electricPhotoUrl) ?? '',
+    waterPhotoUrl: resolveAssetUrl(record.waterPhotoUrl) ?? '',
   };
 }
 
@@ -103,7 +104,7 @@ export function mapToContractDetail(contract: ContractDetailRecord) {
     depositReceipts: (contract.depositReceipts ?? []).map((receipt) => ({
       id: receipt.id,
       amount: receipt.amount.toFixed(2),
-      proofUrl: receipt.proofUrl,
+      proofUrl: resolveAssetUrl(receipt.proofUrl) ?? '',
       status: receipt.status,
       submittedAt: receipt.submittedAt.toISOString(),
       confirmedById: receipt.confirmedById,

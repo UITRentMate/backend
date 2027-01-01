@@ -8,7 +8,7 @@ import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification } from '../../common/utils/notification.util';
 import { expireHoldForContract } from '../contracts/contract.service';
-import { mediaService } from '../media/media.service';
+import { mediaService, resolveAssetUrl } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
 import {
   createPendingReceipt, findDepositHistory, findLandlordReceipt, findTenantDepositContract,
@@ -21,6 +21,7 @@ type DepositContract = NonNullable<Awaited<ReturnType<typeof findTenantDepositCo
 function toReceiptDto(receipt: ReceiptRow) {
   return {
     ...receipt,
+    proofUrl: resolveAssetUrl(receipt.proofUrl) ?? '',
     amount: receipt.amount.toFixed(2),
     submittedAt: receipt.submittedAt.toISOString(),
     confirmedAt: receipt.confirmedAt?.toISOString() ?? null,

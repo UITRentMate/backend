@@ -198,8 +198,12 @@ describe('Task 2: Sensitive upload callers use kyc/sensitive presets and assetRe
     );
   });
 
-  test('2. submitDepositReceipt uses preset sensitive, stores assetRef, and rolls back with type authenticated', async () => {
+  test('2. submitDepositReceipt uses preset sensitive, stores assetRef, returns signed URL, and rolls back with type authenticated', async () => {
     const { uploads, deletes } = stubMediaCapture();
+    const client = getCloudinaryClient();
+    stub(client.utils, 'private_download_url', (publicId: string, format: string, options: any) => {
+      return `https://api.cloudinary.com/v1_1/test-cloud/image/download?public_id=${encodeURIComponent(publicId)}&format=${format}&type=${options.type}&attachment=${options.attachment}&expires_at=${options.expires_at}`;
+    });
     let storedProofUrl: string | null = null;
     const futureDeadline = new Date(Date.now() + 86_400_000);
     const contractRow = {
@@ -241,7 +245,9 @@ describe('Task 2: Sensitive upload callers use kyc/sensitive presets and assetRe
     assert.equal(uploads.length, 1);
     assert.equal(uploads[0].preset, 'sensitive');
     assert.ok(storedProofUrl?.startsWith(`cloudinary-auth:v1:png:rentmate/deposits/${CONTRACT_ID}/`));
-    assert.equal(dto.proofUrl, storedProofUrl);
+    assert.ok(dto.proofUrl.startsWith('https://api.cloudinary.com/v1_1/test-cloud/image/download?'));
+    assert.ok(dto.proofUrl.includes('type=authenticated'));
+    assert.ok(!dto.proofUrl.includes('cloudinary-auth:'));
 
     deletes.length = 0;
     stub(prisma, '$transaction', async () => {
@@ -254,8 +260,12 @@ describe('Task 2: Sensitive upload callers use kyc/sensitive presets and assetRe
     assert.deepEqual(deletes[0].options, { type: 'authenticated' });
   });
 
-  test('3. submitPaymentProof uses preset sensitive, stores assetRef, and rolls back with type authenticated', async () => {
+  test('3. submitPaymentProof uses preset sensitive, stores assetRef, returns signed URL, and rolls back with type authenticated', async () => {
     const { uploads, deletes } = stubMediaCapture();
+    const client = getCloudinaryClient();
+    stub(client.utils, 'private_download_url', (publicId: string, format: string, options: any) => {
+      return `https://api.cloudinary.com/v1_1/test-cloud/image/download?public_id=${encodeURIComponent(publicId)}&format=${format}&type=${options.type}&attachment=${options.attachment}&expires_at=${options.expires_at}`;
+    });
     let storedProofUrl: string | null = null;
     const invoiceRow = {
       id: INVOICE_ID,
@@ -305,7 +315,9 @@ describe('Task 2: Sensitive upload callers use kyc/sensitive presets and assetRe
     assert.equal(uploads.length, 1);
     assert.equal(uploads[0].preset, 'sensitive');
     assert.ok(storedProofUrl?.startsWith(`cloudinary-auth:v1:png:rentmate/payment-proofs/${INVOICE_ID}/`));
-    assert.equal(dto.proofUrl, storedProofUrl);
+    assert.ok(dto.proofUrl.startsWith('https://api.cloudinary.com/v1_1/test-cloud/image/download?'));
+    assert.ok(dto.proofUrl.includes('type=authenticated'));
+    assert.ok(!dto.proofUrl.includes('cloudinary-auth:'));
 
     deletes.length = 0;
     stub(prisma, '$transaction', async () => {

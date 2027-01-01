@@ -26,6 +26,7 @@ import {
   type ContractTargetRow,
   type OriginTicketContextRow,
 } from '../../src/modules/complaints/complaint.types';
+import { getCloudinaryClient } from '../../src/infrastructure/cloudinary/cloudinary.client';
 import { mediaService } from '../../src/modules/media/media.service';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
@@ -653,6 +654,18 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
       };
     });
 
+    const client = getCloudinaryClient();
+    stubMethod(client.utils, 'private_download_url', (publicId: string, format: string, options: any) => {
+      const params = new URLSearchParams({
+        public_id: publicId,
+        format,
+        type: String(options?.type),
+        attachment: String(options?.attachment),
+        expires_at: String(options?.expires_at),
+      });
+      return `https://api.cloudinary.com/v1_1/test-cloud/image/download?${params.toString()}`;
+    });
+
     const created = await ComplaintService.createComplaint(
       {
         targetUserId: LANDLORD_ID,
@@ -663,7 +676,10 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
       makeFakeFile(),
       TENANT_USER,
     );
-    assert.ok(created.evidenceUrl?.includes('/initial_'));
+    assert.ok(created.evidenceUrl?.startsWith('https://api.cloudinary.com/v1_1/test-cloud/image/download?'));
+    assert.ok(!created.evidenceUrl?.includes('cloudinary-auth:'));
+    assert.ok(new URL(created.evidenceUrl!).searchParams.get('public_id')?.includes('/initial_'));
+    assert.equal(new URL(created.evidenceUrl!).searchParams.get('type'), 'authenticated');
     assert.equal(audits.length, 1);
     assert.equal(audits[0].entityType, AUDIT_ENTITY_TYPE.COMPLAINT);
     assert.equal(audits[0].action, AUDIT_ACTION.COMPLAINT_SUBMITTED);

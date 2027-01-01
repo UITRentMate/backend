@@ -7,6 +7,7 @@ import {
   type RepairTicketPriority,
   type RepairTicketStatus,
 } from '../../common/constants/phase3-status';
+import { resolveAssetUrl } from '../media/media.service';
 import type {
   DecimalLike,
   ReopenAuditLogRow,
@@ -70,7 +71,8 @@ export function mapRepairTicketListItem(
   const initialAttachment = row.attachments.find(
     (item) => item.stage === REPAIR_ATTACHMENT_STAGE.INITIAL,
   );
-  const thumbnailUrl = initialAttachment?.fileUrl ?? row.attachments[0]?.fileUrl ?? null;
+  const rawThumbnailUrl = initialAttachment?.fileUrl ?? row.attachments[0]?.fileUrl ?? null;
+  const thumbnailUrl = resolveAssetUrl(rawThumbnailUrl);
 
   return {
     id: row.id,
@@ -130,7 +132,7 @@ export function mapRepairTicketDetail(
 ): RepairTicketDetailDTO {
   const attachments: RepairAttachmentDTO[] = row.attachments.map((att) => ({
     id: att.id,
-    fileUrl: att.fileUrl,
+    fileUrl: resolveAssetUrl(att.fileUrl) ?? '',
     stage: att.stage as RepairAttachmentStage,
     reason: att.reason ?? null,
     uploadedBy: mapUserSummary(att.uploadedBy),
