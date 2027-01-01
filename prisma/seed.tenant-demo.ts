@@ -37,6 +37,11 @@ import {
   ROOMMATE_PROFILE_STATUS,
   SLEEP_SCHEDULE,
 } from '../src/common/constants/roommate.constants';
+import {
+  assertPiiKeysConfigured,
+  computeIdCardBlindIndex,
+  encryptIdCardNumber,
+} from '../src/common/utils/pii-crypto.util';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { shiftCalendarDate } from '../src/modules/admin-dashboard/admin-dashboard.helpers';
 import { parseBillingMonthToDate } from '../src/modules/invoices/invoice.calculator';
@@ -169,6 +174,8 @@ function getPreviousMonth(billingMonth: string): string {
 }
 
 async function seedTenantProfilesForCt01(): Promise<void> {
+  assertPiiKeysConfigured();
+
   const profiles = [
     {
       id: SEED_IDS.users.tenant1,
@@ -194,12 +201,18 @@ async function seedTenantProfilesForCt01(): Promise<void> {
     });
     if (!existing) continue;
     if (existing.idCardNumber && existing.dateOfBirth && existing.address) continue;
+    const idCardData = existing.idCardNumber
+      ? {}
+      : {
+          idCardNumber: encryptIdCardNumber(p.idCardNumber),
+          idCardNumberHash: computeIdCardBlindIndex(p.idCardNumber),
+        };
     await prisma.user.update({
       where: { id: p.id },
       data: {
         dateOfBirth: existing.dateOfBirth ?? p.dateOfBirth,
         address: existing.address ?? p.address,
-        idCardNumber: existing.idCardNumber ?? p.idCardNumber,
+        ...idCardData,
         idCardIssuedDate: p.idCardIssuedDate,
         idCardIssuedPlace: p.idCardIssuedPlace,
       },
