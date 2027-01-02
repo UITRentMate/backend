@@ -723,6 +723,7 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
               ...(billingMonthDate ? { billingMonth: billingMonthDate } : {}),
             },
             orderBy: [{ billingMonth: 'desc' }, { createdAt: 'desc' }],
+            take: 201,
             select: {
               id: true,
               invoiceType: true,
@@ -748,6 +749,9 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
             },
           });
 
+          const totalsTruncated = invoices.length > 200;
+          const boundedInvoices = totalsTruncated ? invoices.slice(0, 200) : invoices;
+
           const now = new Date();
           let totalBilled = 0;
           let totalPaid = 0;
@@ -756,7 +760,7 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
           let unpaidCount = 0;
           let overdueCount = 0;
 
-          const items = invoices.map((inv) => {
+          const items = boundedInvoices.map((inv) => {
             const total = toNum(inv.totalAmount);
             const paid = toNum(inv.paidAmount);
             const lateState = computeInvoiceLateState({
@@ -824,6 +828,7 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
               totalLateFee,
             },
             truncated: items.length > 12,
+            totalsTruncated,
             invoices: items.slice(0, 12),
           });
         }
@@ -1332,7 +1337,15 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
         default:
           return { ok: false, error: 'Công cụ không được hỗ trợ.' };
       }
-    } catch {
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          scope: 'ai.tool',
+          toolName: name,
+          errorName: err instanceof Error ? err.name : typeof err,
+          errorCode: (err as { code?: unknown })?.code ?? null,
+        }),
+      );
       return { ok: false, error: 'Không thể tra cứu dữ liệu lúc này.' };
     }
   };

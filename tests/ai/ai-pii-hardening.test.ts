@@ -11,6 +11,17 @@ import {
   mapLandlordAppRecord,
 } from '../../src/modules/ai/assistant.repository.mappers';
 import { AssistantService } from '../../src/modules/ai/assistant.service';
+import { AI_DEGRADED_STATUS } from '../../src/common/constants/ai.constants';
+import { computeInvoiceLateState } from '../../src/common/utils/billing.util';
+import {
+  AiServiceUnavailableError,
+  type AiClient,
+} from '../../src/infrastructure/ai/gemini.client';
+import { MatchExplanationService } from '../../src/modules/ai/match-explanation.service';
+import type { MatchExplanationRepository } from '../../src/modules/ai/match-explanation.repository';
+import type { MatchExplanationProfileRecord } from '../../src/modules/ai/match-explanation.types';
+import { RoomSearchService } from '../../src/modules/ai/room-search.service';
+import type { RoomSearchRepository } from '../../src/modules/ai/room-search.repository';
 import {
   AssistantToolCollector,
   createTenantToolExecutor,
@@ -368,6 +379,344 @@ describe('BE-180 Task 1 — AI PII Hardening', () => {
       assert.equal(appended[0].role, 'user');
       assert.equal(appended[0].content, 'CMND: [ID_REDACTED] và email [EMAIL_REDACTED]');
       assert.equal(receivedTenantQuestion, appended[0].content);
+    });
+  });
+});
+
+function makeInvoiceRow(index: number, overrides: Record<string, unknown> = {}) {
+  return {
+    id: `inv-${index}`,
+    invoiceType: 'MONTHLY',
+    billingMonth: new Date('2026-01-01T00:00:00.000Z'),
+    status: 'ISSUED',
+    baseAmount: 1_000_000,
+    oldDebt: 0,
+    totalAmount: 1_000_000,
+    paidAmount: 0,
+    lateFee: 0,
+    dueAt: new Date('2099-01-01T00:00:00.000Z'),
+    paidAt: null,
+    contract: {
+      room: {
+        roomCode: '101',
+        property: { name: 'Nhà Trọ A' },
+      },
+    },
+    ...overrides,
+  };
+}
+
+function makeRoommateProfile(
+  overrides: Partial<MatchExplanationProfileRecord> = {},
+): MatchExplanationProfileRecord {
+  return {
+    id: '550e8400-e29b-41d4-a716-446655440101',
+    gender: 'MALE',
+    preferredGender: 'MALE',
+    districtKeyword: 'Thủ Đức',
+    maxBudget: 3_500_000,
+    sleepSchedule: 'EARLY',
+    smoking: false,
+    hasPets: false,
+    cookingFrequency: 'OCCASIONALLY',
+    noiseLevel: 'QUIET',
+    university: 'UIT',
+    major: 'SE',
+    hometown: 'Đà Nẵng',
+    status: 'SEARCHING',
+    user: { role: 'TENANT', accountStatus: 'ACTIVE' },
+    ...overrides,
+  };
+}
+
+describe('BE-180 Task 2 — Invoice Cap, Tool Error Logging & Narrow AI Fallback Catches', () => {
+  describe('get_my_invoices cap and live lateFee', () => {
+    test('passes take: 201 and sets totalsTruncated: false for 200 rows', async () => {
+      let capturedArgs: Record<string, unknown> | undefined;
+      const rows = Array.from({ length: 200 }, (_, i) => makeInvoiceRow(i + 1));
+
+      const mockDb = {
+        contract: {
+          findMany: async () => [{ id: 'contract-1' }],
+        },
+        invoice: {
+          findMany: async (args: Record<string, unknown>) => {
+            capturedArgs = args;
+            return rows;
+          },
+        },
+      };
+
+      const executeTool = createTenantToolExecutor({
+        user: { id: 'tenant-1', role: 'TENANT' } as CurrentUser,
+        collector: new AssistantToolCollector(),
+        db: mockDb as any,
+      });
+
+      const result = await executeTool('get_my_invoices', {});
+      assert.equal(result.ok, true);
+      assert.equal(capturedArgs?.take, 201);
+      assert.deepEqual(capturedArgs?.orderBy, [{ billingMonth: 'desc' }, { createdAt: 'desc' }]);
+      assert.equal(result.totalsTruncated, false);
+      assert.equal(result.truncated, true);
+      assert.equal((result.invoices as unknown[]).length, 12);
+      const summary = result.summary as Record<string, number>;
+      assert.equal(summary.totalCount, 200);
+      assert.equal(summary.totalBilled, 200_000_000);
+      assert.equal(summary.totalRemainingDebt, 200_000_000);
+    });
+
+    test('sets totalsTruncated: true for 201 rows, excludes 201st row, and computes live lateFee exactly', async () => {
+      const overdueDueAt = new Date('2025-01-01T00:00:00.000Z');
+      const expectedLateState = computeInvoiceLateState({
+        status: 'ISSUED',
+        dueAt: overdueDueAt,
+        storedLateFee: 0,
+        atDate: new Date(),
+      });
+      assert.ok(expectedLateState.effectiveLateFee > 0, 'Expected overdue invoice to have live lateFee > 0');
+
+      const rows = [
+        makeInvoiceRow(1, {
+          status: 'ISSUED',
+          totalAmount: 2_000_000,
+          paidAmount: 500_000,
+          lateFee: 0,
+          dueAt: overdueDueAt,
+        }),
+        ...Array.from({ length: 199 }, (_, i) => makeInvoiceRow(i + 2)),
+        makeInvoiceRow(201, {
+          status: 'ISSUED',
+          totalAmount: 99_999_000,
+          paidAmount: 1_000_000,
+          lateFee: 0,
+          dueAt: overdueDueAt,
+        }),
+      ];
+
+      const mockDb = {
+        contract: {
+          findMany: async () => [{ id: 'contract-1' }],
+        },
+        invoice: {
+          findMany: async () => rows,
+        },
+      };
+
+      const executeTool = createTenantToolExecutor({
+        user: { id: 'tenant-1', role: 'TENANT' } as CurrentUser,
+        collector: new AssistantToolCollector(),
+        db: mockDb as any,
+      });
+
+      const result = await executeTool('get_my_invoices', {});
+      assert.equal(result.ok, true);
+      assert.equal(result.totalsTruncated, true);
+      assert.equal(result.truncated, true);
+      assert.equal((result.invoices as unknown[]).length, 12);
+
+      const summary = result.summary as Record<string, number>;
+      assert.equal(summary.totalCount, 200);
+      assert.equal(summary.unpaidCount, 200);
+      assert.equal(summary.overdueCount, 1);
+      assert.equal(summary.totalLateFee, expectedLateState.effectiveLateFee);
+      assert.equal(summary.totalPaid, 500_000);
+      assert.equal(summary.totalBilled, 201_000_000 + expectedLateState.effectiveLateFee);
+      assert.equal(summary.totalRemainingDebt, 200_500_000 + expectedLateState.effectiveLateFee);
+
+      const firstInvoice = (result.invoices as Array<Record<string, unknown>>)[0];
+      assert.equal(firstInvoice.lateFee, expectedLateState.effectiveLateFee);
+      assert.equal(firstInvoice.status, expectedLateState.effectiveStatus);
+    });
+  });
+
+  describe('tool executor error logging', () => {
+    test('logs structured JSON with toolName and errorName without leaking args or PII', async () => {
+      const logged: string[] = [];
+      const origError = console.error;
+      console.error = (...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+      };
+
+      try {
+        const dbErr = Object.assign(new Error('DB failure 0912345678 secret@example.com'), {
+          code: 'P2022',
+        });
+        const mockDb = {
+          contract: {
+            findMany: async () => {
+              throw dbErr;
+            },
+          },
+        };
+
+        const executeTool = createTenantToolExecutor({
+          user: { id: 'tenant-1', role: 'TENANT' } as CurrentUser,
+          collector: new AssistantToolCollector(),
+          db: mockDb as any,
+        });
+
+        const result = await executeTool('get_my_invoices', {
+          billingMonth: '2026-01',
+          secretPhone: '0987654321',
+          secretEmail: 'private@example.com',
+        } as Record<string, unknown>);
+
+        assert.deepEqual(result, { ok: false, error: 'Không thể tra cứu dữ liệu lúc này.' });
+        assert.equal(logged.length, 1);
+        const parsed = JSON.parse(logged[0]) as Record<string, unknown>;
+        assert.equal(parsed.scope, 'ai.tool');
+        assert.equal(parsed.toolName, 'get_my_invoices');
+        assert.equal(parsed.errorName, 'Error');
+        assert.equal(parsed.errorCode, 'P2022');
+        assert.equal(logged[0].includes('0987654321'), false);
+        assert.equal(logged[0].includes('private@example.com'), false);
+        assert.equal(logged[0].includes('0912345678'), false);
+        assert.equal(logged[0].includes('secret@example.com'), false);
+      } finally {
+        console.error = origError;
+      }
+    });
+  });
+
+  describe('MatchExplanationService & RoomSearchService narrow catch', () => {
+    test('MatchExplanationService falls back on AiServiceUnavailableError and rethrows TypeError', async () => {
+      const myProfile = makeRoommateProfile();
+      const candidateProfile = makeRoommateProfile({
+        id: '550e8400-e29b-41d4-a716-446655440102',
+      });
+      const mockRepo: MatchExplanationRepository = {
+        async findProfileByUserId() {
+          return myProfile;
+        },
+        async findProfileById() {
+          return candidateProfile;
+        },
+        async hasContactUnlockRelation() {
+          return false;
+        },
+      };
+
+      const warns: string[] = [];
+      const errors: string[] = [];
+      const origWarn = console.warn;
+      const origError = console.error;
+      console.warn = (...args: unknown[]) => warns.push(args.map(String).join(' '));
+      console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));
+
+      try {
+        const unavailableAi: AiClient = {
+          async generateText() {
+            return '';
+          },
+          async generateJson() {
+            throw new AiServiceUnavailableError('RATE_LIMITED', '429', 429);
+          },
+        };
+        const degradedService = new MatchExplanationService({
+          aiClient: unavailableAi,
+          repository: mockRepo,
+        });
+        const res = await degradedService.explain('u-1', {
+          candidateProfileId: candidateProfile.id,
+        });
+        assert.equal(res.aiStatus, AI_DEGRADED_STATUS);
+        assert.equal(res.fallbackUsed, true);
+        assert.equal(warns.length, 1);
+        const warnJson = JSON.parse(warns[0]) as Record<string, unknown>;
+        assert.equal(warnJson.errorName, 'AiServiceUnavailableError');
+        assert.equal(warnJson.reason, 'RATE_LIMITED');
+
+        const bugAi: AiClient = {
+          async generateText() {
+            return '';
+          },
+          async generateJson() {
+            throw new TypeError('Cannot read properties of undefined');
+          },
+        };
+        const bugService = new MatchExplanationService({
+          aiClient: bugAi,
+          repository: mockRepo,
+        });
+        await assert.rejects(
+          () => bugService.explain('u-1', { candidateProfileId: candidateProfile.id }),
+          TypeError,
+        );
+        assert.equal(errors.length, 1);
+        const errJson = JSON.parse(errors[0]) as Record<string, unknown>;
+        assert.equal(errJson.errorName, 'TypeError');
+      } finally {
+        console.warn = origWarn;
+        console.error = origError;
+      }
+    });
+
+    test('RoomSearchService falls back on AiServiceUnavailableError and rethrows TypeError', async () => {
+      const mockRepo: RoomSearchRepository = {
+        async findAllAmenities() {
+          return [];
+        },
+        async searchPublicRooms() {
+          return { records: [], totalItems: 0 };
+        },
+      };
+
+      const warns: string[] = [];
+      const errors: string[] = [];
+      const origWarn = console.warn;
+      const origError = console.error;
+      console.warn = (...args: unknown[]) => warns.push(args.map(String).join(' '));
+      console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));
+
+      try {
+        const unavailableAi: AiClient = {
+          async generateText() {
+            return '';
+          },
+          async generateJson() {
+            throw new AiServiceUnavailableError('TIMEOUT', 'timeout');
+          },
+        };
+        const degradedService = new RoomSearchService({
+          aiClient: unavailableAi,
+          repository: mockRepo,
+        });
+        const res = await degradedService.search({
+          query: 'Tìm phòng Thủ Đức dưới 3tr',
+          page: 1,
+          pageSize: 10,
+        });
+        assert.equal(res.aiStatus, AI_DEGRADED_STATUS);
+        assert.equal(res.fallbackUsed, true);
+        assert.equal(warns.length, 1);
+        const warnJson = JSON.parse(warns[0]) as Record<string, unknown>;
+        assert.equal(warnJson.errorName, 'AiServiceUnavailableError');
+        assert.equal(warnJson.reason, 'TIMEOUT');
+
+        const bugAi: AiClient = {
+          async generateText() {
+            return '';
+          },
+          async generateJson() {
+            throw new TypeError('Unexpected undefined access');
+          },
+        };
+        const bugService = new RoomSearchService({
+          aiClient: bugAi,
+          repository: mockRepo,
+        });
+        await assert.rejects(
+          () => bugService.search({ query: 'Tìm phòng Thủ Đức', page: 1, pageSize: 10 }),
+          TypeError,
+        );
+        assert.equal(errors.length, 1);
+        const errJson = JSON.parse(errors[0]) as Record<string, unknown>;
+        assert.equal(errJson.errorName, 'TypeError');
+      } finally {
+        console.warn = origWarn;
+        console.error = origError;
+      }
     });
   });
 });

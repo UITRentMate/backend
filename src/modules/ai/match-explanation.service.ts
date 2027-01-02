@@ -8,7 +8,7 @@ import {
   type SleepSchedule,
 } from '../../common/constants/roommate.constants';
 import { ApiError } from '../../common/errors/api-error';
-import type { AiClient } from '../../infrastructure/ai/gemini.client';
+import { AiServiceUnavailableError, type AiClient } from '../../infrastructure/ai/gemini.client';
 import {
   calculateRoommateCompatibility,
   passesTwoWayHardFilter,
@@ -256,7 +256,24 @@ export class MatchExplanationService {
       if (sanitized !== null) {
         return { narrative: sanitized, aiStatus: 'OK', fallbackUsed: false };
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof AiServiceUnavailableError) {
+        console.warn(
+          JSON.stringify({
+            scope: 'ai.match_explanation',
+            errorName: err.name,
+            reason: err.reason,
+          }),
+        );
+      } else {
+        console.error(
+          JSON.stringify({
+            scope: 'ai.match_explanation',
+            errorName: err instanceof Error ? err.name : typeof err,
+          }),
+        );
+        throw err;
+      }
       // UC-35 & BR-20: Fallback an toàn sang bản tóm tắt deterministic khi Gemini lỗi/timeout/429
     }
 
