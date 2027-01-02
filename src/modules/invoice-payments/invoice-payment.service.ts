@@ -15,7 +15,12 @@ import {
   isOverdueByVietnamDay,
 } from '../../common/utils/billing.util';
 import { createNotificationsBatch } from '../../common/utils/notification.util';
-import { withHoldTransaction, type HoldActor } from '../contracts/contract.repository';
+import {
+  lockHoldContract,
+  lockHoldRoom,
+  withHoldTransaction,
+  type HoldActor,
+} from '../contracts/contract.repository';
 import { mediaService } from '../media/media.service';
 import type { UploadResult } from '../media/media.types';
 import { mapToDebtSummary, mapToFlatPaymentProof, mapToPaymentProof } from './invoice-payment.mapper';
@@ -157,9 +162,32 @@ export async function confirmPaymentProof(
     const preProof = await findProofForLandlordReview(proofId, landlordId, tx);
     if (!preProof) throw proofNotFound();
 
-    await lockInvoiceRow(tx, preProof.invoiceId);
+    if (preProof.invoice.invoiceType === INVOICE_TYPE.LIQUIDATION) {
+      await lockHoldRoom(tx, preProof.invoice.contract.roomId);
+      await lockHoldContract(tx, preProof.invoice.contractId);
+      await lockInvoiceRow(tx, preProof.invoiceId);
+    } else {
+      await lockInvoiceRow(tx, preProof.invoiceId);
+    }
     const proof = await findProofForLandlordReview(proofId, landlordId, tx);
     if (!proof) throw proofNotFound();
+    if (proof.invoice.contractId !== preProof.invoice.contractId) {
+      throw new ApiError(
+        409,
+        'PAYMENT_PROOF_CONFLICT',
+        'Chứng từ thanh toán vừa thay đổi liên kết hợp đồng, vui lòng thử lại',
+      );
+    }
+    if (
+      proof.invoice.invoiceType === INVOICE_TYPE.LIQUIDATION &&
+      preProof.invoice.invoiceType !== INVOICE_TYPE.LIQUIDATION
+    ) {
+      throw new ApiError(
+        409,
+        'PAYMENT_PROOF_CONFLICT',
+        'Loại hóa đơn của chứng từ thanh toán vừa thay đổi, vui lòng thử lại',
+      );
+    }
     if (proof.status !== PAYMENT_PROOF_STATUS.PENDING) {
       throw new ApiError(409, 'INVALID_PAYMENT_PROOF_STATUS', 'Chứng từ thanh toán này đã được xử lý');
     }

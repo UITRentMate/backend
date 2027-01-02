@@ -18,6 +18,8 @@ import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import {
+  lockHoldContract,
+  lockHoldRoom,
   resolveTenancyContractChain,
   resolveTenancyStartedAt,
 } from '../contracts/contract.repository';
@@ -364,6 +366,8 @@ function assertContractActiveAndInvoiceEditable(
 
 export interface InvoiceServiceDeps {
   runInTransaction: typeof runInInvoiceTransaction;
+  lockHoldRoom?: typeof lockHoldRoom;
+  lockHoldContract?: typeof lockHoldContract;
   lockContractRow: typeof lockContractRow;
   lockInvoiceRow: typeof lockInvoiceRow;
   findContractForMeterReading: typeof findContractForMeterReading;
@@ -399,6 +403,8 @@ export interface InvoiceServiceDeps {
 
 const defaultDeps: InvoiceServiceDeps = {
   runInTransaction: runInInvoiceTransaction,
+  lockHoldRoom,
+  lockHoldContract,
   lockContractRow,
   lockInvoiceRow,
   findContractForMeterReading,
@@ -1279,12 +1285,27 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
     invoiceId: string,
     input: CancelInvoiceInput,
   ): Promise<InvoiceDetailDto> {
+    const preRead = await deps.findInvoiceForLifecycle(invoiceId);
+    if (!preRead || preRead.contract.room.property.landlordId !== actor.id) {
+      throw invoiceNotFound();
+    }
+
     return deps.runInTransaction(async (tx) => {
+      await (deps.lockHoldRoom ?? lockHoldRoom)(tx, preRead.contract.room.id);
+      await (deps.lockHoldContract ?? lockHoldContract)(tx, preRead.contractId);
       await deps.lockInvoiceRow(tx, invoiceId);
 
       const existing = await deps.findInvoiceForLifecycle(invoiceId, tx);
       if (!existing || existing.contract.room.property.landlordId !== actor.id) {
         throw invoiceNotFound();
+      }
+
+      if (existing.contractId !== preRead.contractId) {
+        throw new ApiError(
+          409,
+          'INVOICE_CONFLICT',
+          'Hóa đơn vừa thay đổi liên kết hợp đồng, vui lòng thử lại',
+        );
       }
 
       assertNotLiquidationInvoice(existing.invoiceType);
