@@ -1615,7 +1615,7 @@ async function seedRoommatesAndChat(dates: SeedDates): Promise<void> {
 async function seedNotificationsAndAuditLogs(dates: SeedDates): Promise<void> {
   const notifications = [
     {
-      id: SEED_IDS.notifications.n1AdminKyc,
+      id: SEED_IDS.notifications.n1AdminComplaint,
       recipientId: SEED_IDS.users.admin,
       title: 'Có khiếu nại mới chờ tiếp nhận',
       eventType: NOTIFICATION_EVENT_TYPE.COMPLAINT_SUBMITTED,

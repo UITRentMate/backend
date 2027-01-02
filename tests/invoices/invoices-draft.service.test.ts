@@ -532,7 +532,8 @@ test('Phase 1 review fixes: TENANT room history scoped theo activeContractId và
     previousValue: 100,
     currentValue: 140,
     unitPrice: 3500,
-    photoUrl: 'https://res.cloudinary.com/demo/old.png',
+    hasPhoto: true,
+    photoRef: null,
     recordedById: landlordId,
   });
 

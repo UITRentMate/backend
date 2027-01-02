@@ -71,9 +71,12 @@ export class LandlordVerificationController {
     next: NextFunction,
   ): Promise<void> {
     try {
+      const adminId = requireCurrentUserId(res);
       const applicationId = validateApplicationId(req.params.applicationId);
-      const result =
-        await LandlordVerificationService.getAdminLandlordVerificationDetail(applicationId);
+      const result = await LandlordVerificationService.getAdminLandlordVerificationDetail(
+        applicationId,
+        adminId,
+      );
       res.status(200).json(result);
     } catch (error) {
       next(error);

@@ -10,7 +10,7 @@ import {
 } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
-import { recordAuditLog } from '../../common/utils/audit-log.util';
+import { recordAuditLog, toAuditAssetSummary } from '../../common/utils/audit-log.util';
 import {
   calculateOverdueDays,
   calculateProratedRent,
@@ -830,6 +830,7 @@ export async function uploadLiquidationRefundProof(landlordId: string, liquidati
           status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
         },
       });
+      const refundSummary = toAuditAssetSummary(uploaded.assetRef);
       await recordAuditLog(tx, {
         actorId: landlordId,
         entityType: AUDIT_ENTITY_TYPE.LIQUIDATION,
@@ -837,7 +838,8 @@ export async function uploadLiquidationRefundProof(landlordId: string, liquidati
         action: 'LIQUIDATION_REFUND_PROOF_UPLOADED',
         newData: {
           status: LIQUIDATION_STATUS.AWAITING_REFUND_CONFIRMATION,
-          refundProofUrl: uploaded.assetRef,
+          hasRefundProof: refundSummary.present,
+          refundProofRef: refundSummary.ref,
         },
       });
       await createNotificationsBatch(tx, [{

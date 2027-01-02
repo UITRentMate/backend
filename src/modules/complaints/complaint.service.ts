@@ -17,6 +17,7 @@ import {
 } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import type { CurrentUser } from '../../common/middleware/require-role';
+import { toAuditAssetSummary } from '../../common/utils/audit-log.util';
 import type { CreateNotificationInput } from '../../common/utils/notification.util';
 import { mapComplaintDetail, mapComplaintListItem } from './complaint.mapper';
 import { ComplaintRepository } from './complaint.repository';
@@ -648,6 +649,8 @@ export class ComplaintService {
           ...(input.evidenceNote !== undefined ? { evidenceNote: input.evidenceNote } : {}),
         });
 
+        const oldExtraEvidenceSummary = toAuditAssetSummary(complaint.extraEvidenceUrl);
+        const newEvidenceSummary = toAuditAssetSummary(uploaded?.secureUrl ?? null);
         await ComplaintRepository.recordComplaintAudit(tx, {
           actorId,
           entityType: AUDIT_ENTITY_TYPE.COMPLAINT,
@@ -655,13 +658,15 @@ export class ComplaintService {
           action: COMPLAINT_EVIDENCE_SUBMITTED_AUDIT_ACTION,
           oldData: {
             status: complaint.status,
-            extraEvidenceUrl: complaint.extraEvidenceUrl,
+            hasExtraEvidence: oldExtraEvidenceSummary.present,
+            extraEvidenceRef: oldExtraEvidenceSummary.ref,
             evidenceNote: complaint.evidenceNote,
           },
           newData: {
             status: nextStatus,
             submittedById: actorId,
-            evidenceUrl: uploaded?.secureUrl ?? null,
+            hasEvidence: newEvidenceSummary.present,
+            evidenceRef: newEvidenceSummary.ref,
             evidenceNote: input.evidenceNote ?? null,
           },
         });

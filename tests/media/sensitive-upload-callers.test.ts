@@ -133,6 +133,9 @@ describe('Task 2: Sensitive upload callers use kyc/sensitive presets and assetRe
     stub(prisma, '$transaction', async (fn: (tx: any) => Promise<any>) => {
       const tx = {
         $queryRaw: async () => [{ id: USER_ID, role: 'TENANT', account_status: 'ACTIVE' }],
+        user: {
+          findMany: async () => [],
+        },
         landlordApplication: {
           findFirst: async () => null,
           create: async ({ data }: { data: Record<string, unknown> }) => {

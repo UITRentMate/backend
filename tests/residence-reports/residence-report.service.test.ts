@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, test } from 'node:test';
+import { Prisma } from '@prisma/client';
 import ExcelJS from 'exceljs';
+import { prisma } from '../../src/infrastructure/database/prisma';
 import { CONTRACT_STATUS, NOTIFICATION_EVENT_TYPE } from '../../src/common/constants/phase3-status';
 import { ApiError } from '../../src/common/errors/api-error';
 import type { CurrentUser } from '../../src/common/middleware/require-role';
@@ -179,6 +181,7 @@ describe('Residence Report Service & Architecture Guard', () => {
 
     stubRepo('findOwnedProperty', async () => ownedProperty);
     stubRepo('findActiveContractsWithResidents', async () => contracts);
+    stubRepo('recordViewAuditLog', async () => {});
 
     const report = await ResidenceReportService.getResidenceReport(
       PROPERTY_ID,
@@ -285,6 +288,7 @@ describe('Residence Report Service & Architecture Guard', () => {
       assert.equal(tx, fakeTx);
       capturedAudit = params;
     });
+    stubRepo('recordViewAuditLog', async () => {});
 
     const report = await ResidenceReportService.getResidenceReport(
       PROPERTY_ID,
@@ -379,6 +383,7 @@ describe('Residence Report Service & Architecture Guard', () => {
         ],
       },
     ]);
+    stubRepo('recordViewAuditLog', async () => {});
 
     const onlyMissing = await ResidenceReportService.getResidenceReport(
       PROPERTY_ID,
@@ -521,5 +526,119 @@ describe('Residence Report Service & Architecture Guard', () => {
     assert.equal(txCalls, 1);
     assert.equal(notifCalls, 1);
     assert.equal(auditCalls, 1);
+  });
+
+  test('getResidenceReport ghi AuditLog RESIDENCE_REPORT_VIEWED mỗi lần gọi (không dedupe) và không chứa PII', async () => {
+    const holder = makeUser({ id: USER_1_ID, idCardNumber: '079201012345' });
+    const coRes = makeUser({ id: USER_2_ID, idCardNumber: null });
+
+    stubRepo('findOwnedProperty', async () => ownedProperty);
+    stubRepo('findActiveContractsWithResidents', async () => [
+      {
+        id: 'c-1',
+        status: CONTRACT_STATUS.ACTIVE,
+        startDate: new Date('2026-11-20T00:00:00.000Z'),
+        activatedAt: null,
+        room: { id: ROOM_101_ID, roomCode: 'P.101' },
+        tenant: holder,
+        contractResidents: [
+          { userId: USER_2_ID, joinedAt: new Date('2026-11-21T00:00:00.000Z'), user: coRes },
+        ],
+      },
+    ]);
+
+    const auditCreateCalls: Array<{ data: Record<string, unknown> }> = [];
+    const originalCreate = prisma.auditLog.create;
+    prisma.auditLog.create = (async (args: { data: Record<string, unknown> }) => {
+      auditCreateCalls.push(args);
+      return args as unknown;
+    }) as unknown as typeof prisma.auditLog.create;
+    undoList.push(() => {
+      prisma.auditLog.create = originalCreate;
+    });
+
+    const query = {
+      roomIds: [ROOM_101_ID],
+      residentUserIds: undefined,
+      newResidentsWithinDays: 30,
+      onlyMissingData: false,
+    };
+    const now = new Date('2026-12-03T10:00:00.000Z');
+
+    await ResidenceReportService.getResidenceReport(PROPERTY_ID, query, currentLandlord, now);
+    await ResidenceReportService.getResidenceReport(PROPERTY_ID, query, currentLandlord, now);
+
+    assert.equal(auditCreateCalls.length, 2);
+    const forbiddenPiiKeys = [
+      'idCardNumber',
+      'idCardIssuedDate',
+      'idCardIssuedPlace',
+      'dateOfBirth',
+      'phone',
+      'fullName',
+      'address',
+    ];
+    for (const call of auditCreateCalls) {
+      assert.equal(call.data.actorId, LANDLORD_ID);
+      assert.equal(call.data.entityType, 'PROPERTY');
+      assert.equal(call.data.entityId, PROPERTY_ID);
+      assert.equal(call.data.action, 'RESIDENCE_REPORT_VIEWED');
+      assert.equal(call.data.oldData, Prisma.JsonNull);
+      assert.deepEqual(call.data.newData, {
+        propertyId: PROPERTY_ID,
+        rowCount: 2,
+        missingCount: 1,
+        filters: {
+          roomIds: [ROOM_101_ID],
+          residentUserIds: null,
+          newResidentsWithinDays: 30,
+        },
+      });
+      const serialized = JSON.stringify(call.data.newData);
+      for (const piiKey of forbiddenPiiKeys) {
+        assert.equal(
+          serialized.includes(`"${piiKey}"`),
+          false,
+          `AuditLog newData must not include PII key ${piiKey}`,
+        );
+      }
+      assert.equal(serialized.includes('079201012345'), false);
+    }
+  });
+
+  test('getResidenceReport rejects fail-closed when audit log persistence (recordViewAuditLog -> prisma.auditLog.create) fails', async () => {
+    const holder = makeUser({ id: USER_1_ID });
+    stubRepo('findOwnedProperty', async () => ownedProperty);
+    stubRepo('findActiveContractsWithResidents', async () => [
+      {
+        id: 'c-1',
+        status: CONTRACT_STATUS.ACTIVE,
+        startDate: new Date('2026-11-01T00:00:00.000Z'),
+        activatedAt: null,
+        room: { id: ROOM_101_ID, roomCode: 'P.101' },
+        tenant: holder,
+        contractResidents: [],
+      },
+    ]);
+
+    const auditError = new Error('AUDIT_DB_UNAVAILABLE');
+    const originalCreate = prisma.auditLog.create;
+    prisma.auditLog.create = (async () => {
+      throw auditError;
+    }) as unknown as typeof prisma.auditLog.create;
+    undoList.push(() => {
+      prisma.auditLog.create = originalCreate;
+    });
+
+    await assert.rejects(
+      () =>
+        ResidenceReportService.getResidenceReport(
+          PROPERTY_ID,
+          { onlyMissingData: false },
+          currentLandlord,
+          new Date('2026-12-03T10:00:00.000Z'),
+        ),
+      (err: unknown) => err === auditError,
+    );
   });
 });

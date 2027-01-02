@@ -5,7 +5,7 @@ import {
   CONTRACT_STATUS, DEPOSIT_RECEIPT_STATUS, NOTIFICATION_EVENT_TYPE, PHASE3_TIME_LIMITS_MS,
 } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
-import { recordAuditLog } from '../../common/utils/audit-log.util';
+import { recordAuditLog, toAuditAssetSummary } from '../../common/utils/audit-log.util';
 import { createNotification } from '../../common/utils/notification.util';
 import { expireHoldForContract } from '../contracts/contract.service';
 import { mediaService, resolveAssetUrl } from '../media/media.service';
@@ -149,6 +149,7 @@ export function reviewDepositReceipt(landlordId: string, receiptId: string, revi
       await updateDepositContract(tx, current.contractId, { status: contractStatus, depositDeadlineAt });
     }
 
+    const proofSummary = toAuditAssetSummary(receipt.proofUrl);
     await recordAuditLog(tx, {
       actorId: landlordId,
       entityType: 'DEPOSIT_RECEIPT',
@@ -156,7 +157,8 @@ export function reviewDepositReceipt(landlordId: string, receiptId: string, revi
       action: eventType,
       oldData: { status: current.status, contractStatus: current.contract.status, depositDeadlineAt: oldDeadline?.toISOString() ?? null },
       newData: {
-        contractId: current.contractId, amount: receipt.amount.toFixed(2), proofUrl: receipt.proofUrl,
+        contractId: current.contractId, amount: receipt.amount.toFixed(2),
+        hasProof: proofSummary.present, proofRef: proofSummary.ref,
         oldStatus: current.status, newStatus: receipt.status, contractStatus,
         depositDeadlineAt: depositDeadlineAt?.toISOString() ?? null, rejectionReason: receipt.rejectionReason,
       },

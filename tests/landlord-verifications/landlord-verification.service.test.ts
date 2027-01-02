@@ -53,6 +53,7 @@ test('submitLandlordVerification maps matching P2002 targets to 409 VERIFICATION
   const originalHasPending = LandlordVerificationRepository.hasPendingApplication;
   const originalLockApplicant = LandlordVerificationRepository.lockApplicantForUpdate;
   const originalCreateApp = LandlordVerificationRepository.createApplicationInTx;
+  const originalFindActiveAdminIds = (LandlordVerificationRepository as any).findActiveAdminIdsInTx;
   const originalTransaction = prisma.$transaction.bind(prisma);
   const originalUploadStream = mediaService.uploadStream.bind(mediaService);
   const originalDeleteResource = mediaService.deleteResource.bind(mediaService);
@@ -160,6 +161,7 @@ test('submitLandlordVerification maps matching P2002 targets to 409 VERIFICATION
     LandlordVerificationRepository.hasPendingApplication = originalHasPending;
     LandlordVerificationRepository.lockApplicantForUpdate = originalLockApplicant;
     LandlordVerificationRepository.createApplicationInTx = originalCreateApp;
+    (LandlordVerificationRepository as any).findActiveAdminIdsInTx = originalFindActiveAdminIds;
     (prisma as unknown as { $transaction: typeof prisma.$transaction }).$transaction =
       originalTransaction;
     mediaService.uploadStream = originalUploadStream;
@@ -172,6 +174,7 @@ test('concurrent submit barrier guarantees both requests upload 3 assets (6 tota
   const originalHasPending = LandlordVerificationRepository.hasPendingApplication;
   const originalLockApplicant = LandlordVerificationRepository.lockApplicantForUpdate;
   const originalCreateApp = LandlordVerificationRepository.createApplicationInTx;
+  const originalFindActiveAdminIds = (LandlordVerificationRepository as any).findActiveAdminIdsInTx;
   const originalTransaction = prisma.$transaction.bind(prisma);
   const originalUploadStream = mediaService.uploadStream.bind(mediaService);
   const originalDeleteResource = mediaService.deleteResource.bind(mediaService);
@@ -209,6 +212,7 @@ test('concurrent submit barrier guarantees both requests upload 3 assets (6 tota
     persistedPending = true;
     return makeApplicationRecord(userId);
   };
+  (LandlordVerificationRepository as any).findActiveAdminIdsInTx = async () => [];
   let txQueue = Promise.resolve();
   (prisma as unknown as { $transaction: typeof prisma.$transaction }).$transaction = (async (
     fn: (tx: unknown) => Promise<unknown>,
@@ -273,6 +277,7 @@ test('concurrent submit barrier guarantees both requests upload 3 assets (6 tota
     LandlordVerificationRepository.hasPendingApplication = originalHasPending;
     LandlordVerificationRepository.lockApplicantForUpdate = originalLockApplicant;
     LandlordVerificationRepository.createApplicationInTx = originalCreateApp;
+    (LandlordVerificationRepository as any).findActiveAdminIdsInTx = originalFindActiveAdminIds;
     (prisma as unknown as { $transaction: typeof prisma.$transaction }).$transaction =
       originalTransaction;
     mediaService.uploadStream = originalUploadStream;

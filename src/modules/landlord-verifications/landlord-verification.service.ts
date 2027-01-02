@@ -8,11 +8,16 @@ import {
   buildLandlordVerificationPublicId,
   type LandlordVerificationDocType,
 } from '../../common/utils/cloudinary.util';
-import { createNotification } from '../../common/utils/notification.util';
+import {
+  createNotification,
+  createNotificationsBatch,
+} from '../../common/utils/notification.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import { mediaService } from '../media/media.service';
 import {
+  countVerificationDocuments,
   toAdminLandlordVerificationDTO,
+  toAdminLandlordVerificationListItemDTO,
   toLandlordVerificationDTO,
 } from './landlord-verification.mapper';
 import { LandlordVerificationRepository } from './landlord-verification.repository';
@@ -194,12 +199,30 @@ export class LandlordVerificationService {
           );
         }
 
-        return LandlordVerificationRepository.createApplicationInTx(tx, {
+        const createdApp = await LandlordVerificationRepository.createApplicationInTx(tx, {
           userId,
           cccdFrontUrl: uploadedUrls.cccdFront!,
           cccdBackUrl: uploadedUrls.cccdBack!,
           ownershipProofUrl: uploadedUrls.ownershipProof!,
         });
+
+        const adminIds = await LandlordVerificationRepository.findActiveAdminIdsInTx(tx);
+        if (adminIds.length > 0) {
+          await createNotificationsBatch(
+            tx,
+            adminIds.map((recipientId) => ({
+              recipientId,
+              title: 'Hồ sơ xác minh chủ trọ mới chờ duyệt',
+              eventType: NOTIFICATION_EVENT_TYPE.LANDLORD_VERIFICATION_SUBMITTED,
+              payload: {
+                content: 'Có hồ sơ xác minh chủ trọ mới cần thẩm định.',
+                actionUrl: `/admin/landlord-kyc/${createdApp.id}`,
+              },
+            })),
+          );
+        }
+
+        return createdApp;
       });
 
       return toLandlordVerificationDTO(created);
@@ -238,7 +261,7 @@ export class LandlordVerificationService {
   ): Promise<AdminLandlordVerificationListDTO> {
     const { items, total } = await LandlordVerificationRepository.findAdminApplications(query);
     return {
-      items: items.map(toAdminLandlordVerificationDTO),
+      items: items.map(toAdminLandlordVerificationListItemDTO),
       pagination: {
         page: query.page,
         limit: query.limit,
@@ -250,14 +273,31 @@ export class LandlordVerificationService {
 
   /**
    * Admin xem chi tiết một hồ sơ xác minh Chủ trọ (LAND-05).
+   * Ghi audit log fail-closed trước khi trả về URL tài liệu KYC nhạy cảm.
    */
   public static async getAdminLandlordVerificationDetail(
     applicationId: string,
+    adminId: string,
   ): Promise<AdminLandlordVerificationDTO> {
     const record = await LandlordVerificationRepository.findAdminApplicationById(applicationId);
     if (!record) {
       throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy hồ sơ xác minh Chủ trọ');
     }
+
+    await recordAuditLog(prisma, {
+      actorId: adminId,
+      entityType: 'LandlordApplication',
+      entityId: record.id,
+      action: 'LANDLORD_VERIFICATION_VIEWED',
+      oldData: null,
+      newData: {
+        applicationId: record.id,
+        applicantUserId: record.userId,
+        status: record.status,
+        documentCount: countVerificationDocuments(record),
+      },
+    });
+
     return toAdminLandlordVerificationDTO(record);
   }
 

@@ -463,16 +463,20 @@ describe('BE-176 Task 3: Renewal meter chain, final-month billing, liquidation &
     const origFindProperty = ResidenceReportRepository.findOwnedProperty;
     const origFindContracts = ResidenceReportRepository.findActiveContractsWithResidents;
     const origResolve = (ResidenceReportRepository as { resolveTenancyStartedAt?: unknown }).resolveTenancyStartedAt;
+    const origRecordViewAuditLog = ResidenceReportRepository.recordViewAuditLog;
 
     undoList.push(() => {
       ResidenceReportRepository.findOwnedProperty = origFindProperty;
       ResidenceReportRepository.findActiveContractsWithResidents = origFindContracts;
+      ResidenceReportRepository.recordViewAuditLog = origRecordViewAuditLog;
       if (origResolve !== undefined) {
         (ResidenceReportRepository as { resolveTenancyStartedAt?: unknown }).resolveTenancyStartedAt = origResolve;
       } else {
         delete (ResidenceReportRepository as { resolveTenancyStartedAt?: unknown }).resolveTenancyStartedAt;
       }
     });
+
+    ResidenceReportRepository.recordViewAuditLog = async () => {};
 
     ResidenceReportRepository.findOwnedProperty = async () => ({
       id: PROPERTY_ID,

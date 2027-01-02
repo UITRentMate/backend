@@ -84,8 +84,17 @@ export interface AdminLandlordVerificationDTO extends LandlordVerificationDTO {
   reviewer: LandlordVerificationReviewerDTO | null;
 }
 
+export interface AdminLandlordVerificationListItemDTO
+  extends Omit<
+    AdminLandlordVerificationDTO,
+    'cccdFrontUrl' | 'cccdBackUrl' | 'ownershipProofUrl'
+  > {
+  documentCount: number;
+  hasDocuments: boolean;
+}
+
 export interface AdminLandlordVerificationListDTO {
-  items: AdminLandlordVerificationDTO[];
+  items: AdminLandlordVerificationListItemDTO[];
   pagination: {
     page: number;
     limit: number;
