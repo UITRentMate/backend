@@ -405,12 +405,12 @@ describe('Residence Report Service & Architecture Guard', () => {
       {
         id: 'c-1',
         status: CONTRACT_STATUS.ACTIVE,
-        startDate: new Date('2026-11-20T00:00:00.000Z'),
+        startDate: new Date('2026-11-01T00:00:00.000Z'),
         activatedAt: null,
         room: { id: ROOM_101_ID, roomCode: 'P.101' },
         tenant: holder,
         contractResidents: [
-          { userId: USER_2_ID, joinedAt: new Date('2026-11-21T00:00:00.000Z'), user: coRes },
+          { userId: USER_2_ID, joinedAt: new Date('2026-11-02T00:00:00.000Z'), user: coRes },
         ],
       },
     ]);
@@ -606,7 +606,7 @@ describe('Residence Report Service & Architecture Guard', () => {
     }
   });
 
-  test('getResidenceReport fail-closed khi recordViewAuditLog ném lỗi (không trả dữ liệu CT01)', async () => {
+  test('getResidenceReport rejects fail-closed when audit log persistence (recordViewAuditLog -> prisma.auditLog.create) fails', async () => {
     const holder = makeUser({ id: USER_1_ID });
     stubRepo('findOwnedProperty', async () => ownedProperty);
     stubRepo('findActiveContractsWithResidents', async () => [

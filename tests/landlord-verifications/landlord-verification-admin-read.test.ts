@@ -340,6 +340,8 @@ describe('Admin Landlord Verification Validation & Service — Unit Tests', () =
     assert.equal(serializedAudit.includes('http'), false);
     assert.equal(serializedAudit.includes('email'), false);
     assert.equal(serializedAudit.includes('phone'), false);
+    assert.equal(serializedAudit.includes(sampleRejectedRecord.user.email), false);
+    assert.equal(serializedAudit.includes(sampleRejectedRecord.user.phone), false);
 
     // Fail-closed: auditLog.create DB error rejects without returning URLs
     stub(prisma.auditLog, 'create', async () => {

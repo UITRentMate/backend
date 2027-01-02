@@ -20,8 +20,41 @@ function extractCallBlocks(source: string, calleePattern: RegExp): string[] {
 
     let depth = 0;
     let endIndex = -1;
-    for (let i = openParen; i < source.length; i++) {
+    let i = openParen;
+    while (i < source.length) {
       const ch = source[i];
+      const next = source[i + 1];
+
+      if (ch === '/' && next === '/') {
+        i += 2;
+        while (i < source.length && source[i] !== '\n') i++;
+        continue;
+      }
+
+      if (ch === '/' && next === '*') {
+        i += 2;
+        while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i++;
+        i += 2;
+        continue;
+      }
+
+      if (ch === "'" || ch === '"' || ch === '`') {
+        const quote = ch;
+        i++;
+        while (i < source.length) {
+          if (source[i] === '\\') {
+            i += 2;
+            continue;
+          }
+          if (source[i] === quote) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+
       if (ch === '(') depth++;
       else if (ch === ')') {
         depth--;
@@ -30,6 +63,7 @@ function extractCallBlocks(source: string, calleePattern: RegExp): string[] {
           break;
         }
       }
+      i++;
     }
 
     if (endIndex !== -1) {
@@ -100,6 +134,26 @@ describe('toAuditAssetSummary', () => {
       present: true,
       ref: null,
     });
+  });
+});
+
+describe('extractCallBlocks', () => {
+  test('ignores unbalanced parens inside strings, template literals, and comments', () => {
+    const sample = [
+      'recordAuditLog({',
+      "  note1: 'unbalanced ) and escaped \\') still in string',",
+      '  note2: "double ) and escaped \\") still in string",',
+      '  note3: `template ) and escaped \\`) still in template`,',
+      '  // line comment with unbalanced )',
+      '  /* block comment with unbalanced ) */',
+      '  proofUrl: "https://example.com/after-paren",',
+      '});',
+    ].join('\n');
+
+    const blocks = extractCallBlocks(sample, /recordAuditLog\s*\(/);
+    assert.equal(blocks.length, 1);
+    assert.ok(blocks[0].includes('proofUrl:'), 'Expected block to include fields after unbalanced )');
+    assert.ok(blocks[0].endsWith('})'));
   });
 });
 
