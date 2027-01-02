@@ -32,12 +32,14 @@ import type { CurrentUser } from '../../src/common/middleware/require-role';
 
 describe('BE-180 Task 1 — AI PII Hardening', () => {
   describe('sanitizePiiText', () => {
-    test('redacts contiguous, space-separated, dash-separated, and mixed 12-digit CCCD numbers', () => {
+    test('redacts contiguous, space-separated, dash-separated, 4-4-4, and mixed 12-digit CCCD numbers', () => {
       const cases = [
         '079099123456',
         '079 099 123 456',
         '079-099-123-456',
         '079 099 123456',
+        '0790 9912 3456',
+        '0790-9912-3456',
       ];
       for (const cccd of cases) {
         const result = sanitizePiiText(`Số CCCD là ${cccd}.`);
@@ -63,6 +65,32 @@ describe('BE-180 Task 1 — AI PII Hardening', () => {
       for (const [input, expected] of cases) {
         assert.equal(sanitizePiiText(input), expected, `Failed for input: ${input}`);
       }
+    });
+
+    test('does not match CMND keywords embedded mid-word', () => {
+      const cases = [
+        'myidentity: 025123456',
+        'abcCMND: 025123456',
+        '1cccd: 025123456',
+        'ácăn cước: 025123456',
+      ];
+      for (const input of cases) {
+        assert.equal(sanitizePiiText(input), input, `Expected mid-word keyword not to redact: ${input}`);
+      }
+    });
+
+    test('does not merge CCCD or CMND digits across newlines while preserving single-line 4-4-4 matching', () => {
+      const multilineCases = [
+        '0790\n9912\n3456',
+        '079 099\n123 456',
+        'CMND: 025\n123\n456',
+        'CMND:\n025123456',
+      ];
+      for (const input of multilineCases) {
+        assert.equal(sanitizePiiText(input), input, `Expected multiline digits not to redact: ${input}`);
+      }
+      assert.equal(sanitizePiiText('Số 0790 9912 3456.'), 'Số [ID_REDACTED].');
+      assert.equal(sanitizePiiText('Số 0790-9912-3456.'), 'Số [ID_REDACTED].');
     });
 
     test('leaves bare 9-digit numbers untouched and does not chop 13-digit numbers', () => {
@@ -468,7 +496,8 @@ describe('BE-180 Task 2 — Invoice Cap, Tool Error Logging & Narrow AI Fallback
       assert.equal(summary.totalRemainingDebt, 200_000_000);
     });
 
-    test('sets totalsTruncated: true for 201 rows, excludes 201st row, and computes live lateFee exactly', async () => {
+    test('sets totalsTruncated: true for 201 rows, excludes 201st row, and computes live lateFee exactly', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-04-15T10:00:00+07:00') });
       const overdueDueAt = new Date('2025-01-01T00:00:00.000Z');
       const expectedLateState = computeInvoiceLateState({
         status: 'ISSUED',
@@ -794,10 +823,13 @@ describe('BE-180 Task 3 — Row-Level Lock in updateMessageActionStatus', () => 
 
     assert.deepEqual(callOrder, ['$queryRaw', 'findUnique', 'update']);
     assert.match(capturedSql, /FOR UPDATE OF m/i);
+    assert.match(capturedSql, /INNER JOIN/i);
     assert.match(capturedSql, /ai_messages/i);
     assert.match(capturedSql, /ai_conversations/i);
     assert.match(capturedSql, /conversation_id/i);
     assert.match(capturedSql, /user_id/i);
+    assert.match(capturedSql, /m\.id\s*=\s*\?::uuid/i);
+    assert.match(capturedSql, /c\.user_id\s*=\s*\?::uuid/i);
     assert.deepEqual(capturedParams, [messageId, userId]);
 
     const nextMeta = updatedData?.metadata as {
@@ -850,6 +882,7 @@ describe('BE-180 Task 3 — Row-Level Lock in updateMessageActionStatus', () => 
         assert.ok(err instanceof ApiError);
         assert.equal(err.statusCode, 404);
         assert.equal(err.code, 'NOT_FOUND');
+        assert.equal(err.message, 'Không tìm thấy tin nhắn trợ lý AI');
         return true;
       },
     );

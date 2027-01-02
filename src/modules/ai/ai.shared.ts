@@ -71,10 +71,12 @@ const SENSITIVE_PII_KEY_NAMES = new Set([
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const UUID_REGEX = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const VN_PHONE_REGEX = /(?<![0-9a-fA-F])(?:\+84[\s.-]?|0)[1-9](?:[\s.-]?\d){8,9}(?![0-9a-fA-F:])/g;
+// Single-line separators ([ \t-]) keep 4-4-4 CCCD formats (e.g. 0790 9912 3456 / 0790-9912-3456)
+// while preventing digits separated by newlines from merging into one ID match.
 const CCCD_12_DIGIT_REGEX =
-  /(?<![0-9a-fA-F-])(?:\d{12}|\d{3}[\s-]\d{3}[\s-]\d{3}[\s-]\d{3}|\d{3}[\s-]\d{3}[\s-]\d{6}|\d{4}[\s-]\d{4}[\s-]\d{4}|\d{6}[\s-]\d{6})(?![0-9a-fA-F-])/g;
+  /(?<![0-9a-fA-F-])(?:\d{12}|\d{3}[ \t-]\d{3}[ \t-]\d{3}[ \t-]\d{3}|\d{3}[ \t-]\d{3}[ \t-]\d{6}|\d{4}[ \t-]\d{4}[ \t-]\d{4}|\d{6}[ \t-]\d{6})(?![0-9a-fA-F-])/g;
 const CMND_9_DIGIT_CONTEXT_REGEX =
-  /((?:cmnd|cccd|căn cước|can cuoc|chứng minh|chung minh|số định danh|so dinh danh|id card|identity)(?:[\s:#-]|số|so){0,16})(?:\d{9}|\d{3}[\s-]\d{3}[\s-]\d{3})(?![0-9a-fA-F-])/giu;
+  /(?<![\p{L}\p{N}])((?:cmnd|cccd|căn cước|can cuoc|chứng minh|chung minh|số định danh|so dinh danh|id card|identity)(?:[ \t:#-]|số|so){0,16})(?:\d{9}|\d{3}[ \t-]\d{3}[ \t-]\d{3})(?![0-9a-fA-F-])/giu;
 
 function normalizeKeyName(key: string): string {
   return key.replace(/[_-]/g, '').toLowerCase();
