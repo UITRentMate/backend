@@ -3,6 +3,7 @@ import { AI_TOOL_LOOP_LIMITS } from '../../common/constants/ai.constants';
 import { INVOICE_STATUS } from '../../common/constants/billing.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import type { CurrentUser } from '../../common/middleware/require-role';
+import { computeInvoiceLateState } from '../../common/utils/billing.util';
 import type { GeminiFunctionDeclaration } from '../../infrastructure/ai/gemini.client';
 import { prisma } from '../../infrastructure/database/prisma';
 import { formatBillingMonth, parseBillingMonthToDate } from '../invoices/invoice.calculator';
@@ -676,6 +677,23 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
         }
 
         case 'get_my_invoices': {
+          if (rawArgs.status === INVOICE_STATUS.DRAFT) {
+            return sanitizePiiDeep({
+              ok: true,
+              summary: {
+                totalCount: 0,
+                unpaidCount: 0,
+                overdueCount: 0,
+                totalBilled: 0,
+                totalPaid: 0,
+                totalRemainingDebt: 0,
+                totalLateFee: 0,
+              },
+              truncated: false,
+              invoices: [],
+            });
+          }
+
           const parsed = getMyInvoicesArgsSchema.safeParse(rawArgs);
           if (!parsed.success) {
             return { ok: false, error: 'Tham số tra cứu hóa đơn không hợp lệ.' };
@@ -698,9 +716,10 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
           const invoices = await db.invoice.findMany({
             where: {
               contractId: { in: contractIds },
-              status: parsed.data.status
-                ? parsed.data.status
-                : { not: INVOICE_STATUS.DRAFT },
+              AND: [
+                { status: { not: INVOICE_STATUS.DRAFT } },
+                ...(parsed.data.status ? [{ status: parsed.data.status }] : []),
+              ],
               ...(billingMonthDate ? { billingMonth: billingMonthDate } : {}),
             },
             orderBy: [{ billingMonth: 'desc' }, { createdAt: 'desc' }],
@@ -729,6 +748,7 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
             },
           });
 
+          const now = new Date();
           let totalBilled = 0;
           let totalPaid = 0;
           let totalRemainingDebt = 0;
@@ -739,7 +759,13 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
           const items = invoices.map((inv) => {
             const total = toNum(inv.totalAmount);
             const paid = toNum(inv.paidAmount);
-            const lateFee = toNum(inv.lateFee);
+            const lateState = computeInvoiceLateState({
+              status: inv.status,
+              dueAt: inv.dueAt,
+              storedLateFee: toNum(inv.lateFee),
+              atDate: now,
+            });
+            const lateFee = lateState.effectiveLateFee;
             const dueTotal = total + lateFee;
             const remaining =
               inv.status === INVOICE_STATUS.CANCELLED || inv.status === INVOICE_STATUS.PAID
@@ -752,10 +778,14 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
               totalRemainingDebt += remaining;
               totalLateFee += lateFee;
             }
-            if (inv.status === INVOICE_STATUS.ISSUED || inv.status === INVOICE_STATUS.PARTIALLY_PAID || inv.status === INVOICE_STATUS.OVERDUE) {
+            if (
+              lateState.effectiveStatus === INVOICE_STATUS.ISSUED ||
+              lateState.effectiveStatus === INVOICE_STATUS.PARTIALLY_PAID ||
+              lateState.effectiveStatus === INVOICE_STATUS.OVERDUE
+            ) {
               unpaidCount += 1;
             }
-            if (inv.status === INVOICE_STATUS.OVERDUE) {
+            if (lateState.isOverdue) {
               overdueCount += 1;
             }
 
@@ -772,7 +802,7 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
               propertyName: inv.contract.room.property.name,
               billingMonth: billingMonthLabel,
               invoiceType: inv.invoiceType,
-              status: inv.status,
+              status: lateState.effectiveStatus,
               totalAmount: total,
               paidAmount: paid,
               remainingAmount: remaining,

@@ -12,8 +12,10 @@ import {
   REPAIR_TICKET_PRIORITY,
   REPAIR_TICKET_STATUS,
 } from '../../common/constants/phase3-status';
+import { computeEffectiveLateFee, getStartOfVietnamDay } from '../../common/utils/billing.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import { VIEWING_STATUS } from '../viewing-appointments/viewing-appointment.types';
+import { roundMoney2 } from './landlord-dashboard.helpers';
 import {
   PREVIEW_DEPOSIT_LIMIT,
   PREVIEW_PAYMENT_PROOF_LIMIT,
@@ -136,7 +138,7 @@ export const LandlordDashboardRepository = {
       adminLockedRoomsCount,
       activeContractsCount,
       recordedElectricityContractsCount,
-      revenueAggregate,
+      revenueInvoices,
       pendingViewingAppointmentsCount,
       pendingRentalRequestsCount,
       openRepairTicketsCount,
@@ -174,14 +176,16 @@ export const LandlordDashboardRepository = {
           },
         },
       }),
-      prisma.invoice.aggregate({
+      prisma.invoice.findMany({
         where: {
           billingMonth: targetBillingMonth,
           invoiceType: { in: [...REVENUE_INVOICE_TYPES] },
           status: { in: [...REVENUE_INVOICE_STATUSES] },
           contract: { room: { property: propertyWhere } },
         },
-        _sum: {
+        select: {
+          status: true,
+          dueAt: true,
           totalAmount: true,
           lateFee: true,
           paidAmount: true,
@@ -219,7 +223,7 @@ export const LandlordDashboardRepository = {
             { status: INVOICE_STATUS.OVERDUE },
             {
               status: { in: [...UNSYNCED_OVERDUE_STATUSES] },
-              dueAt: { lt: now },
+              dueAt: { lt: getStartOfVietnamDay(now) },
             },
           ],
         },
@@ -310,6 +314,20 @@ export const LandlordDashboardRepository = {
       }),
     ]);
 
+    let revenueTotalAmount = 0;
+    let revenueLateFee = 0;
+    let revenuePaidAmount = 0;
+    for (const inv of revenueInvoices) {
+      revenueTotalAmount += Number(inv.totalAmount);
+      revenuePaidAmount += Number(inv.paidAmount);
+      revenueLateFee += computeEffectiveLateFee({
+        status: inv.status,
+        dueAt: inv.dueAt,
+        storedLateFee: Number(inv.lateFee),
+        atDate: now,
+      });
+    }
+
     return {
       roomStatusCounts: roomStatusGroups.map((group) => ({
         occupancyStatus: group.occupancyStatus,
@@ -319,9 +337,9 @@ export const LandlordDashboardRepository = {
       activeContractsCount,
       recordedElectricityContractsCount,
       revenueSum: {
-        totalAmount: revenueAggregate._sum.totalAmount,
-        lateFee: revenueAggregate._sum.lateFee,
-        paidAmount: revenueAggregate._sum.paidAmount,
+        totalAmount: revenueInvoices.length > 0 ? roundMoney2(revenueTotalAmount) : null,
+        lateFee: revenueInvoices.length > 0 ? roundMoney2(revenueLateFee) : null,
+        paidAmount: revenueInvoices.length > 0 ? roundMoney2(revenuePaidAmount) : null,
       },
       pendingViewingAppointmentsCount,
       pendingRentalRequestsCount,

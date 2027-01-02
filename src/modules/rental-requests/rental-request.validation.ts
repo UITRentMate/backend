@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ApiError } from '../../common/errors/api-error';
+import { getStartOfVietnamDay } from '../../common/utils/billing.util';
 import type {
   CreateRentalRequestInput,
   RejectRentalRequestInput,
@@ -37,10 +38,7 @@ const createRentalRequestSchema = z
       }, 'Ngày dự kiến bắt đầu thuê không hợp lệ')
       .refine((val) => {
         const parsed = new Date(val);
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        // Compare date
-        return parsed >= today;
+        return parsed >= getStartOfVietnamDay();
       }, 'Ngày dự kiến bắt đầu thuê không được ở trong quá khứ'),
     durationMonths: z
       .preprocess((val) => {

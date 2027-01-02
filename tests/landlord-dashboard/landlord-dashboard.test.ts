@@ -246,7 +246,7 @@ describe('BE-8 Repository Static Guards', () => {
     assert.match(source, /INVOICE_STATUS\.CANCELLED/);
     assert.match(source, /METER_TYPE\.ELECTRICITY/);
     assert.match(source, /INVOICE_STATUS\.OVERDUE/);
-    assert.match(source, /dueAt:\s*\{\s*lt:\s*now\s*\}/);
+    assert.match(source, /dueAt:\s*\{\s*lt:\s*getStartOfVietnamDay\(now\)\s*\}/);
 
     const apptQueryMatch = source.match(
       /prisma\.viewingAppointment\.findMany\(\{([\s\S]*?)\}\)/,
