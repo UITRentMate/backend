@@ -1,5 +1,5 @@
 import { BILLING_RULES, OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
-import { calculateDailyLateFee, calculateOverdueDays } from '../../common/utils/billing.util';
+import { computeInvoiceLateState } from '../../common/utils/billing.util';
 import type { HoldActor } from '../contracts/contract.repository';
 import { resolveAssetUrl } from '../media/media.service';
 import type { DebtInvoiceRow, FlatPaymentProofRow, PaymentProofRow } from './invoice-payment.repository';
@@ -32,11 +32,13 @@ export function mapToFlatPaymentProof(proof: FlatPaymentProofRow) {
 
 export function mapToDebtSummary(invoice: DebtInvoiceRow, now = new Date(), viewer?: HoldActor) {
   const isOpenDebt = OPEN_DEBT_INVOICE_STATUSES.some((s) => s === invoice.status);
-  const overdueDays = isOpenDebt && invoice.dueAt ? calculateOverdueDays(invoice.dueAt, now) : 0;
-  const computedLateFee = isOpenDebt && invoice.dueAt
-    ? Math.max(invoice.lateFee.toNumber(), calculateDailyLateFee(invoice.dueAt, now))
-    : invoice.lateFee.toNumber();
-  const totalWithLateFee = invoice.totalAmount.toNumber() + computedLateFee;
+  const { overdueDays, effectiveLateFee, effectiveStatus } = computeInvoiceLateState({
+    status: invoice.status,
+    dueAt: invoice.dueAt,
+    storedLateFee: invoice.lateFee.toNumber(),
+    atDate: now,
+  });
+  const totalWithLateFee = invoice.totalAmount.toNumber() + effectiveLateFee;
   const remainingAmount = isOpenDebt
     ? Math.max(0, Number((totalWithLateFee - invoice.paidAmount.toNumber()).toFixed(2)))
     : 0;
@@ -52,10 +54,10 @@ export function mapToDebtSummary(invoice: DebtInvoiceRow, now = new Date(), view
     roomCode: invoice.contract.room?.roomCode ?? null,
     tenantName: invoice.contract.tenant?.fullName ?? null,
     tenantPhone: canViewTenantPhone ? (invoice.contract.tenant?.phone ?? null) : null,
-    status: invoice.status,
+    status: effectiveStatus,
     totalAmount: invoice.totalAmount.toNumber(),
     paidAmount: invoice.paidAmount.toNumber(),
-    lateFee: computedLateFee,
+    lateFee: effectiveLateFee,
     remainingAmount,
     overdueDays,
     isBadDebtEligible: overdueDays >= BILLING_RULES.BAD_DEBT_OVERDUE_DAYS,

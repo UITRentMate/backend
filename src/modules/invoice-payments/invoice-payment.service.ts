@@ -8,7 +8,12 @@ import {
 } from '../../common/constants/billing.constants';
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
-import { calculateDailyLateFee, calculateOverdueDays } from '../../common/utils/billing.util';
+import {
+  calculateDailyLateFee,
+  computeEffectiveLateFee,
+  computeInvoiceLateState,
+  isOverdueByVietnamDay,
+} from '../../common/utils/billing.util';
 import { createNotificationsBatch } from '../../common/utils/notification.util';
 import { withHoldTransaction, type HoldActor } from '../contracts/contract.repository';
 import { mediaService } from '../media/media.service';
@@ -77,9 +82,12 @@ export async function submitPaymentProof(
       await lockInvoiceRow(tx, invoiceId);
       const invoice = assertCanSubmitProof(await findInvoiceForProofSubmit(invoiceId, tenantId, tx));
       const now = new Date();
-      const effectiveLateFee = invoice.dueAt
-        ? Math.max(invoice.lateFee.toNumber(), calculateDailyLateFee(invoice.dueAt, now))
-        : invoice.lateFee.toNumber();
+      const effectiveLateFee = computeEffectiveLateFee({
+        status: invoice.status,
+        dueAt: invoice.dueAt,
+        storedLateFee: invoice.lateFee.toNumber(),
+        atDate: now,
+      });
       const remainingAmount = invoice.totalAmount
         .add(new Prisma.Decimal(effectiveLateFee.toFixed(2)))
         .sub(invoice.paidAmount);
@@ -162,13 +170,22 @@ export async function confirmPaymentProof(
     }
 
     const now = new Date();
-    // Chốt tiền phạt quá hạn tại thời điểm proof.submittedAt để không tính thêm ngày phạt lúc chờ duyệt.
-    const frozenLateFeeNum = invoice.dueAt
+    // Chốt tiền phạt quá hạn tại thời điểm proof.submittedAt để không tính thêm ngày phạt khi tất toán đủ.
+    const frozenLateFeeAtSubmit = invoice.dueAt
       ? calculateDailyLateFee(invoice.dueAt, proof.submittedAt)
       : invoice.lateFee.toNumber();
-    const updatedLateFee = new Prisma.Decimal(frozenLateFeeNum.toFixed(2));
+    const frozenLateFeeDecimal = new Prisma.Decimal(frozenLateFeeAtSubmit.toFixed(2));
     const acceptedAmount = confirmedAmount ?? proof.amountReported;
     const newPaidAmount = invoice.paidAmount.add(acceptedAmount);
+    const fullSettlementTotal = invoice.totalAmount.add(frozenLateFeeDecimal);
+    const isFullSettlement = newPaidAmount.gte(fullSettlementTotal);
+    const nextLateFeeNum = isFullSettlement
+      ? frozenLateFeeAtSubmit
+      : Math.max(
+          invoice.lateFee.toNumber(),
+          invoice.dueAt ? calculateDailyLateFee(invoice.dueAt, now) : 0,
+        );
+    const updatedLateFee = new Prisma.Decimal(nextLateFeeNum.toFixed(2));
     const targetTotal = invoice.totalAmount.add(updatedLateFee);
     if (newPaidAmount.gt(targetTotal)) {
       throw new ApiError(400, 'VALIDATION_ERROR', 'Số tiền xác nhận vượt quá số dư còn lại của hóa đơn', {
@@ -178,10 +195,10 @@ export async function confirmPaymentProof(
 
     let nextInvoiceStatus: string;
     let paidAt: Date | null = invoice.paidAt;
-    if (newPaidAmount.gte(targetTotal)) {
+    if (isFullSettlement) {
       nextInvoiceStatus = INVOICE_STATUS.PAID;
       paidAt = now;
-    } else if (invoice.dueAt && invoice.dueAt < now) {
+    } else if (isOverdueByVietnamDay(invoice.dueAt, now)) {
       nextInvoiceStatus = INVOICE_STATUS.OVERDUE;
     } else {
       nextInvoiceStatus = INVOICE_STATUS.PARTIALLY_PAID;
@@ -405,10 +422,17 @@ export async function syncOverdueInvoicesAndPenalties(
 
   for (const candidate of candidates) {
     if (!candidate.dueAt) continue;
-    const overdueDays = calculateOverdueDays(candidate.dueAt, now);
-    if (overdueDays < 1) continue;
-    const computedLateFee = calculateDailyLateFee(candidate.dueAt, now);
-    if (candidate.status === INVOICE_STATUS.OVERDUE && computedLateFee <= candidate.lateFee.toNumber()) {
+    const candidateState = computeInvoiceLateState({
+      status: candidate.status,
+      dueAt: candidate.dueAt,
+      storedLateFee: candidate.lateFee.toNumber(),
+      atDate: now,
+    });
+    if (candidateState.overdueDays < 1) continue;
+    if (
+      candidate.status === INVOICE_STATUS.OVERDUE &&
+      candidateState.effectiveLateFee <= candidate.lateFee.toNumber()
+    ) {
       continue;
     }
 
@@ -419,11 +443,15 @@ export async function syncOverdueInvoicesAndPenalties(
         if (!invoice || !invoice.dueAt || !OPEN_DEBT_INVOICE_STATUSES.some((s) => s === invoice.status)) {
           return false;
         }
-        const overdueDays = calculateOverdueDays(invoice.dueAt, now);
-        if (overdueDays < 1) return false;
+        const lateState = computeInvoiceLateState({
+          status: invoice.status,
+          dueAt: invoice.dueAt,
+          storedLateFee: invoice.lateFee.toNumber(),
+          atDate: now,
+        });
+        if (lateState.overdueDays < 1) return false;
 
-        const computedLateFee = calculateDailyLateFee(invoice.dueAt, now);
-        const nextLateFee = Math.max(invoice.lateFee.toNumber(), computedLateFee);
+        const nextLateFee = lateState.effectiveLateFee;
         const wasOverdue = invoice.status === INVOICE_STATUS.OVERDUE;
         const feeChanged = nextLateFee > invoice.lateFee.toNumber();
         if (wasOverdue && !feeChanged) return false;
@@ -433,7 +461,7 @@ export async function syncOverdueInvoicesAndPenalties(
           lateFee: new Prisma.Decimal(nextLateFee.toFixed(2)),
         });
 
-        if (overdueDays >= BILLING_RULES.BAD_DEBT_OVERDUE_DAYS) {
+        if (lateState.overdueDays >= BILLING_RULES.BAD_DEBT_OVERDUE_DAYS) {
           await updateUserBadDebtFlag(tx, invoice.contract.tenantId, true);
         }
 
@@ -444,7 +472,7 @@ export async function syncOverdueInvoicesAndPenalties(
             title: 'Hóa đơn đã quá hạn thanh toán',
             eventType: BILLING_NOTIFICATION_EVENT_TYPE.INVOICE_OVERDUE,
             payload: {
-              content: `Hóa đơn đã quá hạn ${overdueDays} ngày (phạt ${nextLateFee.toLocaleString('vi-VN')}đ).`,
+              content: `Hóa đơn đã quá hạn ${lateState.overdueDays} ngày (phạt ${nextLateFee.toLocaleString('vi-VN')}đ).`,
               actionUrl: recipientId === landlordId ? '/landlord/utilities-invoices' : `/invoices/${invoice.id}`,
               relatedEntityType: 'INVOICE',
               relatedEntityId: invoice.id,

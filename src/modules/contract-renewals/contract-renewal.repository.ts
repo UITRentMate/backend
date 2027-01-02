@@ -5,6 +5,7 @@ import {
   ACTIVE_TERMINATION_NOTICE_STATUSES, CONTRACT_RENEWED_STATUS, RENEWAL_STATUS,
 } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
+import { getStartOfVietnamDay } from '../../common/utils/billing.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
 
@@ -81,7 +82,7 @@ export function findContractForRenewalTx(tx: Prisma.TransactionClient, contractI
         where: {
           OR: [
             { status: INVOICE_STATUS.OVERDUE },
-            { status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] }, dueAt: { lt: now } },
+            { status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] }, dueAt: { lt: getStartOfVietnamDay(now) } },
           ],
         },
         select: { id: true },

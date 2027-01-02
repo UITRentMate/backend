@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { INVOICE_STATUS, INVOICE_TYPE, OPEN_DEBT_INVOICE_STATUSES } from '../../common/constants/billing.constants';
 import {
@@ -9,6 +9,7 @@ import {
 } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS, REPAIR_TICKET_STATUS } from '../../common/constants/phase3-status';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
+import { computeEffectiveLateFee, getStartOfVietnamDay } from '../../common/utils/billing.util';
 import { unlockGroupByRentalRequestId } from '../../common/utils/roommate-group-lock.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
@@ -221,14 +222,22 @@ export async function closeContractAndReleaseRoom(
         ...(excludeInvoiceId ? { id: { not: excludeInvoiceId } } : {}),
         status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
       },
-      select: { id: true, totalAmount: true, lateFee: true },
+      select: { id: true, status: true, dueAt: true, totalAmount: true, lateFee: true },
     });
     for (const inv of openOldInvoices) {
+      const effectiveLateFee = computeEffectiveLateFee({
+        status: inv.status,
+        dueAt: inv.dueAt,
+        storedLateFee: inv.lateFee.toNumber(),
+        atDate: now,
+      });
+      const effectiveLateFeeDecimal = new Prisma.Decimal(effectiveLateFee.toFixed(2));
       await tx.invoice.update({
         where: { id: inv.id },
         data: {
           status: INVOICE_STATUS.PAID,
-          paidAmount: inv.totalAmount.add(inv.lateFee),
+          lateFee: effectiveLateFeeDecimal,
+          paidAmount: inv.totalAmount.add(effectiveLateFeeDecimal),
           paidAt: now,
         },
       });
@@ -244,7 +253,16 @@ export async function closeContractAndReleaseRoom(
       });
     }
     const remainingOverdue = await tx.invoice.count({
-      where: { contract: { tenantId: contract.tenantId }, status: INVOICE_STATUS.OVERDUE },
+      where: {
+        contract: { tenantId: contract.tenantId },
+        OR: [
+          { status: INVOICE_STATUS.OVERDUE },
+          {
+            status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
+            dueAt: { lt: getStartOfVietnamDay(now) },
+          },
+        ],
+      },
     });
     if (remainingOverdue === 0) {
       await tx.user.update({ where: { id: contract.tenantId }, data: { hasBadDebt: false } });
@@ -314,6 +332,7 @@ export async function findLatestMeterReadings(
 
 export async function findAdminBadDebts(page: number, pageSize: number) {
   const skip = (page - 1) * pageSize;
+  const startOfVnDay = getStartOfVietnamDay();
   const where = { hasBadDebt: true };
   const [totalItems, items] = await Promise.all([
     prisma.user.count({ where }),
@@ -340,7 +359,7 @@ export async function findAdminBadDebts(page: number, pageSize: number) {
                   },
                   {
                     status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
-                    dueAt: { lt: new Date() },
+                    dueAt: { lt: startOfVnDay },
                   },
                 ],
               },
@@ -359,12 +378,13 @@ export async function findAdminBadDebts(page: number, pageSize: number) {
                   },
                   {
                     status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] },
-                    dueAt: { lt: new Date() },
+                    dueAt: { lt: startOfVnDay },
                   },
                 ],
               },
               select: {
                 id: true,
+                status: true,
                 invoiceType: true,
                 totalAmount: true,
                 paidAmount: true,

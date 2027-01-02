@@ -12,7 +12,7 @@ import {
 } from '../../common/constants/billing.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
-import { calculateOverdueDays } from '../../common/utils/billing.util';
+import { computeInvoiceLateState } from '../../common/utils/billing.util';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
 import { resolveTenancyStartedAt } from '../contracts/contract.repository';
@@ -198,23 +198,12 @@ function computeLiveInvoiceProjection(
   now: Date = new Date(),
 ): { status: string; lateFee: number; remainingAmount: number } {
   const storedLateFee = row.lateFee.toNumber();
-  const isOpenForPenalty =
-    row.status === INVOICE_STATUS.ISSUED ||
-    row.status === INVOICE_STATUS.PARTIALLY_PAID ||
-    row.status === INVOICE_STATUS.OVERDUE;
-  const overdueDays =
-    isOpenForPenalty && row.dueAt && row.dueAt < now
-      ? calculateOverdueDays(row.dueAt, now)
-      : 0;
-  const effectiveLateFee =
-    overdueDays > 0
-      ? Math.max(storedLateFee, overdueDays * BILLING_RULES.DAILY_LATE_FEE_VND)
-      : storedLateFee;
-  const effectiveStatus =
-    overdueDays > 0 &&
-    (row.status === INVOICE_STATUS.ISSUED || row.status === INVOICE_STATUS.PARTIALLY_PAID)
-      ? INVOICE_STATUS.OVERDUE
-      : row.status;
+  const { effectiveLateFee, effectiveStatus } = computeInvoiceLateState({
+    status: row.status,
+    dueAt: row.dueAt,
+    storedLateFee,
+    atDate: now,
+  });
   const remainingAmount =
     effectiveStatus === INVOICE_STATUS.CANCELLED || effectiveStatus === INVOICE_STATUS.PAID
       ? 0
