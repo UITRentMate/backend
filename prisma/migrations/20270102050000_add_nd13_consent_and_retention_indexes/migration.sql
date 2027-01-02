@@ -10,7 +10,7 @@ ADD COLUMN IF NOT EXISTS "kyc_consent_version" VARCHAR(32),
 ADD COLUMN IF NOT EXISTS "documents_deleted_at" TIMESTAMPTZ(6);
 
 -- Retention lifecycle lookup indexes
-CREATE INDEX IF NOT EXISTS "landlord_applications_status_documents_deleted_at_reviewed_at_idx"
+CREATE INDEX IF NOT EXISTS "idx_landlord_apps_retention"
   ON "landlord_applications"("status", "documents_deleted_at", "reviewed_at");
 
 CREATE INDEX IF NOT EXISTS "refresh_sessions_expires_at_idx"

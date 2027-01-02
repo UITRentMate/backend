@@ -124,7 +124,7 @@ model LandlordApplication {
   user     User  @relation("ApplicantUser", fields: [userId], references: [id], onDelete: Restrict)
   reviewer User? @relation("ReviewerUser", fields: [reviewerId], references: [id], onDelete: SetNull)
 
-  @@index([status, documentsDeletedAt, reviewedAt])
+  @@index([status, documentsDeletedAt, reviewedAt], map: "idx_landlord_apps_retention")
   @@map("landlord_applications")
 }
 
