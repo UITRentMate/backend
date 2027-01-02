@@ -256,7 +256,7 @@ describe('RoomManagementRepository Unit Tests', () => {
     test('ném lỗi 409 DUPLICATE_ROOM_CODE khi cập nhật sang mã phòng trùng lặp trong transaction', async () => {
       const mockTx: any = {
         room: {
-          findUnique: async () => ({ propertyId: mockPropertyId }),
+          findUnique: async () => ({ propertyId: mockPropertyId, isArchived: false }),
           count: async () => 1,
         },
       };
@@ -290,6 +290,9 @@ describe('RoomManagementRepository Unit Tests', () => {
       let updatedRoomData: any = null;
 
       const mockTx: any = {
+        contract: {
+          findMany: async () => [],
+        },
         roomAmenity: {
           deleteMany: async ({ where }: any) => {
             deletedAmenityWhere = where;
@@ -305,7 +308,7 @@ describe('RoomManagementRepository Unit Tests', () => {
           createMany: async ({ data }: any) => ({ count: data.length }),
         },
         room: {
-          findUnique: async () => ({ propertyId: mockPropertyId }),
+          findUnique: async () => ({ propertyId: mockPropertyId, isArchived: false }),
           count: async () => 0,
           update: async ({ where, data }: any) => {
             updatedRoomData = data;

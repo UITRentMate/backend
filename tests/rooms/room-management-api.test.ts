@@ -358,9 +358,13 @@ describe('Room Management API Integration Tests (BE-P2-02)', () => {
       stub(prisma.room, 'findUnique', async () => sampleRoomData);
       stub(prisma.room, 'count', async () => 0); // no duplicate
       stub(prisma.amenity, 'count', async () => 1);
+      stub(prisma.contract, 'findMany', async () => []);
 
       stub(prisma, '$transaction', async (cb: any) => {
         return cb({
+          contract: {
+            findMany: async () => [],
+          },
           roomAmenity: {
             deleteMany: async () => ({ count: 1 }),
             createMany: async () => ({ count: 1 }),
@@ -370,7 +374,7 @@ describe('Room Management API Integration Tests (BE-P2-02)', () => {
             createMany: async () => ({ count: 1 }),
           },
           room: {
-            findUnique: async () => ({ propertyId: mockPropertyId }),
+            findUnique: async () => ({ propertyId: mockPropertyId, isArchived: false }),
             count: async () => 0,
             update: async () => ({ id: mockRoomId }),
             findUniqueOrThrow: async () => ({

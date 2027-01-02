@@ -33,7 +33,9 @@ export const RESIDENCE_AUDIT_ACTION = {
   REMINDER_SENT: 'RESIDENCE_REMINDER_SENT',
 } as const;
 
-export type ResidenceContractStatus = (typeof RESIDENCE_REPORT_CONTRACT_STATUSES)[number];
+export type ResidenceContractStatus =
+  | (typeof RESIDENCE_REPORT_CONTRACT_STATUSES)[number]
+  | typeof CONTRACT_STATUS.EXPIRED;
 
 export type ResidenceRole = 'CONTRACT_HOLDER' | 'CO_RESIDENT';
 

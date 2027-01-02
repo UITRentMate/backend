@@ -146,8 +146,11 @@ export class RoomManagementRepository {
    * Đếm số người đang cư trú thực tế duy nhất trong phòng (tenantId + active co-residents chưa rời đi)
    * trên các hợp đồng ACTIVE, LIQUIDATING hoặc EXPIRED có pendingMoveout = true.
    */
-  public static async countCurrentRoomOccupants(roomId: string): Promise<number> {
-    const contracts = await prisma.contract.findMany({
+  public static async countCurrentRoomOccupants(
+    roomId: string,
+    client: Prisma.TransactionClient | typeof prisma = prisma,
+  ): Promise<number> {
+    const contracts = await client.contract.findMany({
       where: {
         roomId,
         OR: [
@@ -298,12 +301,20 @@ export class RoomManagementRepository {
   public static async updateRoomTransaction(roomId: string, data: UpdateRoomInput) {
     try {
       return await withSerializableRetry(async (tx: Prisma.TransactionClient) => {
-        // 1. Kiểm tra trùng lặp mã phòng trong transaction nếu có cập nhật roomCode
+        // 1. Kiểm tra lại trạng thái lưu trữ, trùng mã phòng và sức chứa tối đa trong transaction Serializable
         const currentRoom = await tx.room.findUnique({
           where: { id: roomId },
-          select: { propertyId: true },
+          select: { propertyId: true, isArchived: true },
         });
         if (currentRoom) {
+          if (currentRoom.isArchived === true) {
+            throw new ApiError(
+              409,
+              'ROOM_ARCHIVED',
+              'Không thể cập nhật thông tin phòng đã lưu trữ',
+            );
+          }
+
           const duplicateCount = await tx.room.count({
             where: {
               propertyId: currentRoom.propertyId,
@@ -319,6 +330,18 @@ export class RoomManagementRepository {
               409,
               'DUPLICATE_ROOM_CODE',
               `Mã phòng '${data.roomCode}' đã tồn tại trong khu trọ này`,
+            );
+          }
+        }
+
+        if (data.maxOccupants !== undefined) {
+          const currentOccupantCount =
+            await RoomManagementRepository.countCurrentRoomOccupants(roomId, tx);
+          if (data.maxOccupants < currentOccupantCount) {
+            throw new ApiError(
+              409,
+              'MAX_OCCUPANTS_BELOW_CURRENT',
+              'Sức chứa tối đa không thể nhỏ hơn số người đang ở hiện tại',
             );
           }
         }

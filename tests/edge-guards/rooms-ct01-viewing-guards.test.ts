@@ -8,7 +8,10 @@ import { ApiError } from '../../src/common/errors/api-error';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { ResidenceReportRepository } from '../../src/modules/residence-reports/residence-report.repository';
 import { ResidenceReportService } from '../../src/modules/residence-reports/residence-report.service';
-import { RESIDENCE_REPORT_CONTRACT_STATUSES } from '../../src/modules/residence-reports/residence-report.types';
+import {
+  RESIDENCE_REPORT_CONTRACT_STATUSES,
+  type ResidenceContractStatus,
+} from '../../src/modules/residence-reports/residence-report.types';
 import { RoomManagementRepository } from '../../src/modules/rooms/room-management.repository';
 import { RoomManagementService } from '../../src/modules/rooms/room-management.service';
 import { ViewingAppointmentRepository } from '../../src/modules/viewing-appointments/viewing-appointment.repository';
@@ -361,6 +364,95 @@ describe('BE-179 Task 1 Edge Guards — M9 Room Update', () => {
     );
     assert.equal(txCalled, false);
   });
+
+  test('countCurrentRoomOccupants accepts and queries through passed transaction client', async () => {
+    let txQueried = false;
+    stub(prisma.contract, 'findMany', async () => {
+      throw new Error('Must not query global prisma client when tx is provided');
+    });
+
+    const mockTx: any = {
+      contract: {
+        findMany: async () => {
+          txQueried = true;
+          return [{ tenantId: TENANT_ID, contractResidents: [{ userId: RESIDENT_A_ID }] }];
+        },
+      },
+    };
+
+    const count = await RoomManagementRepository.countCurrentRoomOccupants(ROOM_ID, mockTx);
+    assert.equal(txQueried, true);
+    assert.equal(count, 2);
+  });
+
+  test('updateRoomTransaction re-checks isArchived inside Serializable tx before mutating relations or room', async () => {
+    let mutated = false;
+    const mockTx: any = {
+      room: {
+        findUnique: async ({ select }: any) => {
+          assert.equal(select.isArchived, true);
+          return { propertyId: PROPERTY_ID, isArchived: true };
+        },
+        update: async () => {
+          mutated = true;
+          return makeRoom();
+        },
+      },
+      roomAmenity: { deleteMany: async () => { mutated = true; return { count: 0 }; } },
+      roomServiceFee: { deleteMany: async () => { mutated = true; return { count: 0 }; } },
+    };
+    stub(prisma, '$transaction', async (fn: any) => fn(mockTx));
+
+    await assert.rejects(
+      () => RoomManagementRepository.updateRoomTransaction(ROOM_ID, makeUpdateInput()),
+      (err: unknown) =>
+        err instanceof ApiError && err.statusCode === 409 && err.code === 'ROOM_ARCHIVED',
+    );
+    assert.equal(mutated, false);
+  });
+
+  test('updateRoomTransaction re-checks occupant count inside Serializable tx before mutating relations or room', async () => {
+    let mutated = false;
+    let txContractQueried = false;
+    const mockTx: any = {
+      room: {
+        findUnique: async () => ({ propertyId: PROPERTY_ID, isArchived: false }),
+        count: async () => 0,
+        update: async () => {
+          mutated = true;
+          return makeRoom();
+        },
+      },
+      contract: {
+        findMany: async () => {
+          txContractQueried = true;
+          return [
+            {
+              tenantId: TENANT_ID,
+              contractResidents: [{ userId: RESIDENT_A_ID }, { userId: RESIDENT_B_ID }],
+            },
+          ];
+        },
+      },
+      roomAmenity: { deleteMany: async () => { mutated = true; return { count: 0 }; } },
+      roomServiceFee: { deleteMany: async () => { mutated = true; return { count: 0 }; } },
+    };
+    stub(prisma, '$transaction', async (fn: any) => fn(mockTx));
+
+    await assert.rejects(
+      () =>
+        RoomManagementRepository.updateRoomTransaction(
+          ROOM_ID,
+          makeUpdateInput({ maxOccupants: 2 }),
+        ),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.statusCode === 409 &&
+        err.code === 'MAX_OCCUPANTS_BELOW_CURRENT',
+    );
+    assert.equal(txContractQueried, true);
+    assert.equal(mutated, false);
+  });
 });
 
 describe('BE-179 Task 1 Edge Guards — H7 CT01 Residence Reports pendingMoveout', () => {
@@ -433,8 +525,13 @@ describe('BE-179 Task 1 Edge Guards — H7 CT01 Residence Reports pendingMoveout
       { id: LANDLORD_ID, role: 'LANDLORD', accountStatus: 'ACTIVE', fullName: 'Chủ trọ' },
     );
 
+    const expiredStatus: ResidenceContractStatus = CONTRACT_STATUS.EXPIRED;
     assert.equal(report.residents.length, 2);
-    assert.equal(report.residents[0].contractStatus, CONTRACT_STATUS.EXPIRED);
+    assert.equal(report.residents[0].contractStatus, expiredStatus);
+    assert.deepEqual([...RESIDENCE_REPORT_CONTRACT_STATUSES], [
+      CONTRACT_STATUS.ACTIVE,
+      CONTRACT_STATUS.LIQUIDATING,
+    ]);
     assert.equal(auditPayload?.rowCount, 2);
     assert.equal(auditPayload?.missingCount, 1);
   });
