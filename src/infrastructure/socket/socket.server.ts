@@ -9,7 +9,8 @@ import {
 } from '../../common/constants/chat.constants';
 import { ApiError } from '../../common/errors/api-error';
 import { registerRealtimeUserEmitter } from '../../common/utils/realtime-emitter.util';
-import { verifyAccessToken } from '../../modules/auth/auth.security';
+import { getAllowedCorsOrigins } from '../../config/env';
+import { verifyAccessTokenClaims } from '../../modules/auth/auth.security';
 import { prisma } from '../database/prisma';
 
 const UUID_REGEX =
@@ -55,7 +56,9 @@ export interface SocketSendMessageInput {
 
 export interface SocketServerDependencies {
   verifyAccessToken?: (token: string) => string;
-  findUserById?: (userId: string) => Promise<{ id: string; accountStatus: string } | null>;
+  findUserById?: (
+    userId: string,
+  ) => Promise<{ id: string; accountStatus: string; tokenVersion?: number } | null>;
   isConversationParticipant?: (conversationId: string, userId: string) => Promise<boolean>;
   canSendInConversation?: (conversationId: string, userId: string) => Promise<boolean>;
   sendMessage?: (input: SocketSendMessageInput) => Promise<unknown>;
@@ -95,13 +98,6 @@ export function conversationRoom(conversationId: string): string {
   return `conversation:${conversationId.trim().toLowerCase()}`;
 }
 
-export function getAllowedCorsOrigins(): string[] {
-  return (process.env.CORS_ORIGINS ?? '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-}
-
 /**
  * Đăng ký các handler nghiệp vụ (ví dụ từ ConversationService ở BE-P5-04)
  * mà không tạo phụ thuộc chéo từ infrastructure/socket.server -> modules/conversations.
@@ -124,22 +120,57 @@ export function onSocketServerClose(cleanup: () => void): () => void {
   };
 }
 
-function createSlidingWindowLimiter(rules: SocketRateLimits) {
-  const buckets = new Map<string, number[]>();
+const MAX_RATE_LIMIT_USERS = 10_000;
 
-  return (eventKey: keyof SocketRateLimits): boolean => {
+function createUserScopedSlidingWindowLimiter(rules: SocketRateLimits) {
+  const userBuckets = new Map<string, Map<keyof SocketRateLimits, number[]>>();
+
+  const pruneUserBuckets = (now: number): void => {
+    for (const [uid, eventMap] of userBuckets.entries()) {
+      for (const [eventKey, timestamps] of eventMap.entries()) {
+        const cutoff = now - rules[eventKey].windowMs;
+        const active = timestamps.filter((ts) => ts > cutoff);
+        if (active.length === 0) {
+          eventMap.delete(eventKey);
+        } else {
+          eventMap.set(eventKey, active);
+        }
+      }
+      if (eventMap.size === 0) {
+        userBuckets.delete(uid);
+      }
+    }
+  };
+
+  return (userId: string, eventKey: keyof SocketRateLimits): boolean => {
     const rule = rules[eventKey];
     const now = Date.now();
     const cutoff = now - rule.windowMs;
-    const history = (buckets.get(eventKey) ?? []).filter((ts) => ts > cutoff);
+
+    let eventMap = userBuckets.get(userId);
+    if (!eventMap) {
+      if (userBuckets.size >= MAX_RATE_LIMIT_USERS) {
+        pruneUserBuckets(now);
+      }
+      if (userBuckets.size >= MAX_RATE_LIMIT_USERS) {
+        const oldestKey = userBuckets.keys().next().value;
+        if (oldestKey !== undefined) {
+          userBuckets.delete(oldestKey);
+        }
+      }
+      eventMap = new Map<keyof SocketRateLimits, number[]>();
+      userBuckets.set(userId, eventMap);
+    }
+
+    const history = (eventMap.get(eventKey) ?? []).filter((ts) => ts > cutoff);
 
     if (history.length >= rule.maxRequests) {
-      buckets.set(eventKey, history);
+      eventMap.set(eventKey, history);
       return false;
     }
 
     history.push(now);
-    buckets.set(eventKey, history);
+    eventMap.set(eventKey, history);
     return true;
   };
 }
@@ -174,12 +205,13 @@ function safeAck<T>(ack: unknown, response: SocketAckResponse<T>): void {
 
 export async function defaultFindUserById(
   userId: string,
-): Promise<{ id: string; accountStatus: string } | null> {
+): Promise<{ id: string; accountStatus: string; tokenVersion: number } | null> {
   return prisma.user.findUnique({
     where: { id: userId },
     select: {
       id: true,
       accountStatus: true,
+      tokenVersion: true,
     },
   });
 }
@@ -245,15 +277,15 @@ export function initSocketServer(
     return io;
   }
 
-  const verifyToken = deps.verifyAccessToken ?? verifyAccessToken;
   const findUserById = deps.findUserById ?? defaultFindUserById;
   const rateLimits: SocketRateLimits = {
     join: deps.rateLimits?.join ?? DEFAULT_SOCKET_RATE_LIMITS.join,
     typing: deps.rateLimits?.typing ?? DEFAULT_SOCKET_RATE_LIMITS.typing,
     send: deps.rateLimits?.send ?? DEFAULT_SOCKET_RATE_LIMITS.send,
   };
+  const allowUserRateLimit = createUserScopedSlidingWindowLimiter(rateLimits);
 
-  const allowedOrigins = new Set(getAllowedCorsOrigins());
+  const allowedOrigins = getAllowedCorsOrigins();
 
   const server = new Server(httpServer, {
     maxHttpBufferSize: deps.maxHttpBufferSize ?? DEFAULT_MAX_HTTP_BUFFER_SIZE,
@@ -278,8 +310,15 @@ export function initSocketServer(
     }
 
     let userId: string;
+    let tokenVersion: number | undefined;
     try {
-      userId = verifyToken(token);
+      if (deps.verifyAccessToken) {
+        userId = deps.verifyAccessToken(token);
+      } else {
+        const claims = verifyAccessTokenClaims(token);
+        userId = claims.userId;
+        tokenVersion = claims.tokenVersion;
+      }
     } catch {
       next(new Error('UNAUTHORIZED'));
       return;
@@ -288,6 +327,14 @@ export function initSocketServer(
     try {
       const user = await findUserById(userId);
       if (!user || user.accountStatus !== 'ACTIVE') {
+        next(new Error('UNAUTHORIZED'));
+        return;
+      }
+      if (
+        typeof user.tokenVersion === 'number' &&
+        tokenVersion !== undefined &&
+        tokenVersion !== user.tokenVersion
+      ) {
         next(new Error('UNAUTHORIZED'));
         return;
       }
@@ -305,7 +352,8 @@ export function initSocketServer(
       return;
     }
 
-    const allowRateLimit = createSlidingWindowLimiter(rateLimits);
+    const allowRateLimit = (eventKey: keyof SocketRateLimits): boolean =>
+      allowUserRateLimit(userId, eventKey);
     void socket.join(userRoom(userId));
 
     socket.on(SOCKET_EVENTS.CONVERSATION_JOIN, async (payload: unknown, ack?: unknown) => {

@@ -303,7 +303,7 @@ export class UsersRepository {
   }
 
   /**
-   * Cập nhật passwordHash mới trong transaction.
+   * Cập nhật passwordHash mới và tăng tokenVersion trong transaction.
    */
   public static async updatePasswordHashInTx(
     tx: Prisma.TransactionClient,
@@ -312,7 +312,10 @@ export class UsersRepository {
   ): Promise<void> {
     await tx.user.update({
       where: { id: userId },
-      data: { passwordHash },
+      data: {
+        passwordHash,
+        tokenVersion: { increment: 1 },
+      },
       select: { id: true },
     });
   }

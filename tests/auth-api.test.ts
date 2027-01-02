@@ -150,7 +150,7 @@ test('me rejects a token when user is deleted or missing from database', async (
   assert.equal(body.message, 'Tài khoản không tồn tại hoặc phiên đăng nhập không hợp lệ');
 });
 
-test('login returns a one-hour JWT and sets a seven-day HttpOnly refresh cookie', async () => {
+test('login returns a 15-minute JWT and sets a seven-day HttpOnly refresh cookie', async () => {
   const passwordHash = await bcrypt.hash('Password@123', 4);
   stub(prisma.user, 'findFirst', async () => ({ ...user, passwordHash }));
   let sessionData: any;
@@ -162,13 +162,13 @@ test('login returns a one-hour JWT and sets a seven-day HttpOnly refresh cookie'
     body: JSON.stringify({ username: user.email, password: 'Password@123' }),
   });
   assert.equal(response.status, 200);
-  assert.equal(body.expiresIn, 3600);
+  assert.equal(body.expiresIn, 900);
   assert.equal('tokenType' in body, false);
   assert.equal('refreshToken' in body, false);
   const decoded = jwt.verify(body.accessToken, process.env.JWT_SECRET!) as jwt.JwtPayload;
   assert.equal(decoded.sub, user.id);
   assert.equal(decoded.role, user.role);
-  assert.equal(decoded.exp! - decoded.iat!, 3600);
+  assert.equal(decoded.exp! - decoded.iat!, 900);
   assert.match(response.headers.get('set-cookie')!, /HttpOnly/i);
   assert.match(response.headers.get('set-cookie')!, /Max-Age=604800/i);
   assert.equal(sessionData.userId, user.id);
@@ -192,7 +192,7 @@ test('refresh rotates the cookie and keeps the original seven-day session deadli
     method: 'POST', headers: { Cookie: `refreshToken=${oldToken}` },
   });
   assert.equal(response.status, 200);
-  assert.equal(body.expiresIn, 3600);
+  assert.equal(body.expiresIn, 900);
   const refreshed = jwt.verify(body.accessToken, process.env.JWT_SECRET!) as jwt.JwtPayload;
   assert.equal(refreshed.sub, user.id);
   assert.equal(refreshed.role, user.role);

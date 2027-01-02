@@ -10,6 +10,7 @@ import {
   maskIdCardNumber,
 } from '../../common/utils/pii-crypto.util';
 import { prisma } from '../../infrastructure/database/prisma';
+import { disconnectUserSockets } from '../../infrastructure/socket/socket.server';
 import { BCRYPT_ROUNDS, withSerializableRetry } from '../auth/auth.service';
 import { mediaService } from '../media/media.service';
 import { UsersRepository } from './users.repository';
@@ -414,6 +415,8 @@ export async function changeMyPassword(
     }
     throw error;
   }
+
+  disconnectUserSockets(userId);
 
   return { message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại' };
 }

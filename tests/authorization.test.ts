@@ -312,6 +312,7 @@ describe('Authorization & Role Checking (requireRole & requireActiveUser)', () =
       role: true,
       accountStatus: true,
       fullName: true,
+      tokenVersion: true,
     });
     assert.equal('passwordHash' in body.currentUser, false);
   });
