@@ -82,7 +82,7 @@ export const updateRoomSchema = createRoomSchema;
 export const updateOperationalStatusSchema = z
   .object({
     occupancyStatus: z.enum(['VACANT', 'MAINTENANCE'], {
-      error: 'Trạng thái vận hành chỉ được phép là VACANT hoặc MAINTENANCE',
+      error: 'Trạng thái vận hành chỉ được phép là Còn trống hoặc Đang bảo trì',
     }),
   })
   .strict();
@@ -90,7 +90,7 @@ export const updateOperationalStatusSchema = z
 export const updateVisibilitySchema = z
   .object({
     visibilityStatus: z.enum(['VISIBLE', 'HIDDEN'], {
-      error: 'Trạng thái hiển thị chỉ được phép là VISIBLE hoặc HIDDEN',
+      error: 'Trạng thái hiển thị chỉ được phép là Đang hiển thị hoặc Đang ẩn',
     }),
   })
   .strict();

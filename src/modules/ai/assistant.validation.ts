@@ -12,7 +12,7 @@ const MIN_HISTORY_CONTENT_LENGTH = 1;
 const assistantHistoryMessageSchema = z
   .object({
     role: z.enum(['user', 'assistant'], {
-      error: "Vai trò tin nhắn lịch sử phải là 'user' hoặc 'assistant'",
+      error: 'Vai trò tin nhắn lịch sử phải là Người dùng hoặc Trợ lý',
     }),
     content: z
       .string({ error: 'Nội dung tin nhắn lịch sử phải là chuỗi' })
@@ -73,7 +73,7 @@ export function validateAssistantQueryBody(body: unknown): AssistantQueryInput {
 const updateActionStatusSchema = z
   .object({
     status: z.enum(['SUBMITTED', 'CANCELLED'], {
-      error: "Trạng thái phải là 'SUBMITTED' hoặc 'CANCELLED'",
+      error: 'Trạng thái thao tác phải là Đã xác nhận hoặc Đã hủy',
     }),
     resultId: z.string().trim().min(1).max(120).optional(),
     resultPath: z

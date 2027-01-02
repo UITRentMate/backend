@@ -162,7 +162,7 @@ const createRepairTicketSchema = z
       emptyStringToUndefined,
       z
         .enum(TICKET_PRIORITY_VALUES, {
-          error: 'Mức độ ưu tiên phải thuộc LOW, MEDIUM, HIGH hoặc URGENT',
+          error: 'Mức độ ưu tiên phải thuộc Thấp, Trung bình, Cao hoặc Khẩn cấp',
         })
         .optional(),
     ),
@@ -250,7 +250,7 @@ const completeRepairTicketSchema = z
       emptyStringToUndefined,
       z
         .enum(COST_BEARER_VALUES, {
-          error: 'Bên chịu chi phí phải là LANDLORD hoặc TENANT',
+          error: 'Bên chịu chi phí phải là Chủ trọ hoặc Người thuê',
         })
         .optional(),
     ),

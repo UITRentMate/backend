@@ -52,7 +52,7 @@ const adminVerificationListQuerySchema = z.object({
     (value) => (value === '' ? undefined : value),
     z
       .enum(landlordApplicationStatusValues, {
-        message: 'Trạng thái hồ sơ xác minh phải là PENDING, APPROVED hoặc REJECTED',
+        message: 'Trạng thái hồ sơ xác minh phải là Chờ duyệt, Đã duyệt hoặc Đã từ chối',
       })
       .optional(),
   ),
@@ -190,9 +190,9 @@ export const VERIFICATION_FILE_FIELDS = ['cccdFront', 'cccdBack', 'ownershipProo
 export type VerificationFileField = (typeof VERIFICATION_FILE_FIELDS)[number];
 
 const FIELD_LABELS: Readonly<Record<VerificationFileField, string>> = {
-  cccdFront: 'Ảnh CCCD mặt trước (cccdFront)',
-  cccdBack: 'Ảnh CCCD mặt sau (cccdBack)',
-  ownershipProof: 'Giấy tờ chứng minh quyền sở hữu/cho thuê (ownershipProof)',
+  cccdFront: 'Ảnh CCCD mặt trước',
+  cccdBack: 'Ảnh CCCD mặt sau',
+  ownershipProof: 'Giấy tờ chứng minh quyền sở hữu/cho thuê',
 };
 
 type MulterFileMap = Partial<Record<string, UploadedVerificationFile[]>>;

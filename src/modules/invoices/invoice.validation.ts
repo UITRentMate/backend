@@ -64,7 +64,7 @@ const recordMeterReadingSchema = z.strictObject({
     .trim()
     .regex(BILLING_MONTH_REGEX, 'Tháng lập hóa đơn phải có định dạng YYYY-MM'),
   meterType: z.enum(meterTypeValues, {
-    error: 'Loại đồng hồ chỉ chấp nhận ELECTRICITY hoặc WATER',
+    error: 'Loại đồng hồ chỉ chấp nhận Điện hoặc Nước',
   }),
   currentValue: z
     .union([z.string(), z.number()], { error: 'Chỉ số đồng hồ hiện tại là bắt buộc' })

@@ -164,12 +164,12 @@ const listInvitationsQuerySchema = z
   .object({
     direction: z
       .enum(DIRECTION_VALUES, {
-        error: 'direction phải là RECEIVED, SENT hoặc ALL',
+        error: 'Hướng lời mời nhóm chỉ chấp nhận Đã nhận, Đã gửi hoặc Tất cả',
       })
       .default(GROUP_INVITATION_DIRECTION.ALL),
     status: z
       .enum(INVITATION_STATUS_VALUES, {
-        error: 'status phải là PENDING, ACCEPTED, REJECTED hoặc CANCELLED',
+        error: 'Trạng thái lời mời nhóm chỉ chấp nhận Chờ phản hồi, Đã chấp nhận, Đã từ chối hoặc Đã hủy',
       })
       .optional(),
     page: strictIntQueryField('page', 1, MAX_GROUP_INVITATION_PAGE).default(
@@ -184,7 +184,7 @@ const listInvitationsQuerySchema = z
 const respondInvitationSchema = z
   .object({
     status: z.enum(RESPOND_STATUS_VALUES, {
-      error: 'status phải là ACCEPTED, REJECTED hoặc CANCELLED',
+      error: 'Trạng thái phản hồi chỉ chấp nhận Đã chấp nhận, Đã từ chối hoặc Đã hủy',
     }),
   })
   .strict();
