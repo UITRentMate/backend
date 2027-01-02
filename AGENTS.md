@@ -43,7 +43,7 @@ Tài liệu này xác lập các nguyên tắc bắt buộc đối với tất c
    - **Mã hóa CCCD/CMND (PII):** lưu trữ dưới dạng bản mã AES-256-GCM bằng `PII_ENCRYPTION_KEY` kèm blind index HMAC-SHA256 bằng `PII_HMAC_KEY` (sinh khóa bằng `npm run pii:keygen`); không lưu hoặc log số CCCD thô.
    - **Signed Authenticated Cloudinary URLs:** các tệp nhạy cảm (tài liệu KYC, chứng từ...) sử dụng delivery type `authenticated` và trả về signed URL có thời hạn cấu hình qua `CLOUDINARY_SIGNED_URL_TTL_SECONDS` (mặc định `600` giây).
    - **Chống rò rỉ dữ liệu trong Audit Log & Log ứng dụng:** tuyệt đối không ghi PII thô (số CCCD, thông tin mật) hoặc raw URL nhạy cảm vào bảng `AuditLog` hay log ứng dụng.
-   - **Kiểm soát phiên & Quyền riêng tư (NĐ 13/2023):** Access Token JWT dùng thời hạn ngắn `ACCESS_TTL_SECONDS = 15m` (`15 * 60` giây), thu hồi phiên tức thì thông qua `tokenVersion` (tăng khi đổi/đặt lại mật khẩu hoặc xóa tài khoản), và hỗ trợ xóa/ẩn danh tài khoản qua `DELETE /api/v1/users/me` (`accountStatus: 'DELETED'`).
+   - **Kiểm soát phiên & Quyền riêng tư (NĐ 13/2023):** Access Token JWT dùng thời hạn ngắn `ACCESS_TTL_SECONDS = 15m` (`15 * 60` giây), thu hồi phiên tức thì thông qua `tokenVersion` (tăng khi đổi/đặt lại mật khẩu, admin khóa tài khoản hoặc xóa tài khoản), và hỗ trợ xóa/ẩn danh tài khoản qua `DELETE /api/v1/users/me` (`accountStatus: 'DELETED'`).
 5. **Cơ sở dữ liệu & Prisma Migrations:**
    - Cơ sở dữ liệu hiện có **42 Prisma models và 20 migrations** (mới nhất: `20270102100000_add_viewing_pending_unique_and_hot_indexes`).
    - **Tuyệt đối KHÔNG** tự ý chỉnh sửa file `prisma/schema.prisma` hoặc chạy các lệnh migration (`prisma migrate dev`, `prisma db push`, `prisma migrate reset`) nếu không có chỉ thị và phê duyệt riêng từ người dùng.

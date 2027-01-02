@@ -12,7 +12,7 @@ Mã nguồn Backend hiện có cấu trúc cây thư mục như sau:
 backend/
 ├── docs/                           # Tài liệu kiến trúc, hợp đồng API và specs
 ├── prisma/
-│   ├── migrations/                 # 20 migration SQL đã áp dụng (mới nhất: 20270102100000_add_viewing_pending_unique_and_hot_indexes)
+│   ├── migrations/                 # 20 thư mục migration SQL đã kiểm toán (mới nhất: 20270102100000_add_viewing_pending_unique_and_hot_indexes)
 │   │   └── migration_lock.toml     # Khóa phiên bản động cơ Prisma
 │   ├── scripts/                    # Scripts vận hành/backfill dữ liệu
 │   │   ├── backfill-pii-encryption.ts
@@ -34,7 +34,7 @@ backend/
 │   │   ├── middleware/             # error-handler, rate-limit, require-role
 │   │   ├── utils/                  # audit-log, billing, cloudinary, notification, pii-crypto, realtime-emitter, roommate-group-lock
 │   │   ├── ownership.ts            # Kiểm tra quyền sở hữu tài nguyên
-│   │   ├── require-auth.ts         # Middleware xác thực JWT & tokenVersion
+│   │   ├── require-auth.ts         # Middleware xác thực JWT & gán claim tokenVersion vào res.locals.tokenVersion (đối chiếu thu hồi với DB chạy ở middleware/require-role.ts, và socket.server.ts cho Socket.IO)
 │   │   └── require-role.ts         # Middleware phân quyền theo vai trò
 │   ├── config/
 │   │   └── env.ts                  # Nạp .env và export cấu hình/helpers môi trường
@@ -73,7 +73,7 @@ backend/
 │   │   ├── rooms/
 │   │   ├── users/                  # Hồ sơ cá nhân, export dữ liệu và xóa/ẩn danh tài khoản
 │   │   └── viewing-appointments/
-│   ├── app.ts                      # Cấu hình Express 5, helmet, CORS và gắn 27 modules
+│   ├── app.ts                      # Cấu hình Express 5, helmet, CORS và gắn 25 module routers (media dùng nội bộ, privacy chạy qua scheduler)
 │   └── server.ts                   # Điểm nhập HTTP server, Socket.IO và schedulers
 ├── tests/                          # Bộ kiểm thử tự động (186 file *.test.ts)
 │   ├── helpers/
@@ -120,7 +120,7 @@ backend/
   ├── middleware/          # error-handler.ts, rate-limit.middleware.ts, require-role.ts
   ├── utils/               # audit-log, billing, cloudinary, notification, pii-crypto, realtime-emitter, roommate-group-lock
   ├── ownership.ts         # Kiểm tra quyền sở hữu tài nguyên
-  ├── require-auth.ts      # Middleware xác thực JWT và kiểm tra tokenVersion
+  ├── require-auth.ts      # Middleware xác thực JWT & gán claim tokenVersion vào res.locals.tokenVersion (đối chiếu thu hồi với DB chạy ở middleware/require-role.ts, và socket.server.ts cho Socket.IO)
   └── require-role.ts      # Middleware phân quyền vai trò
   ```
 
