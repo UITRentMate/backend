@@ -122,7 +122,10 @@ export function onSocketServerClose(cleanup: () => void): () => void {
 
 const MAX_RATE_LIMIT_USERS = 10_000;
 
-function createUserScopedSlidingWindowLimiter(rules: SocketRateLimits) {
+export function createUserScopedSlidingWindowLimiter(
+  rules: SocketRateLimits,
+  maxUsers: number = MAX_RATE_LIMIT_USERS,
+) {
   const userBuckets = new Map<string, Map<keyof SocketRateLimits, number[]>>();
 
   const pruneUserBuckets = (now: number): void => {
@@ -149,16 +152,19 @@ function createUserScopedSlidingWindowLimiter(rules: SocketRateLimits) {
 
     let eventMap = userBuckets.get(userId);
     if (!eventMap) {
-      if (userBuckets.size >= MAX_RATE_LIMIT_USERS) {
+      if (userBuckets.size >= maxUsers) {
         pruneUserBuckets(now);
       }
-      if (userBuckets.size >= MAX_RATE_LIMIT_USERS) {
+      if (userBuckets.size >= maxUsers) {
         const oldestKey = userBuckets.keys().next().value;
         if (oldestKey !== undefined) {
           userBuckets.delete(oldestKey);
         }
       }
       eventMap = new Map<keyof SocketRateLimits, number[]>();
+      userBuckets.set(userId, eventMap);
+    } else {
+      userBuckets.delete(userId);
       userBuckets.set(userId, eventMap);
     }
 

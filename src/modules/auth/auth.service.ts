@@ -33,7 +33,7 @@ export const BCRYPT_ROUNDS = 12;
 /**
  * Valid cost-12 bcrypt hash used to equalize login timing when a user does not exist.
  */
-const DUMMY_BCRYPT_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO7u4u2gD7v2uX8H7W5Q4w7s0Q5b4c8nW';
+export const DUMMY_BCRYPT_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO7u4u2gD7v2uX8H7W5Q4w7s0Q5b4c8nW';
 
 function sanitizeEmailErrorMessage(message: string): string {
   return message

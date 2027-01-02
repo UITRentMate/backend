@@ -25,6 +25,7 @@ import {
   verifyAccessTokenClaims,
 } from '../../src/modules/auth/auth.security';
 import {
+  DUMMY_BCRYPT_HASH,
   forgotPassword,
   FORGOT_PASSWORD_NEUTRAL_RESPONSE,
   login,
@@ -234,25 +235,69 @@ describe('BE-175 Task 3: token_version, TTL, revocation & enumeration hardening'
     stub((prisma as any).refreshSession, 'updateMany', async () => ({ count: 1 }));
     stub((prisma as any).auditLog, 'create', async () => ({ id: 'audit-1' }));
 
-    // Track disconnect order by initializing a mockable io or spying via disconnectUserSockets export?
-    // Actually ESM namespaces may be immutable in tsx; we check via socket.server behavior.
+    const { server } = await createHttpServer();
+    undo.push(() => {
+      server.close();
+    });
+    const io = socketServer.initSocketServer(server, {
+      findUserById: async (userId) => ({ id: userId, accountStatus: 'ACTIVE', tokenVersion: 0 }),
+    });
+    const originalIn = io.in.bind(io);
+    const disconnectedRooms: Array<{ room: string; close: boolean | undefined }> = [];
+    stub(io, 'in', ((room: string) => {
+      const target = originalIn(room);
+      const originalDisconnect = target.disconnectSockets.bind(target);
+      target.disconnectSockets = (close?: boolean) => {
+        events.push('sockets-disconnected');
+        disconnectedRooms.push({ room, close });
+        return originalDisconnect(close);
+      };
+      return target;
+    }) as any);
+
     const result = await resetPassword({ token: rawToken, newPassword: 'NewPassword@123' });
     assert.equal(result.success, true);
     assert.deepEqual(userUpdateData.tokenVersion, { increment: 1 });
-    assert.deepEqual(events, ['tx-committed']);
+    assert.deepEqual(events, ['tx-committed', 'sockets-disconnected']);
+    assert.deepEqual(disconnectedRooms, [{ room: socketServer.userRoom(USER_ID), close: true }]);
   });
 
   test('changeMyPassword increments tokenVersion in tx and logout does NOT increment tokenVersion', async () => {
     const currentHash = await bcrypt.hash('OldPassword@123', 4);
     let userUpdateData: any;
     let logoutTouchedUser = false;
+    const events: string[] = [];
+    const disconnectedRooms: Array<{ room: string; close: boolean | undefined }> = [];
+
+    const { server } = await createHttpServer();
+    undo.push(() => {
+      server.close();
+    });
+    const io = socketServer.initSocketServer(server, {
+      findUserById: async (userId) => ({ id: userId, accountStatus: 'ACTIVE', tokenVersion: 0 }),
+    });
+    const originalIn = io.in.bind(io);
+    stub(io, 'in', ((room: string) => {
+      const target = originalIn(room);
+      const originalDisconnect = target.disconnectSockets.bind(target);
+      target.disconnectSockets = (close?: boolean) => {
+        events.push('sockets-disconnected');
+        disconnectedRooms.push({ room, close });
+        return originalDisconnect(close);
+      };
+      return target;
+    }) as any);
 
     stub(prisma.user, 'findUnique', async () => ({
       id: USER_ID,
       accountStatus: 'ACTIVE',
       passwordHash: currentHash,
     }) as any);
-    stub(prisma, '$transaction', async (run: any) => run(prisma));
+    stub(prisma, '$transaction', async (run: any) => {
+      const res = await run(prisma);
+      events.push('tx-committed');
+      return res;
+    });
     stub(prisma, '$queryRaw', async () => [{
       id: USER_ID,
       account_status: 'ACTIVE',
@@ -272,6 +317,8 @@ describe('BE-175 Task 3: token_version, TTL, revocation & enumeration hardening'
     });
     assert.ok(changed.message);
     assert.deepEqual(userUpdateData.tokenVersion, { increment: 1 });
+    assert.deepEqual(events, ['tx-committed', 'sockets-disconnected']);
+    assert.deepEqual(disconnectedRooms, [{ room: socketServer.userRoom(USER_ID), close: true }]);
 
     // Logout must NOT update user or increment tokenVersion
     stub(prisma.user, 'update', async () => {
@@ -359,6 +406,7 @@ describe('BE-175 Task 3: token_version, TTL, revocation & enumeration hardening'
 
   test('login executes bcrypt.compare even when user does not exist', async () => {
     setJwtSecret();
+    assert.equal(bcrypt.getRounds(DUMMY_BCRYPT_HASH), 12);
     let compareCalls = 0;
     stub(bcrypt, 'compare', async () => {
       compareCalls += 1;

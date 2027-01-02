@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { describe, test } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 import express from 'express';
 import { app } from '../../src/app';
 import { errorHandler } from '../../src/common/middleware/error-handler';
@@ -12,7 +12,19 @@ import { signAccessToken } from '../../src/modules/auth/auth.security';
 import { ResidenceReportRepository } from '../../src/modules/residence-reports/residence-report.repository';
 import { ResidenceReportService } from '../../src/modules/residence-reports/residence-report.service';
 
-process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
+const previousJwtSecret = process.env.JWT_SECRET;
+
+before(() => {
+  process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
+});
+
+after(() => {
+  if (previousJwtSecret === undefined) {
+    delete process.env.JWT_SECRET;
+  } else {
+    process.env.JWT_SECRET = previousJwtSecret;
+  }
+});
 
 async function withServer<T>(
   expressApp: express.Express,
@@ -69,6 +81,9 @@ describe('BE-175 Task 1: HTTP security headers, Cache-Control, and JSON 404', ()
       assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
       assert.ok(res.headers.get('content-security-policy')?.includes("default-src 'none'"));
       assert.ok(res.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
+      if (process.env.NODE_ENV !== 'production') {
+        assert.equal(res.headers.get('strict-transport-security'), null);
+      }
     });
   });
 
