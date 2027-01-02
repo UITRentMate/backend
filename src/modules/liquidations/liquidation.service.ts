@@ -30,6 +30,10 @@ import {
   type HoldActor,
 } from '../contracts/contract.repository';
 import {
+  markInvoiceCancelled,
+  releaseRepairTicketsForInvoice,
+} from '../invoices/invoice.repository';
+import {
   canonicalizeUploadedEvidenceRef,
   mediaService,
   resolveAssetUrl,
@@ -72,6 +76,47 @@ const LIQUIDATION_METER_PHOTO_FOLDERS = [
   'rentmate/liquidations',
   'rentmate/meter-readings',
 ] as const;
+
+const ISSUED_MONTHLY_INVOICE_STATUSES = [
+  INVOICE_STATUS.ISSUED,
+  INVOICE_STATUS.PARTIALLY_PAID,
+  INVOICE_STATUS.OVERDUE,
+  INVOICE_STATUS.PAID,
+] as const;
+
+const DRAFT_MONTHLY_CANCEL_REASON = 'Đã hủy hóa đơn nháp để chuyển sang quyết toán thanh lý';
+
+async function cancelDraftMonthlyInvoicesForLiquidation(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  actorId: string,
+): Promise<void> {
+  const drafts = await tx.invoice.findMany({
+    where: {
+      contractId,
+      invoiceType: INVOICE_TYPE.MONTHLY,
+      status: INVOICE_STATUS.DRAFT,
+    },
+    select: { id: true, status: true },
+  });
+
+  for (const draft of drafts) {
+    await markInvoiceCancelled(tx, draft.id, DRAFT_MONTHLY_CANCEL_REASON);
+    await releaseRepairTicketsForInvoice(tx, draft.id);
+    await recordAuditLog(tx, {
+      actorId,
+      entityType: AUDIT_ENTITY_TYPE.INVOICE,
+      entityId: draft.id,
+      action: AUDIT_ACTION.INVOICE_CANCELLED,
+      oldData: { status: draft.status },
+      newData: {
+        status: INVOICE_STATUS.CANCELLED,
+        cancelledReason: DRAFT_MONTHLY_CANCEL_REASON,
+        cancelledForLiquidationContractId: contractId,
+      },
+    });
+  }
+}
 
 async function withLockedLiquidation<T>(
   liquidationId: string,
@@ -211,6 +256,7 @@ function buildLiquidationInvoiceCalculation(
   const m = input.actualMoveout.getUTCMonth() + 1;
   const hasMonthlyInvoiceForMoveoutMonth = contract.invoices.some((inv) =>
     inv.invoiceType === INVOICE_TYPE.MONTHLY
+    && ISSUED_MONTHLY_INVOICE_STATUSES.some((s) => s === inv.status)
     && inv.billingMonth !== null
     && inv.billingMonth.getUTCFullYear() === y
     && inv.billingMonth.getUTCMonth() + 1 === m,
@@ -349,6 +395,7 @@ export async function createContractLiquidation(
       })),
     };
 
+    await cancelDraftMonthlyInvoicesForLiquidation(tx, contract.id, landlordId);
     const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
     const chain = contract.renewedFromId
       ? await resolveTenancyContractChain(tx, contract)
@@ -633,6 +680,7 @@ export async function confirmLiquidation(tenantId: string, liquidationId: string
     const balance = liq.finalBalance.toNumber();
     let nextStatus: string;
     let finalizedAt: Date | null = null;
+    let nextResponseDeadline: Date | undefined;
 
     if (balance === 0) {
       nextStatus = LIQUIDATION_STATUS.CONFIRMED;
@@ -644,9 +692,20 @@ export async function confirmLiquidation(tenantId: string, liquidationId: string
       await closeContractAndReleaseRoom(tx, liq.contractId, liq.contract.roomId, liq.targetRoomStatus, now, liq.invoiceId, true, tenantId);
     } else if (balance > 0) {
       nextStatus = LIQUIDATION_STATUS.AWAITING_PAYMENT;
+      const minPaymentDeadline = new Date(now.getTime() + CONTRACT_LIFECYCLE_RULES.LIQUIDATION_RESPONSE_WAIT_MS);
+      const existingInvoice = await tx.invoice.findUnique({
+        where: { id: liq.invoiceId },
+        select: { dueAt: true },
+      });
+      const nextDueAt = existingInvoice?.dueAt && existingInvoice.dueAt > minPaymentDeadline
+        ? existingInvoice.dueAt
+        : minPaymentDeadline;
+      nextResponseDeadline = liq.responseDeadline && liq.responseDeadline > minPaymentDeadline
+        ? liq.responseDeadline
+        : minPaymentDeadline;
       await tx.invoice.update({
         where: { id: liq.invoiceId },
-        data: { status: INVOICE_STATUS.ISSUED, issuedAt: now },
+        data: { status: INVOICE_STATUS.ISSUED, issuedAt: now, dueAt: nextDueAt },
       });
       await cancelMergedOldInvoices(tx, liq.contractId, liq.invoiceId, tenantId);
     } else {
@@ -655,7 +714,11 @@ export async function confirmLiquidation(tenantId: string, liquidationId: string
 
     const updated = await tx.liquidation.update({
       where: { id: liq.id },
-      data: { status: nextStatus, finalizedAt },
+      data: {
+        status: nextStatus,
+        finalizedAt,
+        ...(nextResponseDeadline ? { responseDeadline: nextResponseDeadline } : {}),
+      },
     });
 
     await recordAuditLog(tx, {
@@ -944,6 +1007,7 @@ export async function unilateralContractLiquidation(
         const activeStartDateOnly = getTodayUtc7Date(activeStartRaw);
         const hasMonthlyInvoiceForMoveoutMonth = contract.invoices.some((inv) =>
           inv.invoiceType === INVOICE_TYPE.MONTHLY
+          && ISSUED_MONTHLY_INVOICE_STATUSES.some((s) => s === inv.status)
           && inv.billingMonth !== null
           && inv.billingMonth.getUTCFullYear() === y
           && inv.billingMonth.getUTCMonth() + 1 === m,
@@ -959,6 +1023,7 @@ export async function unilateralContractLiquidation(
           proratedRent = calculateProratedRent(contract.rentSnapshot.toNumber(), totalDays, activeDays);
         }
 
+        await cancelDraftMonthlyInvoicesForLiquidation(tx, contract.id, landlordId);
         const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
         const repairTickets = await findUnbilledTenantRepairTickets(tx, contract.roomId, undefined, tenancyStartedAt);
         const repairTotal = repairTickets.reduce((sum, t) => sum + (t.repairCost?.toNumber() ?? 0), 0);
