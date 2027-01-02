@@ -1,8 +1,15 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { AI_DEGRADED_STATUS } from '../../common/constants/ai.constants';
-import { ApiError } from '../../common/errors/api-error';
+import {
+  createRateLimitMiddleware,
+  MAX_RATE_LIMIT_BUCKETS,
+  normalizeIpKey,
+  resetAllRateLimitersForTest,
+} from '../../common/middleware/rate-limit.middleware';
 import { createDefaultGeminiClient, type AiClient } from '../../infrastructure/ai/gemini.client';
+
+export { MAX_RATE_LIMIT_BUCKETS };
 
 export type AiStatus = 'OK' | typeof AI_DEGRADED_STATUS;
 
@@ -17,22 +24,9 @@ export interface AiRateLimitOptions {
   enabled?: boolean;
 }
 
-interface RateLimitBucket {
-  count: number;
-  resetAt: number;
-}
-
-interface RateLimitState {
-  buckets: Map<string, RateLimitBucket>;
-  lastSweepAt: number;
-}
-
 const DEFAULT_RATE_LIMIT_MAX_REQUESTS = 15;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_SWEEP_INTERVAL_MS = 60_000;
-export const MAX_RATE_LIMIT_BUCKETS = 10_000;
-
-const registeredRateLimiters = new Set<RateLimitState>();
+const AI_RATE_LIMIT_MESSAGE = 'Bạn đã gửi quá nhiều yêu cầu AI. Vui lòng thử lại sau.';
 
 /**
  * Danh sách tên trường nhạy cảm bị loại bỏ đệ quy ở Lớp 2.
@@ -176,18 +170,6 @@ export function parseAndValidateAiJson<T>(raw: unknown, schema: z.ZodType<T>): T
   return parsed.success ? parsed.data : null;
 }
 
-function sweepExpiredBuckets(state: RateLimitState, now: number): void {
-  if (now - state.lastSweepAt < RATE_LIMIT_SWEEP_INTERVAL_MS) {
-    return;
-  }
-  state.lastSweepAt = now;
-  for (const [key, bucket] of state.buckets.entries()) {
-    if (bucket.resetAt <= now) {
-      state.buckets.delete(key);
-    }
-  }
-}
-
 /**
  * Tạo middleware giới hạn tần suất gọi các endpoint AI (mặc định 15 requests / 60s theo userId hoặc ip).
  */
@@ -202,67 +184,22 @@ export function createAiRateLimitMiddleware(options: AiRateLimitOptions = {}): R
       : DEFAULT_RATE_LIMIT_WINDOW_MS;
   const enabled = options.enabled ?? true;
 
-  const state: RateLimitState = {
-    buckets: new Map<string, RateLimitBucket>(),
-    lastSweepAt: 0,
-  };
-  registeredRateLimiters.add(state);
-
-  return (req, res, next) => {
-    if (!enabled) {
-      next();
-      return;
-    }
-
-    const now = Date.now();
-    sweepExpiredBuckets(state, now);
-
-    const currentUserId = res.locals?.currentUser?.id || res.locals?.userId;
-    const key = currentUserId
-      ? `user:${currentUserId}`
-      : `ip:${req.ip || req.socket?.remoteAddress || 'unknown'}`;
-
-    const existing = state.buckets.get(key);
-    if (!existing || existing.resetAt <= now) {
-      if (!state.buckets.has(key) && state.buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
-        const oldestKey = state.buckets.keys().next().value;
-        if (oldestKey !== undefined) {
-          state.buckets.delete(oldestKey);
-        }
-      }
-      state.buckets.set(key, {
-        count: 1,
-        resetAt: now + windowMs,
-      });
-      next();
-      return;
-    }
-
-    if (existing.count >= maxRequests) {
-      const retryAfterMs = Math.max(1, existing.resetAt - now);
-      const retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
-      res.setHeader('Retry-After', String(retryAfterSeconds));
-      next(
-        new ApiError(
-          429,
-          'RATE_LIMITED',
-          'Bạn đã gửi quá nhiều yêu cầu AI. Vui lòng thử lại sau.',
-        ),
-      );
-      return;
-    }
-
-    existing.count += 1;
-    next();
-  };
+  return createRateLimitMiddleware({
+    maxRequests,
+    windowMs,
+    enabled,
+    code: 'RATE_LIMITED',
+    message: AI_RATE_LIMIT_MESSAGE,
+    keyGenerator: (req, res) => {
+      const currentUserId = res.locals?.currentUser?.id || res.locals?.userId;
+      return currentUserId ? `user:${currentUserId}` : `ip:${normalizeIpKey(req)}`;
+    },
+  });
 }
 
 /**
  * Xóa toàn bộ state rate limiter trong bộ nhớ phục vụ kiểm thử tự động.
  */
 export function resetAiRateLimiterForTest(): void {
-  for (const state of registeredRateLimiters) {
-    state.buckets.clear();
-    state.lastSweepAt = 0;
-  }
+  resetAllRateLimitersForTest();
 }
