@@ -781,6 +781,10 @@ describe('Complaints PostgreSQL Live DB Integration Tests', () => {
 
     const tenant = await createTestUser('TENANT', 'Rollback Tenant');
     const landlord = await createTestUser('LANDLORD', 'Rollback Landlord');
+    await createTestPropertyRoomContract({
+      landlordId: landlord.id,
+      tenantId: tenant.id,
+    });
 
     const originalRecordAudit = ComplaintRepository.recordComplaintAudit;
     ComplaintRepository.recordComplaintAudit = async () => {
