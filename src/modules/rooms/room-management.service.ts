@@ -236,6 +236,14 @@ export class RoomManagementService {
       );
     }
 
+    if (existingRoom.isArchived === true) {
+      throw new ApiError(
+        409,
+        'ROOM_ARCHIVED',
+        'Không thể cập nhật thông tin phòng đã lưu trữ',
+      );
+    }
+
     // 2. Kiểm tra trùng mã phòng trong khu trọ (loại trừ chính phòng này)
     const isDuplicate = await RoomManagementRepository.checkDuplicateRoomCode(
       existingRoom.propertyId,
@@ -265,7 +273,20 @@ export class RoomManagementService {
       }
     }
 
-    // 4. Cập nhật Full Replace trong transaction qua Repository
+    // 4. Không cho giảm sức chứa tối đa xuống dưới số người đang ở thực tế
+    if (input.maxOccupants !== undefined) {
+      const currentOccupantCount =
+        await RoomManagementRepository.countCurrentRoomOccupants(roomId);
+      if (input.maxOccupants < currentOccupantCount) {
+        throw new ApiError(
+          409,
+          'MAX_OCCUPANTS_BELOW_CURRENT',
+          'Sức chứa tối đa không thể nhỏ hơn số người đang ở hiện tại',
+        );
+      }
+    }
+
+    // 5. Cập nhật Full Replace trong transaction qua Repository
     const updatedRoom = await RoomManagementRepository.updateRoomTransaction(
       roomId,
       input,
@@ -289,6 +310,22 @@ export class RoomManagementService {
         404,
         'ROOM_NOT_FOUND',
         'Phòng trọ không tồn tại hoặc bạn không có quyền truy cập',
+      );
+    }
+
+    if (room.isArchived === true) {
+      throw new ApiError(
+        409,
+        'ROOM_ARCHIVED',
+        'Không thể thay đổi trạng thái phòng đã lưu trữ',
+      );
+    }
+
+    if (room.adminLocked === true) {
+      throw new ApiError(
+        409,
+        'ROOM_ADMIN_LOCKED',
+        'Không thể thay đổi trạng thái phòng đang bị quản trị viên khóa',
       );
     }
 

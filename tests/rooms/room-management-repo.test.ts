@@ -96,9 +96,10 @@ describe('RoomManagementRepository Unit Tests', () => {
   });
 
   describe('checkActiveContractsOrRequests', () => {
-    test('trả về true nếu có hợp đồng hiệu lực (status notIn TERMINATED, CANCELLED, EXPIRED, LIQUIDATED)', async () => {
+    test('trả về true nếu có hợp đồng hiệu lực (LIVE_CONTRACT_STATUSES hoặc EXPIRED + pendingMoveout: true)', async () => {
       stub(prisma.contract, 'count', async ({ where }: any) => {
-        assert.deepEqual(where.status.notIn, ['TERMINATED', 'CANCELLED', 'EXPIRED', 'LIQUIDATED']);
+        assert.ok(Array.isArray(where.OR));
+        assert.equal(where.status, undefined);
         return 1;
       });
       stub(prisma.rentalRequest, 'count', async () => 0);
@@ -107,9 +108,12 @@ describe('RoomManagementRepository Unit Tests', () => {
       assert.equal(result, true);
     });
 
-    test('trả về true nếu có yêu cầu thuê đang chờ xử lý (status in PENDING, ACCEPTED)', async () => {
+    test('trả về true nếu có yêu cầu thuê đang chờ xử lý (status = PENDING)', async () => {
       stub(prisma.contract, 'count', async () => 0);
-      stub(prisma.rentalRequest, 'count', async () => 1);
+      stub(prisma.rentalRequest, 'count', async ({ where }: any) => {
+        assert.equal(where.status, 'PENDING');
+        return 1;
+      });
 
       const result = await RoomManagementRepository.checkActiveContractsOrRequests(mockRoomId);
       assert.equal(result, true);

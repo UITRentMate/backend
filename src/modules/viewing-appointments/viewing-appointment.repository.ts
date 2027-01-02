@@ -29,6 +29,7 @@ export class ViewingAppointmentRepository {
         occupancyStatus: 'VACANT',
         visibilityStatus: 'VISIBLE',
         isArchived: false,
+        adminLocked: false,
         property: {
           status: 'ACTIVE',
           landlord: {
@@ -69,7 +70,7 @@ export class ViewingAppointmentRepository {
   }
 
   /**
-   * Kiểm tra phòng thuộc quyền sở hữu của chủ trọ và chưa bị lưu trữ
+   * Tìm phòng thuộc quyền sở hữu của chủ trọ (trả kèm các cờ khả dụng để service báo 409 rõ ràng)
    */
   public static async findRoomOwnedByLandlord(
     roomId: string,
@@ -79,19 +80,21 @@ export class ViewingAppointmentRepository {
     return client.room.findFirst({
       where: {
         id: roomId,
-        isArchived: false,
         property: {
           landlordId,
-          status: 'ACTIVE',
         },
       },
       select: {
         id: true,
         roomCode: true,
+        adminLocked: true,
+        isArchived: true,
+        occupancyStatus: true,
         property: {
           select: {
             id: true,
             name: true,
+            status: true,
             landlordId: true,
           },
         },
@@ -239,12 +242,21 @@ export class ViewingAppointmentRepository {
           select: {
             id: true,
             roomCode: true,
+            adminLocked: true,
+            isArchived: true,
+            occupancyStatus: true,
             property: {
               select: {
                 id: true,
                 name: true,
                 address: true,
+                status: true,
                 landlordId: true,
+                landlord: {
+                  select: {
+                    accountStatus: true,
+                  },
+                },
               },
             },
           },

@@ -353,6 +353,7 @@ describe('RoomManagementService Unit Tests', () => {
       stub(RoomManagementRepository, 'findLandlordRoomById', async () => mockRawRoom);
       stub(RoomManagementRepository, 'checkDuplicateRoomCode', async () => false);
       stub(RoomManagementRepository, 'validateAmenityIds', async () => true);
+      stub(RoomManagementRepository, 'countCurrentRoomOccupants', async () => 0);
       stub(RoomManagementRepository, 'updateRoomTransaction', async () => ({
         ...mockRawRoom,
         roomCode: 'P.301-VIP',
