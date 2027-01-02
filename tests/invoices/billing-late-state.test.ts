@@ -241,3 +241,31 @@ test('custom dailyRate is respected by computeEffectiveLateFee and computeInvoic
     },
   );
 });
+
+test('NaN and Infinity storedLateFee throw RangeError in computeEffectiveLateFee and computeInvoiceLateState', () => {
+  const dueAt = new Date('2026-10-10T10:00:00.000+07:00');
+  const atDate = new Date('2026-10-13T10:00:00.000+07:00');
+
+  for (const invalidFee of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(
+      () =>
+        computeEffectiveLateFee({
+          status: INVOICE_STATUS.ISSUED,
+          dueAt,
+          storedLateFee: invalidFee,
+          atDate,
+        }),
+      RangeError,
+    );
+    assert.throws(
+      () =>
+        computeInvoiceLateState({
+          status: INVOICE_STATUS.ISSUED,
+          dueAt,
+          storedLateFee: invalidFee,
+          atDate,
+        }),
+      RangeError,
+    );
+  }
+});

@@ -329,6 +329,7 @@ describe('BE-176 Task 3: Renewal meter chain, final-month billing, liquidation &
           liquidation: null,
         }),
       },
+      invoice: { findMany: async () => [] },
       repairTicket: { findMany: async () => [] },
       meterReading: { findFirst: async () => null, findMany: async () => [] },
       complaint: { count: async () => 0 },
@@ -407,6 +408,55 @@ describe('BE-176 Task 3: Renewal meter chain, final-month billing, liquidation &
 
     assert.equal(result.electricity, 1500);
     assert.equal(result.water, 42);
+
+    // Verify billingMonth: null sorts last and equal (billingMonth, recordedAt) tie-breaks by id desc
+    const tieBreakTx = {
+      meterReading: {
+        findMany: async (args: Record<string, unknown>) => {
+          const where = args.where as { meterType: string };
+          if (where.meterType === 'ELECTRICITY') {
+            return [
+              {
+                id: 'r-null-month',
+                currentValue: new Prisma.Decimal('9999.000'),
+                recordedAt: new Date('2026-12-01T00:00:00.000Z'),
+                invoice: { billingMonth: null },
+              },
+              {
+                id: 'r-tie-a',
+                currentValue: new Prisma.Decimal('1600.000'),
+                recordedAt: new Date('2026-07-01T00:00:00.000Z'),
+                invoice: { billingMonth: new Date('2026-07-01T00:00:00.000Z') },
+              },
+              {
+                id: 'r-tie-b',
+                currentValue: new Prisma.Decimal('1700.000'),
+                recordedAt: new Date('2026-07-01T00:00:00.000Z'),
+                invoice: { billingMonth: new Date('2026-07-01T00:00:00.000Z') },
+              },
+            ];
+          }
+          return [
+            {
+              id: 'w-null-month',
+              currentValue: new Prisma.Decimal('99.000'),
+              recordedAt: new Date('2026-12-01T00:00:00.000Z'),
+              invoice: { billingMonth: null },
+            },
+            {
+              id: 'w-dated',
+              currentValue: new Prisma.Decimal('45.000'),
+              recordedAt: new Date('2026-06-01T00:00:00.000Z'),
+              invoice: { billingMonth: new Date('2026-06-01T00:00:00.000Z') },
+            },
+          ];
+        },
+      },
+    } as unknown as Prisma.TransactionClient;
+
+    const tieResult = await findLatestMeterReadings(tieBreakTx, [C2_ID, C1_ID]);
+    assert.equal(tieResult.electricity, 1700);
+    assert.equal(tieResult.water, 45);
   });
 
   test('7. CT01 residence-report resolves CONTRACT_HOLDER moveInDate to tenancy root (2026-01-01) and excludes from newResidentsWithinDays=30', async () => {

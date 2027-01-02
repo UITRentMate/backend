@@ -126,6 +126,8 @@ function makeContract(overrides: Partial<ContractForMeterReading> = {}): Contrac
 function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDeps {
   return {
     runInTransaction: async (fn) => fn({} as Prisma.TransactionClient),
+    lockHoldRoom: async () => {},
+    lockHoldContract: async () => {},
     lockContractRow: async () => {},
     lockInvoiceRow: async () => {},
     findContractForMeterReading: async () => makeContract(),

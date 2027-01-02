@@ -77,6 +77,18 @@ export function calculateOverdueDays(dueAt: Date, atDate: Date = new Date()): nu
   return Math.max(0, diffDays);
 }
 
+function validateStoredLateFee(storedLateFee: number): void {
+  if (!Number.isFinite(storedLateFee)) {
+    throw new RangeError('Phí phạt trễ hạn đã lưu không hợp lệ');
+  }
+}
+
+function validateDailyLateFeeRate(dailyRate: number): void {
+  if (!Number.isFinite(dailyRate) || dailyRate < 0) {
+    throw new RangeError('Đơn giá phạt quá hạn không hợp lệ');
+  }
+}
+
 /**
  * Tính tiền phạt trễ hạn mặc định 50.000đ / ngày kể từ sau ngày hết hạn.
  */
@@ -85,9 +97,7 @@ export function calculateDailyLateFee(
   atDate: Date = new Date(),
   dailyRate: number = BILLING_RULES.DAILY_LATE_FEE_VND,
 ): number {
-  if (!Number.isFinite(dailyRate) || dailyRate < 0) {
-    throw new RangeError('Đơn giá phạt quá hạn không hợp lệ');
-  }
+  validateDailyLateFeeRate(dailyRate);
 
   const overdueDays = calculateOverdueDays(dueAt, atDate);
   return overdueDays * dailyRate;
@@ -125,6 +135,7 @@ export interface InvoiceLateState {
  * với hóa đơn đang mở, lấy max(storedLateFee, phí phạt live theo ngày dương lịch Việt Nam).
  */
 export function computeEffectiveLateFee(input: InvoiceLateFeeInput): number {
+  validateStoredLateFee(input.storedLateFee);
   if (NON_OVERDUE_INVOICE_STATUSES.has(input.status) || !input.dueAt) {
     return input.storedLateFee;
   }
@@ -141,6 +152,7 @@ export function computeEffectiveLateFee(input: InvoiceLateFeeInput): number {
  * Tổng hợp trạng thái quá hạn hiệu lực của hóa đơn theo quy tắc ngày dương lịch Việt Nam (UTC+7).
  */
 export function computeInvoiceLateState(input: InvoiceLateFeeInput): InvoiceLateState {
+  validateStoredLateFee(input.storedLateFee);
   if (NON_OVERDUE_INVOICE_STATUSES.has(input.status) || !input.dueAt) {
     return {
       overdueDays: 0,
@@ -150,9 +162,12 @@ export function computeInvoiceLateState(input: InvoiceLateFeeInput): InvoiceLate
     };
   }
 
+  const dailyRate = input.dailyRate ?? BILLING_RULES.DAILY_LATE_FEE_VND;
+  validateDailyLateFeeRate(dailyRate);
   const atDate = input.atDate ?? new Date();
   const overdueDays = calculateOverdueDays(input.dueAt, atDate);
-  const effectiveLateFee = computeEffectiveLateFee({ ...input, atDate });
+  const liveLateFee = overdueDays * dailyRate;
+  const effectiveLateFee = Math.max(input.storedLateFee, liveLateFee);
   const isOverdue = input.status === INVOICE_STATUS.OVERDUE || overdueDays >= 1;
   const effectiveStatus = isOverdue ? INVOICE_STATUS.OVERDUE : input.status;
 

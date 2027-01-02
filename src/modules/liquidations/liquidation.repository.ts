@@ -195,24 +195,33 @@ export async function closeContractAndReleaseRoom(
   closeOldInvoices = true,
   actorId?: string,
 ) {
-  const contract = await tx.contract.update({
+  const existingContract = await tx.contract.findUnique({
     where: { id: contractId },
-    data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
-    select: { tenantId: true, rentalRequestId: true },
+    select: { status: true, tenantId: true, rentalRequestId: true },
   });
-  await tx.contractResident.updateMany({
-    where: { contractId, leftAt: null },
-    data: { leftAt: now },
-  });
-  await tx.room.update({
-    where: { id: roomId },
-    data: { occupancyStatus: targetRoomStatus },
-  });
-  await tx.terminationNotice.updateMany({
-    where: { contractId, status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
-    data: { status: TERMINATION_NOTICE_STATUS.COMPLETED },
-  });
-  await unlockGroupByRentalRequestId(tx, contract.rentalRequestId);
+  if (!existingContract) {
+    return;
+  }
+
+  if (existingContract.status !== CONTRACT_STATUS.TERMINATED) {
+    await tx.contract.update({
+      where: { id: contractId },
+      data: { status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false },
+    });
+    await tx.contractResident.updateMany({
+      where: { contractId, leftAt: null },
+      data: { leftAt: now },
+    });
+    await tx.room.update({
+      where: { id: roomId },
+      data: { occupancyStatus: targetRoomStatus },
+    });
+    await tx.terminationNotice.updateMany({
+      where: { contractId, status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
+      data: { status: TERMINATION_NOTICE_STATUS.COMPLETED },
+    });
+    await unlockGroupByRentalRequestId(tx, existingContract.rentalRequestId);
+  }
 
   if (closeOldInvoices) {
     // Đóng các hóa đơn cũ đã gộp vào oldDebt của bảng thanh lý để tránh thu trùng & kẹt hasBadDebt.
@@ -254,7 +263,7 @@ export async function closeContractAndReleaseRoom(
     }
     const remainingOverdue = await tx.invoice.count({
       where: {
-        contract: { tenantId: contract.tenantId },
+        contract: { tenantId: existingContract.tenantId },
         OR: [
           { status: INVOICE_STATUS.OVERDUE },
           {
@@ -265,7 +274,7 @@ export async function closeContractAndReleaseRoom(
       },
     });
     if (remainingOverdue === 0) {
-      await tx.user.update({ where: { id: contract.tenantId }, data: { hasBadDebt: false } });
+      await tx.user.update({ where: { id: existingContract.tenantId }, data: { hasBadDebt: false } });
     }
   }
 }
@@ -343,7 +352,6 @@ export async function findLatestMeterReadings(
     tx.meterReading.findMany({
       where: { ...baseWhere, meterType: 'ELECTRICITY' },
       orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-      take: 20,
       select: {
         id: true,
         currentValue: true,
@@ -354,7 +362,6 @@ export async function findLatestMeterReadings(
     tx.meterReading.findMany({
       where: { ...baseWhere, meterType: 'WATER' },
       orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-      take: 20,
       select: {
         id: true,
         currentValue: true,

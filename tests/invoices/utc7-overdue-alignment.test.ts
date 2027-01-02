@@ -168,6 +168,22 @@ describe('BE-177 Task 3: AI get_my_invoices UTC+7 & DRAFT exclusion', () => {
     assert.equal(invoices[0].lateFee, 0);
     assert.equal(invoices[0].status, INVOICE_STATUS.ISSUED);
   });
+
+  test('null rawArgs returns ok: false instead of throwing TypeError', async () => {
+    const mockDb = {
+      contract: { findMany: async () => [] },
+      invoice: { findMany: async () => [] },
+    } as unknown as typeof prisma;
+
+    const executeTool = createTenantToolExecutor({
+      user: { id: TENANT_ID, role: 'TENANT', fullName: 'Tenant', accountStatus: 'ACTIVE' },
+      collector: new AssistantToolCollector(),
+      db: mockDb,
+    });
+
+    const result = await executeTool('get_my_invoices', null as unknown as Record<string, unknown>);
+    assert.equal(result.ok, false);
+  });
 });
 
 describe('BE-177 Task 3: rental-request.validation UTC+7 day boundary', () => {

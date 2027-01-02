@@ -145,7 +145,7 @@ export function findProofForLandlordReview(
     include: {
       invoice: {
         include: {
-          contract: { select: { id: true, tenantId: true } },
+          contract: { select: { id: true, tenantId: true, roomId: true } },
         },
       },
     },
