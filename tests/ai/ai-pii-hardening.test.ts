@@ -26,6 +26,8 @@ import {
   AssistantToolCollector,
   createTenantToolExecutor,
 } from '../../src/modules/ai/assistant.tools';
+import { createAssistantHistoryRepository } from '../../src/modules/ai/assistant-history.repository';
+import { ApiError } from '../../src/common/errors/api-error';
 import type { CurrentUser } from '../../src/common/middleware/require-role';
 
 describe('BE-180 Task 1 — AI PII Hardening', () => {
@@ -718,5 +720,139 @@ describe('BE-180 Task 2 — Invoice Cap, Tool Error Logging & Narrow AI Fallback
         console.error = origError;
       }
     });
+  });
+});
+
+describe('BE-180 Task 3 — Row-Level Lock in updateMessageActionStatus', () => {
+  const userId = '550e8400-e29b-41d4-a716-446655440201';
+  const messageId = '550e8400-e29b-41d4-a716-446655440202';
+
+  function makeDraftRow() {
+    return {
+      id: messageId,
+      role: 'assistant',
+      content: 'Thẻ xác nhận đặt lịch',
+      metadata: {
+        pendingAction: {
+          type: 'CREATE_VIEWING_APPOINTMENT',
+          status: 'DRAFT',
+          payload: {
+            roomId: '550e8400-e29b-41d4-a716-446655440203',
+            scheduledAt: '2026-05-01T09:00:00.000Z',
+            contactPhone: '0912345678',
+          },
+        },
+      },
+      createdAt: new Date('2026-04-01T00:00:00.000Z'),
+    };
+  }
+
+  test('executes FOR UPDATE OF m query before findUnique and update, transitions DRAFT and blanks contactPhone', async () => {
+    const callOrder: string[] = [];
+    let capturedSql = '';
+    let capturedParams: unknown[] = [];
+    let updatedData: Record<string, unknown> | undefined;
+
+    const tx = {
+      $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        callOrder.push('$queryRaw');
+        capturedSql = strings.join('?');
+        capturedParams = values;
+        return [{ id: messageId }];
+      },
+      aiMessage: {
+        findFirst: async () => {
+          callOrder.push('findFirst');
+          return makeDraftRow();
+        },
+        findUnique: async (args: { where: { id: string } }) => {
+          callOrder.push('findUnique');
+          assert.equal(args.where.id, messageId);
+          return makeDraftRow();
+        },
+        update: async (args: { where: { id: string }; data: Record<string, unknown> }) => {
+          callOrder.push('update');
+          updatedData = args.data;
+          return {
+            ...makeDraftRow(),
+            metadata: args.data.metadata,
+          };
+        },
+      },
+    };
+
+    const mockDb = {
+      $transaction: async <T>(fn: (client: typeof tx) => Promise<T>) => fn(tx),
+    };
+
+    const repo = createAssistantHistoryRepository(mockDb as any);
+    const updated = await repo.updateMessageActionStatus(userId, messageId, {
+      status: 'CONFIRMED',
+      resultId: 'appt-1',
+      resultPath: '/appointments/appt-1',
+    });
+
+    assert.deepEqual(callOrder, ['$queryRaw', 'findUnique', 'update']);
+    assert.match(capturedSql, /FOR UPDATE OF m/i);
+    assert.match(capturedSql, /ai_messages/i);
+    assert.match(capturedSql, /ai_conversations/i);
+    assert.match(capturedSql, /conversation_id/i);
+    assert.match(capturedSql, /user_id/i);
+    assert.deepEqual(capturedParams, [messageId, userId]);
+
+    const nextMeta = updatedData?.metadata as {
+      pendingAction: {
+        status: string;
+        resultId?: string;
+        resultPath?: string;
+        payload: { contactPhone: string };
+      };
+    };
+    assert.equal(nextMeta.pendingAction.status, 'CONFIRMED');
+    assert.equal(nextMeta.pendingAction.resultId, 'appt-1');
+    assert.equal(nextMeta.pendingAction.resultPath, '/appointments/appt-1');
+    assert.equal(nextMeta.pendingAction.payload.contactPhone, '');
+    assert.equal(updated.metadata?.pendingAction?.status, 'CONFIRMED');
+  });
+
+  test('throws ApiError 404 NOT_FOUND without calling findUnique or update when lock query returns empty array', async () => {
+    const callOrder: string[] = [];
+
+    const tx = {
+      $queryRaw: async () => {
+        callOrder.push('$queryRaw');
+        return [];
+      },
+      aiMessage: {
+        findFirst: async () => {
+          callOrder.push('findFirst');
+          return makeDraftRow();
+        },
+        findUnique: async () => {
+          callOrder.push('findUnique');
+          return makeDraftRow();
+        },
+        update: async () => {
+          callOrder.push('update');
+          return makeDraftRow();
+        },
+      },
+    };
+
+    const mockDb = {
+      $transaction: async <T>(fn: (client: typeof tx) => Promise<T>) => fn(tx),
+    };
+
+    const repo = createAssistantHistoryRepository(mockDb as any);
+    await assert.rejects(
+      () => repo.updateMessageActionStatus(userId, messageId, { status: 'CANCELLED' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.statusCode, 404);
+        assert.equal(err.code, 'NOT_FOUND');
+        return true;
+      },
+    );
+    assert.deepEqual(callOrder, ['$queryRaw']);
   });
 });

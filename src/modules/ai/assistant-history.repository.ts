@@ -147,11 +147,19 @@ export function createAssistantHistoryRepository(
 
     async updateMessageActionStatus(userId, messageId, input) {
       return db.$transaction(async (tx) => {
-        const existing = await tx.aiMessage.findFirst({
-          where: {
-            id: messageId,
-            conversation: { userId },
-          },
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT m.id
+          FROM ai_messages m
+          INNER JOIN ai_conversations c ON c.id = m.conversation_id
+          WHERE m.id = ${messageId}::uuid
+            AND c.user_id = ${userId}::uuid
+          FOR UPDATE OF m
+        `;
+        if (locked.length === 0) {
+          throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy tin nhắn trợ lý AI');
+        }
+        const existing = await tx.aiMessage.findUnique({
+          where: { id: locked[0].id },
           select: {
             id: true,
             role: true,
