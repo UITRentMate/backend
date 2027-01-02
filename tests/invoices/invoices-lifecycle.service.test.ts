@@ -83,6 +83,7 @@ function makeLifecycleInvoice(overrides: Partial<InvoiceLifecycleRow> = {}): Inv
     contract: {
       id: contractId,
       tenantId,
+      status: CONTRACT_STATUS.ACTIVE,
       room: {
         id: roomId,
         roomCode: 'P101',

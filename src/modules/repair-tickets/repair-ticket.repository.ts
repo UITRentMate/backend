@@ -103,16 +103,25 @@ export class RepairTicketRepository {
     const contract = await db.contract.findFirst({
       where: {
         roomId,
-        status: CONTRACT_STATUS.ACTIVE,
-        OR: [
-          { tenantId: userId },
+        AND: [
           {
-            contractResidents: {
-              some: {
-                userId,
-                leftAt: null,
+            OR: [
+              { status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] } },
+              { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+            ],
+          },
+          {
+            OR: [
+              { tenantId: userId },
+              {
+                contractResidents: {
+                  some: {
+                    userId,
+                    leftAt: null,
+                  },
+                },
               },
-            },
+            ],
           },
         ],
       },
@@ -151,19 +160,28 @@ export class RepairTicketRepository {
   ): Promise<ActiveResidencyMatch | null> {
     const contract = await db.contract.findFirst({
       where: {
-        status: CONTRACT_STATUS.ACTIVE,
         room: {
           propertyId,
         },
-        OR: [
-          { tenantId: userId },
+        AND: [
           {
-            contractResidents: {
-              some: {
-                userId,
-                leftAt: null,
+            OR: [
+              { status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] } },
+              { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+            ],
+          },
+          {
+            OR: [
+              { tenantId: userId },
+              {
+                contractResidents: {
+                  some: {
+                    userId,
+                    leftAt: null,
+                  },
+                },
               },
-            },
+            ],
           },
         ],
       },

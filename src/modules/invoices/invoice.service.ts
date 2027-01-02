@@ -40,7 +40,9 @@ import {
   createDraftMonthlyInvoice,
   findActiveMonthlyInvoiceForMonth,
   findBillableRepairTickets,
+  findBilledRepairTicketsForInvoice,
   findContractForMeterReading,
+  findDescendantContractIds,
   findExistingMeterReadingOnInvoice,
   findInvoiceByIdForContract,
   findInvoiceForLifecycle,
@@ -48,6 +50,7 @@ import {
   findInvoicesForActor,
   findInvoiceWithDetailsById,
   findMeterReadingsOnInvoice,
+  findNextMeterReading,
   findPreviousMeterReading,
   findRoomForMeterReadingAccess,
   findRoomMeterReadings,
@@ -56,6 +59,7 @@ import {
   markInvoiceCancelled,
   markInvoiceIssued,
   markRepairTicketsBilled,
+  releaseRepairTicketsByIds,
   releaseRepairTicketsForInvoice,
   replaceInvoiceItemsAndUpdateTotals,
   runInInvoiceTransaction,
@@ -329,6 +333,23 @@ async function resolvePreviousValue(
   return resolveHandoverBaseline(contract, meterType, chain.rootHandover);
 }
 
+function isAllowedRenewedFinalMonth(
+  contract: {
+    status?: string;
+    renewedContracts?: Array<{ id: string; startDate: Date }>;
+  },
+  billingMonthDate?: Date | null,
+): boolean {
+  const nextContract = contract.renewedContracts?.[0];
+  return (
+    contract.status === CONTRACT_RENEWED_STATUS &&
+    nextContract !== undefined &&
+    billingMonthDate !== undefined &&
+    billingMonthDate !== null &&
+    billingMonthDate.getTime() < startOfDateOnlyUtc(nextContract.startDate)
+  );
+}
+
 function assertContractActiveAndInvoiceEditable(
   contract: ContractForMeterReading | null,
   existingInvoice: { id: string; status: string } | null,
@@ -338,14 +359,10 @@ function assertContractActiveAndInvoiceEditable(
     throw contractNotFound();
   }
 
-  const nextContract = contract.renewedContracts?.[0];
-  const isAllowedRenewedFinalMonth =
-    contract.status === CONTRACT_RENEWED_STATUS &&
-    nextContract !== undefined &&
-    billingMonthDate !== undefined &&
-    billingMonthDate.getTime() < startOfDateOnlyUtc(nextContract.startDate);
-
-  if (contract.status !== CONTRACT_STATUS.ACTIVE && !isAllowedRenewedFinalMonth) {
+  if (
+    contract.status !== CONTRACT_STATUS.ACTIVE &&
+    !isAllowedRenewedFinalMonth(contract, billingMonthDate)
+  ) {
     throw new ApiError(
       409,
       'INVALID_CONTRACT_STATUS',
@@ -373,6 +390,8 @@ export interface InvoiceServiceDeps {
   findContractForMeterReading: typeof findContractForMeterReading;
   findRoomForMeterReadingAccess: typeof findRoomForMeterReadingAccess;
   findPreviousMeterReading: typeof findPreviousMeterReading;
+  findNextMeterReading?: typeof findNextMeterReading;
+  findDescendantContractIds?: typeof findDescendantContractIds;
   findExistingMeterReadingOnInvoice: typeof findExistingMeterReadingOnInvoice;
   findMeterReadingsOnInvoice: typeof findMeterReadingsOnInvoice;
   findActiveMonthlyInvoiceForMonth: typeof findActiveMonthlyInvoiceForMonth;
@@ -387,10 +406,12 @@ export interface InvoiceServiceDeps {
   markInvoiceIssued: typeof markInvoiceIssued;
   markInvoiceCancelled: typeof markInvoiceCancelled;
   findBillableRepairTickets: typeof findBillableRepairTickets;
+  findBilledRepairTicketsForInvoice?: typeof findBilledRepairTicketsForInvoice;
   resolveTenancyStartedAt?: typeof resolveTenancyStartedAt;
   resolveTenancyContractChain?: typeof resolveTenancyContractChain;
   markRepairTicketsBilled: typeof markRepairTicketsBilled;
   releaseRepairTicketsForInvoice: typeof releaseRepairTicketsForInvoice;
+  releaseRepairTicketsByIds?: typeof releaseRepairTicketsByIds;
   replaceInvoiceItemsAndUpdateTotals: typeof replaceInvoiceItemsAndUpdateTotals;
   upsertMeterReading: typeof upsertMeterReading;
   findRoomMeterReadings: typeof findRoomMeterReadings;
@@ -410,6 +431,8 @@ const defaultDeps: InvoiceServiceDeps = {
   findContractForMeterReading,
   findRoomForMeterReadingAccess,
   findPreviousMeterReading,
+  findNextMeterReading,
+  findDescendantContractIds,
   findExistingMeterReadingOnInvoice,
   findMeterReadingsOnInvoice,
   findActiveMonthlyInvoiceForMonth,
@@ -424,10 +447,12 @@ const defaultDeps: InvoiceServiceDeps = {
   markInvoiceIssued,
   markInvoiceCancelled,
   findBillableRepairTickets,
+  findBilledRepairTicketsForInvoice,
   resolveTenancyStartedAt,
   resolveTenancyContractChain,
   markRepairTicketsBilled,
   releaseRepairTicketsForInvoice,
+  releaseRepairTicketsByIds,
   replaceInvoiceItemsAndUpdateTotals,
   upsertMeterReading,
   findRoomMeterReadings,
@@ -439,6 +464,45 @@ const defaultDeps: InvoiceServiceDeps = {
 };
 
 export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
+  async function assertNextMeterReadingBounds(
+    contract: ContractForMeterReading,
+    meterType: MeterType,
+    billingMonthDate: Date,
+    currentValue: number,
+    client?: InvoiceDbClient,
+  ): Promise<void> {
+    const resolveDescendants = deps.findDescendantContractIds ?? findDescendantContractIds;
+    const descendantIds =
+      contract.renewedContracts && contract.renewedContracts.length > 0
+        ? await resolveDescendants(client ?? prisma, contract)
+        : [];
+    const findNext = deps.findNextMeterReading ?? findNextMeterReading;
+    const nextReading = await findNext(
+      contract.id,
+      meterType,
+      billingMonthDate,
+      client,
+      descendantIds,
+    );
+    if (!nextReading) {
+      return;
+    }
+    if (nextReading.invoice.status !== INVOICE_STATUS.DRAFT) {
+      throw new ApiError(
+        409,
+        'LATER_INVOICE_ALREADY_ISSUED',
+        'Không thể ghi bù chỉ số kỳ trước khi hóa đơn kỳ tiếp theo đã được phát hành',
+      );
+    }
+    if (currentValue > nextReading.currentValue.toNumber()) {
+      throw new ApiError(
+        422,
+        'INVALID_METER_READING',
+        'Chỉ số mới không được lớn hơn chỉ số đã ghi nhận của kỳ tiếp theo',
+      );
+    }
+  }
+
   async function validateAndComputeBeforeUpload(
     actor: InvoiceActor,
     contractId: string,
@@ -489,6 +553,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
     const unitPrice = resolveUnitPrice(contract, input.meterType);
 
     calculateMeterUsage(previousValue, input.currentValue, unitPrice);
+    await assertNextMeterReadingBounds(contract, input.meterType, billingMonthDate, input.currentValue);
   }
 
   async function recordMeterReading(
@@ -547,6 +612,13 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           : resolveHandoverBaseline(validContract, input.meterType, chain.rootHandover);
         const unitPrice = resolveUnitPrice(validContract, input.meterType);
         const usageCalc = calculateMeterUsage(previousValue, input.currentValue, unitPrice);
+        await assertNextMeterReadingBounds(
+          validContract,
+          input.meterType,
+          billingMonthDate,
+          input.currentValue,
+          tx,
+        );
 
         const invoice =
           existingInvoice ??
@@ -977,6 +1049,19 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         throw contractNotFound();
       }
 
+      const canAdjustForContract =
+        contract.status === CONTRACT_STATUS.ACTIVE ||
+        contract.status === CONTRACT_STATUS.LIQUIDATING ||
+        (contract.status === CONTRACT_STATUS.EXPIRED && contract.pendingMoveout === true) ||
+        contract.status === CONTRACT_RENEWED_STATUS;
+      if (!canAdjustForContract) {
+        throw new ApiError(
+          409,
+          'INVALID_CONTRACT_STATUS',
+          'Trạng thái hợp đồng hiện tại không cho phép tạo hóa đơn điều chỉnh',
+        );
+      }
+
       const targetInvoice = await deps.findInvoiceByIdForContract(
         input.adjustsInvoiceId,
         contractId,
@@ -1138,12 +1223,40 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         replaceItems,
       );
 
-      if (
-        replaceItems &&
-        existing.invoiceType === INVOICE_TYPE.MONTHLY &&
-        !input.items!.some((item) => item.itemType === INVOICE_ITEM_TYPE.REPAIR)
-      ) {
-        await deps.releaseRepairTicketsForInvoice(tx, invoiceId);
+      if (replaceItems && existing.invoiceType === INVOICE_TYPE.MONTHLY) {
+        const remainingRepairItems = input.items!.filter(
+          (item) => item.itemType === INVOICE_ITEM_TYPE.REPAIR,
+        );
+        if (remainingRepairItems.length === 0) {
+          await deps.releaseRepairTicketsForInvoice(tx, invoiceId);
+        } else {
+          const remainingCounts = new Map<string, number>();
+          for (const item of remainingRepairItems) {
+            const key = `${item.description.trim()}::${Math.round(item.quantity * item.unitPrice)}`;
+            remainingCounts.set(key, (remainingCounts.get(key) ?? 0) + 1);
+          }
+
+          const findBilled =
+            deps.findBilledRepairTicketsForInvoice ?? findBilledRepairTicketsForInvoice;
+          const linkedTickets = await findBilled(tx, invoiceId);
+          const ticketIdsToRelease: string[] = [];
+          for (const ticket of linkedTickets) {
+            const key = `Chi phí sửa chữa: ${ticket.title.trim()}::${Math.round(
+              ticket.repairCost ? ticket.repairCost.toNumber() : 0,
+            )}`;
+            const count = remainingCounts.get(key) ?? 0;
+            if (count > 0) {
+              remainingCounts.set(key, count - 1);
+            } else {
+              ticketIdsToRelease.push(ticket.id);
+            }
+          }
+
+          if (ticketIdsToRelease.length > 0) {
+            const releaseByIds = deps.releaseRepairTicketsByIds ?? releaseRepairTicketsByIds;
+            await releaseByIds(tx, invoiceId, ticketIdsToRelease);
+          }
+        }
       }
 
       await deps.recordAuditLog(tx, {
@@ -1206,6 +1319,20 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           409,
           'INVALID_INVOICE_STATUS',
           'Chỉ có thể phát hành hóa đơn đang ở trạng thái nháp',
+        );
+      }
+
+      const contractStatus = existing.contract.status;
+      const canIssueForContract =
+        contractStatus === CONTRACT_STATUS.ACTIVE ||
+        contractStatus === CONTRACT_STATUS.LIQUIDATING ||
+        (contractStatus === CONTRACT_STATUS.EXPIRED && existing.contract.pendingMoveout === true) ||
+        isAllowedRenewedFinalMonth(existing.contract, existing.billingMonth);
+      if (!canIssueForContract) {
+        throw new ApiError(
+          409,
+          'INVALID_CONTRACT_STATUS',
+          'Trạng thái hợp đồng hiện tại không cho phép phát hành hóa đơn',
         );
       }
 

@@ -98,6 +98,7 @@ function makeDbLifecycleInvoice(overrides: Record<string, unknown> = {}) {
     contract: {
       id: contractId,
       tenantId,
+      status: 'ACTIVE',
       room: {
         id: roomId,
         roomCode: 'P101',
