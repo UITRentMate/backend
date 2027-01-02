@@ -103,12 +103,12 @@ const listConnectionsQuerySchema = z
   .object({
     direction: z
       .enum(DIRECTION_VALUES, {
-        error: 'direction phải là SENT, RECEIVED hoặc ALL',
+        error: 'Hướng lời mời chỉ chấp nhận Đã gửi, Đã nhận hoặc Tất cả',
       })
       .default(ROOMMATE_CONNECTION_DIRECTION.ALL),
     status: z
       .enum(CONNECTION_STATUS_VALUES, {
-        error: 'status phải là PENDING, ACCEPTED, REJECTED hoặc CANCELLED',
+        error: 'Trạng thái lời mời chỉ chấp nhận Chờ phản hồi, Đã chấp nhận, Đã từ chối hoặc Đã hủy',
       })
       .optional(),
     page: strictIntQueryField('page', 1, MAX_CONNECTION_PAGE).default(

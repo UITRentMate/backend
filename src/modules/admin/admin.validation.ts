@@ -219,7 +219,7 @@ const listUsersQuerySchema = z.strictObject({
     emptyStringToUndefined,
     z
       .enum(ADMIN_USER_ROLES, {
-        error: `role phải thuộc ${ADMIN_USER_ROLES.join(' | ')}`,
+        error: 'Vai trò phải là Người thuê, Chủ trọ hoặc Quản trị viên',
       })
       .optional(),
   ),
@@ -227,7 +227,7 @@ const listUsersQuerySchema = z.strictObject({
     emptyStringToUndefined,
     z
       .enum(ADMIN_USER_ACCOUNT_STATUSES, {
-        error: `accountStatus phải thuộc ${ADMIN_USER_ACCOUNT_STATUSES.join(' | ')}`,
+        error: 'Trạng thái tài khoản phải là Đang hoạt động, Đã khóa, Không hoạt động hoặc Đã xóa',
       })
       .optional(),
   ),
@@ -329,7 +329,7 @@ const listRoomsQuerySchema = z.strictObject({
     emptyStringToUndefined,
     z
       .enum(ADMIN_ROOM_VISIBILITY_STATUSES, {
-        error: `visibilityStatus phải thuộc ${ADMIN_ROOM_VISIBILITY_STATUSES.join(' | ')}`,
+        error: 'Trạng thái hiển thị phải là Đang hiển thị hoặc Đang ẩn',
       })
       .optional(),
   ),
@@ -337,7 +337,7 @@ const listRoomsQuerySchema = z.strictObject({
     emptyStringToUndefined,
     z
       .enum(ADMIN_ROOM_OCCUPANCY_STATUSES, {
-        error: `occupancyStatus phải thuộc ${ADMIN_ROOM_OCCUPANCY_STATUSES.join(' | ')}`,
+        error: 'Trạng thái vận hành phải là Còn trống, Đang giữ chỗ, Đang cho thuê hoặc Đang bảo trì',
       })
       .optional(),
   ),

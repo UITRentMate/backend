@@ -18,6 +18,8 @@ const verificationMulter = multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: MAX_VERIFICATION_FILE_SIZE,
+    files: 3,
+    fields: 10,
   },
 }).fields([
   { name: 'cccdFront', maxCount: 1 },
@@ -87,6 +89,26 @@ export const uploadLandlordVerificationDocuments: RequestHandler = (
           );
           return;
         }
+        if (err.code === 'LIMIT_FILE_COUNT') {
+          next(
+            new ApiError(
+              400,
+              'INVALID_FILE_UPLOAD',
+              'Số lượng file tải lên vượt quá giới hạn tối đa 3 file',
+            ),
+          );
+          return;
+        }
+        if (err.code === 'LIMIT_FIELD_COUNT') {
+          next(
+            new ApiError(
+              400,
+              'INVALID_FILE_UPLOAD',
+              'Số lượng trường dữ liệu gửi lên vượt quá giới hạn cho phép',
+            ),
+          );
+          return;
+        }
         if (err.code === 'LIMIT_UNEXPECTED_FILE') {
           const fieldDetail = err.field ? `: "${err.field}"` : '';
           next(
@@ -98,7 +120,7 @@ export const uploadLandlordVerificationDocuments: RequestHandler = (
           );
           return;
         }
-        next(new ApiError(400, 'INVALID_FILE_UPLOAD', err.message));
+        next(new ApiError(400, 'INVALID_FILE_UPLOAD', 'Dữ liệu file tải lên không hợp lệ'));
         return;
       }
 

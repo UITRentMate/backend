@@ -87,7 +87,7 @@ const rejectRentalRequestSchema = z
 const rentalRequestFilterQuerySchema = z.object({
   status: z
     .enum(['PENDING', 'APPROVED', 'REJECTED'], {
-      error: 'Trạng thái lọc chỉ được là PENDING, APPROVED hoặc REJECTED',
+      error: 'Trạng thái lọc chỉ được là Chờ duyệt, Đã duyệt hoặc Đã từ chối',
     })
     .optional(),
   roomId: z

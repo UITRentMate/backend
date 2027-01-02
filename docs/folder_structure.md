@@ -4,41 +4,90 @@ Tài liệu này giải thích chi tiết kiến trúc **Modular Monolith kết 
 
 ---
 
-## 1. Cấu trúc thư mục hiện tại (Thực tế Base Project)
+## 1. Cấu trúc thư mục hiện tại (Thực tế Repository)
 
-Hiện tại, mã nguồn Backend sau giai đoạn khởi tạo có cấu trúc cây thư mục như sau:
+Mã nguồn Backend hiện có cấu trúc cây thư mục như sau:
 
-```
+```text
 backend/
+├── docs/                           # Tài liệu kiến trúc, hợp đồng API và specs
 ├── prisma/
-│   ├── migrations/
-│   │   ├── 20261030052416_init_schema/
-│   │   │   └── migration.sql       # File DDL SQL Initial Migration (32 bảng)
-│   │   └── migration_lock.toml     # File khóa phiên bản động cơ Prisma
-│   └── schema.prisma               # Định nghĩa 32 models, 59 quan hệ và ràng buộc CSDL
+│   ├── migrations/                 # 20 thư mục migration SQL đã kiểm toán (mới nhất: 20270102100000_add_viewing_pending_unique_and_hot_indexes)
+│   │   └── migration_lock.toml     # Khóa phiên bản động cơ Prisma
+│   ├── scripts/                    # Scripts vận hành/backfill dữ liệu
+│   │   ├── backfill-pii-encryption.ts
+│   │   └── migrate-cloudinary-public-to-auth.ts
+│   ├── schema.prisma               # Định nghĩa 42 Prisma models, quan hệ và ràng buộc CSDL
+│   ├── seed.ts                     # Entrypoint nạp dữ liệu mẫu idempotent
+│   ├── seed.catalog.ts             # Dữ liệu khu trọ & phòng mẫu
+│   ├── seed.helpers.ts             # Helpers seed (mã hóa CCCD, kiểm tra an toàn; dùng placehold.co)
+│   ├── seed.landlord-admin-demo.ts # Kịch bản dữ liệu demo Chủ trọ & Admin
+│   └── seed.tenant-demo.ts         # Kịch bản dữ liệu demo Người thuê
+├── scripts/
+│   ├── run-tests.ts                # Test runner tách chế độ unit và integration
+│   ├── pii-keygen.ts               # Sinh cặp khóa PII_ENCRYPTION_KEY và PII_HMAC_KEY
+│   └── manual-auth-smoke.ts        # Script kiểm thử nhanh luồng auth thủ công
 ├── src/
 │   ├── common/
-│   │   └── .gitkeep                # Thành phần dùng chung (middlewares, errors, utils...)
+│   │   ├── constants/              # Hằng số nghiệp vụ (ai, billing, chat, contract-lifecycle, phase3-status, roommate, admin-complaint)
+│   │   ├── errors/                 # Lớp lỗi chuẩn hóa (api-error.ts)
+│   │   ├── middleware/             # error-handler, rate-limit, require-role
+│   │   ├── utils/                  # audit-log, billing, cloudinary, notification, pii-crypto, realtime-emitter, roommate-group-lock
+│   │   ├── ownership.ts            # Kiểm tra quyền sở hữu tài nguyên
+│   │   ├── require-auth.ts         # Middleware xác thực JWT & gán claim tokenVersion vào res.locals.tokenVersion (đối chiếu thu hồi với DB chạy ở middleware/require-role.ts, và socket.server.ts cho Socket.IO)
+│   │   └── require-role.ts         # Middleware phân quyền theo vai trò
 │   ├── config/
-│   │   └── env.ts                  # Cấu hình nạp và kiểm tra biến môi trường
+│   │   └── env.ts                  # Nạp .env và export cấu hình/helpers môi trường
 │   ├── infrastructure/
-│   │   └── database/
-│   │       ├── check-connection.ts # Script kiểm tra kết nối PostgreSQL SELECT 1
-│   │       └── prisma.ts           # Khởi tạo thể hiện PrismaClient singleton chung
-│   ├── modules/
-│   │   └── .gitkeep                # Thư mục gốc chứa các module nghiệp vụ
-│   ├── app.ts                      # Cấu hình Express app và gắn kết middleware
-│   └── server.ts                   # Điểm nhập chạy máy chủ và lắng nghe cổng HTTP
-├── tests/
-│   └── .gitkeep                    # Thư mục chuẩn bị cho kiểm thử tự động
-├── .env.example                    # File mẫu biến môi trường
+│   │   ├── ai/                     # gemini.client.ts
+│   │   ├── cloudinary/             # cloudinary.client.ts
+│   │   ├── database/               # prisma.ts (singleton), check-connection.ts (SELECT 1)
+│   │   ├── mail/                   # email.service.ts (Nodemailer SMTP)
+│   │   ├── scheduler/              # phase3-timers.ts (các job định kỳ)
+│   │   └── socket/                 # socket.server.ts, socket.bootstrap.ts
+│   ├── modules/                    # 27 module nghiệp vụ tự đóng gói:
+│   │   ├── admin/
+│   │   ├── admin-dashboard/
+│   │   ├── ai/
+│   │   ├── amenities/
+│   │   ├── auth/
+│   │   ├── complaints/
+│   │   ├── contract-renewals/
+│   │   ├── contracts/
+│   │   ├── conversations/
+│   │   ├── deposits/
+│   │   ├── invoice-payments/
+│   │   ├── invoices/
+│   │   ├── landlord-dashboard/
+│   │   ├── landlord-verifications/
+│   │   ├── liquidations/
+│   │   ├── media/
+│   │   ├── notifications/
+│   │   ├── privacy/                # retention.service.ts (dọn dẹp dữ liệu NĐ 13/2023)
+│   │   ├── properties/
+│   │   ├── rental-requests/
+│   │   ├── repair-tickets/
+│   │   ├── residence-reports/
+│   │   ├── residents/
+│   │   ├── roommates/
+│   │   ├── rooms/
+│   │   ├── users/                  # Hồ sơ cá nhân, export dữ liệu và xóa/ẩn danh tài khoản
+│   │   └── viewing-appointments/
+│   ├── app.ts                      # Cấu hình Express 5, helmet, CORS và gắn 25 module routers (media dùng nội bộ, privacy chạy qua scheduler)
+│   └── server.ts                   # Điểm nhập HTTP server, Socket.IO và schedulers
+├── tests/                          # Bộ kiểm thử tự động (186 file *.test.ts)
+│   ├── helpers/
+│   │   └── db-test-guard.ts        # Guard yêu cầu RENTMATE_TEST_DATABASE_URL tách biệt
+│   └── ...                         # 152 unit/HTTP test files + 34 *-db.integration.test.ts files
+├── .env.example                    # Mẫu biến môi trường (không chứa bí mật thật)
 ├── .gitignore                      # Loại trừ node_modules, dist, .env khỏi Git
-├── package.json                    # Khai báo dependencies và scripts
+├── AGENTS.md                       # Quy tắc kỹ thuật & an toàn cho AI Coding Agents
+├── CONTRIBUTING.md                 # Quy trình nhánh, Pull Request và review checklist
+├── README.md                       # Tổng quan dự án, cài đặt và scripts
+├── package.json                    # Khai báo dependencies và npm scripts
 ├── package-lock.json               # Khóa phiên bản dependency chính xác
-└── tsconfig.json                   # Cấu hình TypeScript (CommonJS target)
+└── tsconfig.json                   # Cấu hình TypeScript (CommonJS)
 ```
-
-> **Lưu ý:** Các file `.gitkeep` giúp Git nhận diện các thư mục rỗng trong giai đoạn khởi tạo. Khi tạo các file mã nguồn thực tế, các file `.gitkeep` có thể được giữ lại hoặc xóa bỏ mà không ảnh hưởng.
 
 ---
 
@@ -46,46 +95,61 @@ backend/
 
 ### 2.1. Thư mục `src/config/`
 - **Mục đích:** Quản lý toàn bộ cấu hình và nạp biến môi trường cho máy chủ.
-- **Hiện tại:** [src/config/env.ts](../src/config/env.ts) sử dụng tính năng `process.loadEnvFile()` của Node.js 24 để nạp file `.env` một cách an toàn và export các hằng số: `PORT`, `DATABASE_URL`.
+- **Hiện tại:** [src/config/env.ts](../src/config/env.ts) sử dụng `process.loadEnvFile()` của Node.js 24 để nạp file `.env` an toàn và export:
+  - Hằng số: `PORT` (mặc định `5000`), `DATABASE_URL`.
+  - Hàm cấu hình: `getTrustProxySetting()` (`TRUST_PROXY`), `getAllowedCorsOrigins()` (`CORS_ORIGINS`), `getFrontendResetPasswordUrl()` (`FRONTEND_RESET_PASSWORD_URL`), `getAiConfig()` (`GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_TIMEOUT_MS`), và `getRetentionConfig()` (`POLICY_VERSION`, `KYC_REJECTED_RETENTION_DAYS`, `AUTH_ARTIFACT_RETENTION_DAYS`, `AI_MESSAGE_RETENTION_DAYS`, `RETENTION_JOB_INTERVAL_MS`).
 
 ### 2.2. Thư mục `src/infrastructure/`
-- **Mục đích:** Đóng gói các kết nối kỹ thuật tới hạ tầng bên ngoài (Cơ sở dữ liệu, dịch vụ lưu trữ file, mailer...).
-- **Hiện tại:**
-  - `database/prisma.ts`: Khởi tạo duy nhất một thể hiện `PrismaClient` singleton để dùng chung toàn ứng dụng.
-  - `database/check-connection.ts`: Script hỗ trợ kiểm tra kết nối CSDL và tự động che giấu mật khẩu trong log lỗi.
+- **Mục đích:** Đóng gói các kết nối kỹ thuật tới hạ tầng bên ngoài và tác vụ nền (CSDL, AI, lưu trữ file, email, scheduler, realtime).
+- **6 thư mục con hiện tại:**
+  - `ai/gemini.client.ts`: Client gọi Gemini REST API cho trợ lý AI.
+  - `cloudinary/cloudinary.client.ts`: Khởi tạo Cloudinary client (cấu hình `secure: true`) phục vụ tải ảnh và signed authenticated URLs.
+  - `database/prisma.ts`: Khởi tạo duy nhất một thể hiện `PrismaClient` singleton dùng chung toàn ứng dụng.
+  - `database/check-connection.ts`: Script kiểm tra kết nối PostgreSQL bằng `SELECT 1` và tự động che giấu mật khẩu trong log lỗi.
+  - `mail/email.service.ts`: Dịch vụ gửi email qua Nodemailer SMTP (luồng quên mật khẩu).
+  - `scheduler/phase3-timers.ts`: Đăng ký và quản lý các bộ định thời/tác vụ nền định kỳ.
+  - `socket/socket.server.ts`, `socket/socket.bootstrap.ts`: Khởi tạo Socket.IO server, xác thực kết nối realtime và quản lý room/ngắt kết nối theo `userId`.
 
 ### 2.3. Thư mục `src/common/`
 - **Mục đích:** Chứa các thành phần dùng chung xuyên suốt mọi module trong Backend.
-- **Cấu trúc dự kiến khi bước vào phát triển nghiệp vụ:**
-  ```
+- **Cấu trúc thực tế:**
+  ```text
   src/common/
-  ├── middlewares/         # Middleware xác thực (auth.guard), kiểm tra quyền (role.guard), xử lý lỗi tập trung (error.handler)
-  ├── errors/              # Custom Error classes (AppError, NotFoundError, BadRequestError, ForbiddenError)
-  ├── constants/           # Các hằng số dùng chung, thông báo lỗi chuẩn
-  └── utils/               # Hàm tiện ích thuần túy (format, hash helper, date calculation)
+  ├── constants/           # Hằng số nghiệp vụ, trạng thái và cấu hình dùng chung
+  ├── errors/              # Lớp lỗi chuẩn hóa (api-error.ts)
+  ├── middleware/          # error-handler.ts, rate-limit.middleware.ts, require-role.ts
+  ├── utils/               # audit-log, billing, cloudinary, notification, pii-crypto, realtime-emitter, roommate-group-lock
+  ├── ownership.ts         # Kiểm tra quyền sở hữu tài nguyên
+  ├── require-auth.ts      # Middleware xác thực JWT & gán claim tokenVersion vào res.locals.tokenVersion (đối chiếu thu hồi với DB chạy ở middleware/require-role.ts, và socket.server.ts cho Socket.IO)
+  └── require-role.ts      # Middleware phân quyền vai trò
   ```
 
 ### 2.4. Thư mục `src/modules/` (Trọng tâm nghiệp vụ)
-- **Mục đích:** Chứa toàn bộ các module chức năng nghiệp vụ của hệ thống theo mô hình Modular Monolith.
-- **Cấu trúc dự kiến của một module chuẩn:**
-  Mỗi module đại diện cho một miền nghiệp vụ (ví dụ `auth`, `properties`, `rooms`, `appointments`, `contracts`, `invoices`, `roommates`, `complaints`...):
-  ```
+- **Mục đích:** Chứa **27 module nghiệp vụ** tự đóng gói theo mô hình Modular Monolith:
+  `admin`, `admin-dashboard`, `ai`, `amenities`, `auth`, `complaints`, `contract-renewals`, `contracts`, `conversations`, `deposits`, `invoice-payments`, `invoices`, `landlord-dashboard`, `landlord-verifications`, `liquidations`, `media`, `notifications`, `privacy`, `properties`, `rental-requests`, `repair-tickets`, `residence-reports`, `residents`, `roommates`, `rooms`, `users`, `viewing-appointments`.
+  - Lưu ý: module `privacy` hiện chứa `retention.service.ts` xử lý dọn dẹp dữ liệu hết hạn theo NĐ 13/2023 (hồ sơ KYC bị từ chối, refresh sessions, password reset tokens, tin nhắn AI); các endpoint xuất dữ liệu (`GET /api/v1/users/me/export`) và xóa/ẩn danh tài khoản (`DELETE /api/v1/users/me`) nằm tại module `users`.
+- **Cấu trúc tiêu biểu của một module chuẩn:**
+  ```text
   src/modules/rooms/
-  ├── rooms.routes.ts          # Định nghĩa endpoint Express (GET /api/rooms, POST /api/rooms...)
+  ├── rooms.routes.ts          # Định nghĩa endpoint Express
   ├── rooms.controller.ts      # Tiếp nhận HTTP request, validate tham số, gọi service và trả response
   ├── rooms.service.ts         # Xử lý Business Logic, kiểm tra luật nghiệp vụ, gọi Prisma
-  ├── rooms.repository.ts      # (Tùy chọn) Chỉ tạo khi cần câu truy vấn SQL thô hoặc filter phức tạp
+  ├── rooms.repository.ts      # (Tùy chọn) Chỉ tạo khi cần truy vấn SQL thô hoặc filter phức tạp
   └── dto/ hoặc types/         # Khai báo kiểu request body, query params và response schema
   ```
 
 ### 2.5. Thư mục `prisma/`
-- **Mục đích:** Quản lý toàn bộ cấu trúc dữ liệu và lịch sử tiến hóa của PostgreSQL.
+- **Mục đích:** Quản lý toàn bộ cấu trúc dữ liệu, lịch sử migration, dữ liệu seed và scripts backfill.
 - **Nội dung:**
-  - `schema.prisma`: Khai báo 32 thực thể ERD, các kiểu dữ liệu, quan hệ khóa ngoại và quy tắc xóa (`ON DELETE RESTRICT`).
-  - `migrations/`: Lưu trữ các file SQL migration đã được áp dụng và xác minh.
+  - `schema.prisma`: Khai báo **42 Prisma models**, các quan hệ khóa ngoại, indexes và ràng buộc CSDL.
+  - `migrations/`: **20 thư mục migration SQL** đã kiểm toán (mới nhất: `20270102100000_add_viewing_pending_unique_and_hot_indexes`).
+  - **5 file `seed*.ts`:** `seed.ts`, `seed.catalog.ts`, `seed.helpers.ts`, `seed.landlord-admin-demo.ts`, `seed.tenant-demo.ts`. *(Lưu ý: `prisma/seed.helpers.ts` dòng 264 tạo URL ảnh mẫu qua `placehold.co`, nên cần kết nối internet để hiển thị ảnh placeholder.)*
+  - `scripts/`: `backfill-pii-encryption.ts` (mã hóa CCCD dữ liệu cũ) và `migrate-cloudinary-public-to-auth.ts` (chuyển ảnh nhạy cảm sang delivery type `authenticated`).
 
 ### 2.6. Thư mục `tests/`
-- **Mục đích:** Chứa các kịch bản kiểm thử tự động (Unit Test, Integration Test cho API) ở các phase tiếp theo.
+- **Mục đích:** Chứa toàn bộ **186 file kiểm thử tự động** (`*.test.ts`), được điều phối bởi [scripts/run-tests.ts](../scripts/run-tests.ts) theo 2 chế độ:
+  - **Unit / HTTP tests (`npm test` hoặc `npm run test:unit`):** 152 file không kết thúc bằng `-db.integration.test.ts`; chạy hoàn toàn không chạm database thật.
+  - **DB Integration tests (`npm run test:integration`):** 34 file `*-db.integration.test.ts`; được bảo vệ bởi [tests/helpers/db-test-guard.ts](../tests/helpers/db-test-guard.ts), bắt buộc có `RENTMATE_TEST_DATABASE_URL` riêng (tên database chứa `'test'`, từ chối `rentmate_dev`, `*_dev`, `*_prod`, `*_staging`, và phải khớp chính xác `DATABASE_URL`).
 
 ---
 

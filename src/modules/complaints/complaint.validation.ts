@@ -191,7 +191,7 @@ const requestComplaintEvidenceSchema = z
 const resolveComplaintSchema = z
   .object({
     status: z.enum([COMPLAINT_STATUS.RESOLVED, COMPLAINT_STATUS.REJECTED], {
-      error: 'Trạng thái kết luận chỉ chấp nhận RESOLVED hoặc REJECTED',
+      error: 'Trạng thái kết luận chỉ chấp nhận Đã giải quyết hoặc Đã từ chối',
     }),
     resolution: z
       .string({ error: 'Nội dung kết luận xử lý là bắt buộc' })

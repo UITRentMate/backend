@@ -64,7 +64,7 @@ const recordMeterReadingSchema = z.strictObject({
     .trim()
     .regex(BILLING_MONTH_REGEX, 'Tháng lập hóa đơn phải có định dạng YYYY-MM'),
   meterType: z.enum(meterTypeValues, {
-    error: 'Loại đồng hồ chỉ chấp nhận ELECTRICITY hoặc WATER',
+    error: 'Loại đồng hồ chỉ chấp nhận Điện hoặc Nước',
   }),
   currentValue: z
     .union([z.string(), z.number()], { error: 'Chỉ số đồng hồ hiện tại là bắt buộc' })
@@ -92,7 +92,11 @@ export function validateRecordMeterReadingBody(body: unknown): RecordMeterReadin
 }
 
 const listRoomMeterReadingsQuerySchema = z.strictObject({
-  meterType: z.enum(meterTypeValues).optional(),
+  meterType: z
+    .enum(meterTypeValues, {
+      error: 'Loại đồng hồ chỉ chấp nhận Điện hoặc Nước',
+    })
+    .optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -174,6 +178,10 @@ type EditableInvoiceItemType = Exclude<
 const editableInvoiceItemSchema = z.strictObject({
   itemType: z.enum(
     editableItemTypeValues as [EditableInvoiceItemType, ...EditableInvoiceItemType[]],
+    {
+      error:
+        'Loại khoản mục chỉ chấp nhận Tiền phòng, Tiền thuê theo ngày, Tiền điện, Tiền nước, Nước tạm tính, Phí dịch vụ, Sửa chữa, Hư hỏng, Phạt, Điều chỉnh hoặc Khác',
+    },
   ),
   description: z.string().trim().min(1, 'Mô tả khoản mục không được để trống').max(500),
   quantity: z.number().finite().gt(0, 'Số lượng phải lớn hơn 0').max(999999999),
@@ -258,8 +266,17 @@ const invoiceTypeValues = Object.values(INVOICE_TYPE) as [
 const listInvoicesQuerySchema = z.strictObject({
   contractId: z.uuid().optional(),
   roomId: z.uuid().optional(),
-  status: z.enum(invoiceStatusValues).optional(),
-  invoiceType: z.enum(invoiceTypeValues).optional(),
+  status: z
+    .enum(invoiceStatusValues, {
+      error:
+        'Trạng thái hóa đơn phải là Bản nháp, Đã phát hành, Thanh toán một phần, Đã thanh toán, Quá hạn hoặc Đã hủy',
+    })
+    .optional(),
+  invoiceType: z
+    .enum(invoiceTypeValues, {
+      error: 'Loại hóa đơn chỉ chấp nhận Hàng tháng, Điều chỉnh hoặc Thanh lý',
+    })
+    .optional(),
   billingMonth: z.string().trim().regex(BILLING_MONTH_REGEX, 'Định dạng YYYY-MM').optional(),
   search: z.string().trim().max(100, 'Từ khóa tìm kiếm tối đa 100 ký tự').optional(),
   page: z.coerce.number().int().min(1).default(1),

@@ -153,9 +153,9 @@ function strictBooleanQueryField(label: string) {
 
 const upsertRoommateProfileSchema = z
   .object({
-    gender: z.enum(GENDER_VALUES, { error: 'Giới tính phải là MALE hoặc FEMALE' }),
+    gender: z.enum(GENDER_VALUES, { error: 'Giới tính phải là Nam hoặc Nữ' }),
     preferredGender: z.enum(PREFERRED_GENDER_VALUES, {
-      error: 'Giới tính mong muốn phải là MALE, FEMALE hoặc ANY',
+      error: 'Giới tính mong muốn phải là Nam, Nữ hoặc Bất kỳ',
     }),
     districtKeyword: z
       .string({ error: 'Khu vực mong muốn phải là chuỗi ký tự' })
@@ -169,15 +169,15 @@ const upsertRoommateProfileSchema = z
       .gt(0, 'Ngân sách tối đa phải lớn hơn 0')
       .max(MAX_ROOMMATE_BUDGET, `Ngân sách tối đa không vượt quá ${MAX_ROOMMATE_BUDGET}`),
     sleepSchedule: z.enum(SLEEP_SCHEDULE_VALUES, {
-      error: 'Giờ giấc sinh hoạt phải là EARLY, FLEXIBLE hoặc LATE',
+      error: 'Giờ giấc sinh hoạt phải là Ngủ sớm, Linh hoạt hoặc Thức khuya',
     }),
     smoking: z.boolean({ error: 'Trường smoking phải là boolean' }),
     hasPets: z.boolean({ error: 'Trường hasPets phải là boolean' }),
     cookingFrequency: z.enum(COOKING_FREQUENCY_VALUES, {
-      error: 'Tần suất nấu ăn phải là RARELY, OCCASIONALLY hoặc FREQUENTLY',
+      error: 'Tần suất nấu ăn phải là Ít nấu ăn, Thỉnh thoảng hoặc Thường xuyên',
     }),
     noiseLevel: z.enum(NOISE_LEVEL_VALUES, {
-      error: 'Mức độ ồn ào phải là QUIET, MODERATE hoặc LIVELY',
+      error: 'Mức độ ồn ào phải là Yên tĩnh, Vừa phải hoặc Sôi nổi',
     }),
     university: optionalNullableTrimmedString(150, 'Trường đại học'),
     major: optionalNullableTrimmedString(150, 'Chuyên ngành'),
@@ -185,7 +185,7 @@ const upsertRoommateProfileSchema = z
     bio: optionalNullableTrimmedString(2000, 'Giới thiệu bản thân'),
     status: z
       .enum(PROFILE_STATUS_VALUES, {
-        error: 'Trạng thái hồ sơ phải là SEARCHING hoặc PAUSED',
+        error: 'Trạng thái hồ sơ phải là Đang tìm bạn hoặc Tạm dừng',
       })
       .optional(),
   })
@@ -194,7 +194,7 @@ const upsertRoommateProfileSchema = z
 const updateRoommateVisibilitySchema = z
   .object({
     status: z.enum(PROFILE_STATUS_VALUES, {
-      error: 'Trạng thái hồ sơ phải là SEARCHING hoặc PAUSED',
+      error: 'Trạng thái hồ sơ phải là Đang tìm bạn hoặc Tạm dừng',
     }),
   })
   .strict();
@@ -226,11 +226,11 @@ const listRoommateCandidatesQuerySchema = z
       .pipe(z.number().gt(0, 'maxBudget phải lớn hơn 0').max(MAX_ROOMMATE_BUDGET))
       .optional(),
     preferredGender: z
-      .enum(GENDER_VALUES, { error: 'preferredGender phải là MALE hoặc FEMALE' })
+      .enum(GENDER_VALUES, { error: 'Giới tính mong muốn phải là Nam hoặc Nữ' })
       .optional(),
     sleepSchedule: z
       .enum(SLEEP_SCHEDULE_VALUES, {
-        error: 'sleepSchedule phải là EARLY, FLEXIBLE hoặc LATE',
+        error: 'Giờ giấc sinh hoạt phải là Ngủ sớm, Linh hoạt hoặc Thức khuya',
       })
       .optional(),
     smoking: strictBooleanQueryField('smoking'),

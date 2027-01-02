@@ -52,7 +52,7 @@ const adminVerificationListQuerySchema = z.object({
     (value) => (value === '' ? undefined : value),
     z
       .enum(landlordApplicationStatusValues, {
-        message: 'Trạng thái hồ sơ xác minh phải là PENDING, APPROVED hoặc REJECTED',
+        message: 'Trạng thái hồ sơ xác minh phải là Chờ duyệt, Đã duyệt hoặc Đã từ chối',
       })
       .optional(),
   ),
@@ -190,9 +190,9 @@ export const VERIFICATION_FILE_FIELDS = ['cccdFront', 'cccdBack', 'ownershipProo
 export type VerificationFileField = (typeof VERIFICATION_FILE_FIELDS)[number];
 
 const FIELD_LABELS: Readonly<Record<VerificationFileField, string>> = {
-  cccdFront: 'Ảnh CCCD mặt trước (cccdFront)',
-  cccdBack: 'Ảnh CCCD mặt sau (cccdBack)',
-  ownershipProof: 'Giấy tờ chứng minh quyền sở hữu/cho thuê (ownershipProof)',
+  cccdFront: 'Ảnh CCCD mặt trước',
+  cccdBack: 'Ảnh CCCD mặt sau',
+  ownershipProof: 'Giấy tờ chứng minh quyền sở hữu/cho thuê',
 };
 
 type MulterFileMap = Partial<Record<string, UploadedVerificationFile[]>>;
@@ -225,7 +225,7 @@ export function extractAndValidateVerificationFiles(files: unknown): UploadedVer
     throw new ApiError(
       400,
       'VALIDATION_ERROR',
-      `Thiếu tài liệu xác minh bắt buộc: ${missingFields.join(', ')}`,
+      `Thiếu tài liệu xác minh bắt buộc: ${missingFields.map((field) => FIELD_LABELS[field]).join(', ')}`,
       missingErrors,
     );
   }
@@ -241,7 +241,7 @@ export function extractAndValidateVerificationFiles(files: unknown): UploadedVer
         check.reason ??
         'Nội dung file không đúng định dạng ảnh hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP)';
       formatErrors[field] = [reason];
-      invalidMessages.push(`${field}: ${reason}`);
+      invalidMessages.push(`${FIELD_LABELS[field]}: ${reason}`);
     }
   }
 
