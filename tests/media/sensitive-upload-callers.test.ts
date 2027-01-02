@@ -717,6 +717,7 @@ describe('Task 2: Sensitive upload callers use kyc/sensitive presets and assetRe
         repairTicket: { findMany: async () => [], updateMany: async () => ({ count: 0 }) },
         meterReading: {
           findFirst: async () => null,
+          findMany: async () => [],
           deleteMany: async () => ({ count: 0 }),
           createMany: async ({ data }: any) => {
             persistedMeterPhotos = data.map((d: any) => d.photoUrl);
@@ -724,6 +725,7 @@ describe('Task 2: Sensitive upload callers use kyc/sensitive presets and assetRe
           },
         },
         invoice: {
+          findMany: async () => [],
           create: async ({ data }: any) => {
             persistedItems = data.items.create;
             return { id: INVOICE_ID };

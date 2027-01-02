@@ -181,6 +181,7 @@ test('App mount: PATCH /invoices/:id/issue & /cancel trên src/app.ts hoạt đ�
     assert.equal(badCancel.status, 400);
 
     // Cancel with blocking proof -> 409
+    stub(prisma.invoice, 'findUnique', async () => makeDbLifecycleInvoice({ status: 'ISSUED' }));
     stub(prisma, '$transaction', async (fn: (tx: any) => Promise<any>) =>
       fn({
         $queryRaw: async () => [],
@@ -197,6 +198,7 @@ test('App mount: PATCH /invoices/:id/issue & /cancel trên src/app.ts hoạt đ�
 
     // Cancel success -> 200
     let cancelledState = makeDbLifecycleInvoice({ status: 'ISSUED' });
+    stub(prisma.invoice, 'findUnique', async () => cancelledState);
     stub(prisma, '$transaction', async (fn: (tx: any) => Promise<any>) =>
       fn({
         $queryRaw: async () => [],

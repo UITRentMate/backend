@@ -168,7 +168,8 @@ describe('BE-15 Gemini function calling & SSE streaming', () => {
     assert.equal(isSafeInternalAssistantPath('/rooms/\u0000bad'), false);
   });
 
-  it('calculates exact invoice totals server-side and collects verified references', async () => {
+  it('calculates exact invoice totals server-side and collects verified references', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-07T10:00:00+07:00') });
     const collector = new AssistantToolCollector();
     const fakeDb = {
       contract: {

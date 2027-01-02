@@ -18,6 +18,7 @@ test('closeContractAndReleaseRoom persists effective lateFee and paidAmount = to
   const tx: any = {
     $queryRaw: async () => [],
     contract: {
+      findUnique: async () => ({ status: 'ACTIVE', tenantId: 'tenant-1', rentalRequestId: null }),
       update: async () => ({ tenantId: 'tenant-1', rentalRequestId: null }),
     },
     contractResident: { updateMany: async () => ({ count: 0 }) },
@@ -341,6 +342,7 @@ test('closeContractAndReleaseRoom keeps hasBadDebt when another contract has uns
   const tx: any = {
     $queryRaw: async () => [],
     contract: {
+      findUnique: async () => ({ status: 'ACTIVE', tenantId: 'tenant-1', rentalRequestId: null }),
       update: async () => ({ tenantId: 'tenant-1', rentalRequestId: null }),
     },
     contractResident: { updateMany: async () => ({ count: 0 }) },
