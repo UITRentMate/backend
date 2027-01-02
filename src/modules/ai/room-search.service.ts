@@ -1,5 +1,5 @@
 import { AI_DEGRADED_STATUS } from '../../common/constants/ai.constants';
-import type { AiClient } from '../../infrastructure/ai/gemini.client';
+import { AiServiceUnavailableError, type AiClient } from '../../infrastructure/ai/gemini.client';
 import { mapToRoomCardDTO } from '../rooms/room.mapper';
 import type { PrismaRoomCardRecord } from '../rooms/room.repository';
 import type { RoomCardDTO } from '../rooms/room.types';
@@ -433,8 +433,25 @@ export class RoomSearchService {
       if (sanitized !== null) {
         return { parsedCriteria: sanitized, aiStatus: 'OK', fallbackUsed: false };
       }
-    } catch {
-      // Mọi lỗi từ Gemini AI đều fallback an toàn sang bộ phân tích deterministic theo BR-20
+    } catch (err) {
+      if (err instanceof AiServiceUnavailableError) {
+        console.warn(
+          JSON.stringify({
+            scope: 'ai.room_search',
+            errorName: err.name,
+            reason: err.reason,
+          }),
+        );
+      } else {
+        console.error(
+          JSON.stringify({
+            scope: 'ai.room_search',
+            errorName: err instanceof Error ? err.name : typeof err,
+          }),
+        );
+        throw err;
+      }
+      // Mọi lỗi khả dụng từ Gemini AI đều fallback an toàn sang bộ phân tích deterministic theo BR-20
     }
 
     return {

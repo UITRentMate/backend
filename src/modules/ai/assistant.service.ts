@@ -587,10 +587,11 @@ export class AssistantService {
       throw new ApiError(403, 'FORBIDDEN', 'Vai trò người dùng không được hỗ trợ');
     }
 
+    const sanitizedQuestion = sanitizePiiText(input.question);
     const userMsg = await this.historyRepository.appendMessage({
       userId: user.id,
       role: 'user',
-      content: input.question,
+      content: sanitizedQuestion,
     });
     callbacks.onStart?.({ userMessageId: userMsg.id });
 
@@ -612,13 +613,13 @@ export class AssistantService {
     if (role === 'TENANT') {
       finalPayload = await this.runTenantToolCallingStream({
         user,
-        question: input.question,
+        question: sanitizedQuestion,
         history: historyForPrompt,
         callbacks,
       });
     } else {
       const legacy = await this.query(user, {
-        question: input.question,
+        question: sanitizedQuestion,
         history: historyForPrompt,
       });
       if (legacy.answer) {
