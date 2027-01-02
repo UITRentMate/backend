@@ -79,10 +79,17 @@ function makeRoomListItemRow(
 function makeRoomDetailRow(
   overrides: Partial<AdminRoomDetailRow> = {},
 ): AdminRoomDetailRow {
+  const base = makeRoomListItemRow();
   return {
-    ...makeRoomListItemRow(),
+    ...base,
+    description: 'Phòng sáng thoáng, gần ĐH CNTT',
     electricityRate: new Prisma.Decimal('3500'),
     waterRate: new Prisma.Decimal('15000'),
+    roomAmenities: [{ amenity: { id: 'ra-1', name: 'Máy lạnh' } }],
+    property: {
+      ...base.property,
+      propertyAmenities: [{ amenity: { id: 'pa-1', name: 'Gửi xe' } }],
+    },
     images: [
       { id: 'img-1', imageUrl: 'https://cdn.example.com/room-101.jpg', sortOrder: 0 },
     ],
@@ -158,10 +165,16 @@ describe('BE-6: Admin rooms read & User-KYC link', () => {
 
     const detail = await AdminService.getRoomDetail(ROOM_ID);
     assert.equal(detail.id, ROOM_ID);
+    assert.equal(detail.description, 'Phòng sáng thoáng, gần ĐH CNTT');
     assert.equal(detail.electricityRate, 3500);
     assert.equal(detail.waterRate, 15000);
     assert.equal(detail.activeComplaintsCount, 1);
     assert.equal(detail.images.length, 1);
+    assert.deepEqual(detail.amenities, {
+      roomAmenities: [{ id: 'ra-1', name: 'Máy lạnh' }],
+      propertyAmenities: [{ id: 'pa-1', name: 'Gửi xe' }],
+    });
+    assert.equal('propertyAmenities' in detail.property, false);
 
     stub(AdminRepository, 'findRoomDetailById', async () => null);
     await assert.rejects(
