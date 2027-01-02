@@ -389,6 +389,33 @@ describe('M5: contract.status guards in issueInvoice and createAdjustmentInvoice
     }
   });
 
+  test('issueInvoice allows ADJUSTMENT draft on RENEWED contract even without renewedContracts or billingMonth', async () => {
+    for (const tc of [
+      { name: 'no renewedContracts', renewedContracts: [], billingMonth: new Date('2026-08-01T00:00:00.000Z') },
+      { name: 'billingMonth null', renewedContracts: [], billingMonth: null },
+      {
+        name: 'billingMonth >= nextContract.startDate',
+        renewedContracts: [{ id: NEXT_CONTRACT_ID, startDate: new Date('2026-07-01T00:00:00.000Z') }],
+        billingMonth: new Date('2026-07-01T00:00:00.000Z'),
+      },
+    ]) {
+      let state = makeLifecycleInvoice(
+        { invoiceType: INVOICE_TYPE.ADJUSTMENT, billingMonth: tc.billingMonth },
+        { status: CONTRACT_RENEWED_STATUS, renewedContracts: tc.renewedContracts },
+      );
+      const service = createInvoiceService(
+        makeDeps({
+          findInvoiceForLifecycle: async () => state,
+          markInvoiceIssued: async (_tx, _id, issuedAt, dueAt) => {
+            state = { ...state, status: INVOICE_STATUS.ISSUED, issuedAt, dueAt };
+          },
+        }),
+      );
+      const result = await service.issueInvoice(landlordActor, INVOICE_ID, {});
+      assert.equal(result.status, INVOICE_STATUS.ISSUED, `Expected ADJUSTMENT on RENEWED (${tc.name}) to succeed`);
+    }
+  });
+
   test('createAdjustmentInvoice allows ACTIVE, LIQUIDATING, EXPIRED+pendingMoveout:true, and RENEWED', async () => {
     const allowedCases: Array<Partial<ContractForMeterReading>> = [
       { status: CONTRACT_STATUS.ACTIVE },
@@ -990,6 +1017,79 @@ describe('Low #1: repair-ticket residency allows LIQUIDATING and EXPIRED+pending
       assert.equal(Boolean(roomMatch), s.expected, `Room check failed for ${s.name}`);
       assert.equal(Boolean(propMatch), s.expected, `Property check failed for ${s.name}`);
     }
+  });
+
+  test('findTenantActiveScope and findActiveResidentUserIdsForRoom allow LIQUIDATING and EXPIRED+pendingMoveout:true', async () => {
+    let activeContract: SimulatedContract = {
+      id: CONTRACT_ID,
+      roomId: ROOM_ID,
+      propertyId: PROPERTY_ID,
+      status: CONTRACT_STATUS.LIQUIDATING,
+      pendingMoveout: false,
+      tenantId: TENANT_ID,
+      activeResidentIds: [CO_RESIDENT_ID],
+    };
+
+    const capturedFindManyWheres: any[] = [];
+    const capturedFindFirstWheres: any[] = [];
+
+    stub(prisma.contract, 'findMany', async ({ where }: any) => {
+      capturedFindManyWheres.push(where);
+      return matchesWhere(activeContract, where)
+        ? [{ roomId: activeContract.roomId, room: { propertyId: activeContract.propertyId } }]
+        : [];
+    });
+
+    const fakeDb = {
+      contract: {
+        findFirst: async ({ where }: any) => {
+          capturedFindFirstWheres.push(where);
+          return matchesWhere(activeContract, where)
+            ? {
+                tenantId: activeContract.tenantId,
+                contractResidents: activeContract.activeResidentIds.map((userId) => ({ userId })),
+              }
+            : null;
+        },
+      },
+    } as unknown as Parameters<typeof RepairTicketRepository.findActiveResidentUserIdsForRoom>[0];
+
+    const scenarios = [
+      { name: 'ACTIVE', status: CONTRACT_STATUS.ACTIVE, pendingMoveout: false, expected: true },
+      { name: 'LIQUIDATING', status: CONTRACT_STATUS.LIQUIDATING, pendingMoveout: false, expected: true },
+      { name: 'EXPIRED pendingMoveout:true', status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true, expected: true },
+      { name: 'EXPIRED pendingMoveout:false', status: CONTRACT_STATUS.EXPIRED, pendingMoveout: false, expected: false },
+      { name: 'TERMINATED', status: CONTRACT_STATUS.TERMINATED, pendingMoveout: false, expected: false },
+      { name: 'CANCELLED', status: CONTRACT_STATUS.CANCELLED, pendingMoveout: false, expected: false },
+    ];
+
+    const expectedStatusOr = [
+      { status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] } },
+      { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+    ];
+
+    for (const s of scenarios) {
+      activeContract = { ...activeContract, status: s.status, pendingMoveout: s.pendingMoveout };
+
+      const scope = await RepairTicketRepository.findTenantActiveScope(TENANT_ID);
+      assert.deepEqual(
+        scope,
+        s.expected
+          ? { activeRoomIds: [ROOM_ID], activePropertyIds: [PROPERTY_ID] }
+          : { activeRoomIds: [], activePropertyIds: [] },
+        `findTenantActiveScope mismatch for ${s.name}`,
+      );
+
+      const residentIds = await RepairTicketRepository.findActiveResidentUserIdsForRoom(fakeDb, ROOM_ID);
+      assert.deepEqual(
+        residentIds,
+        s.expected ? [TENANT_ID, CO_RESIDENT_ID] : [],
+        `findActiveResidentUserIdsForRoom mismatch for ${s.name}`,
+      );
+    }
+
+    assert.deepEqual(capturedFindManyWheres[0].AND[0].OR, expectedStatusOr);
+    assert.deepEqual(capturedFindFirstWheres[0].OR, expectedStatusOr);
   });
 
   test('service read, accept, reopen, and create allow LIQUIDATING and EXPIRED+pendingMoveout:true and block EXPIRED+pendingMoveout:false', async () => {

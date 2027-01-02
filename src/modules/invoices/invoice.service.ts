@@ -1327,7 +1327,9 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         contractStatus === CONTRACT_STATUS.ACTIVE ||
         contractStatus === CONTRACT_STATUS.LIQUIDATING ||
         (contractStatus === CONTRACT_STATUS.EXPIRED && existing.contract.pendingMoveout === true) ||
-        isAllowedRenewedFinalMonth(existing.contract, existing.billingMonth);
+        (contractStatus === CONTRACT_RENEWED_STATUS &&
+          (existing.invoiceType === INVOICE_TYPE.ADJUSTMENT ||
+            isAllowedRenewedFinalMonth(existing.contract, existing.billingMonth)));
       if (!canIssueForContract) {
         throw new ApiError(
           409,
