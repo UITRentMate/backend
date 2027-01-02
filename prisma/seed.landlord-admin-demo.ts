@@ -41,6 +41,8 @@ import {
 import { EXTRA_PROPERTY_IDS, EXTRA_ROOM_IDS, VERIFIED_ROOM_PHOTOS } from './seed.catalog';
 import {
   SEED_IDS,
+  SEED_PORTRAIT_AVATARS,
+  applySeedAvatarIfMissing,
   buildPlaceholderImageUrl,
   buildSeedIdCardUpdate,
   type SeedDates,
@@ -220,6 +222,7 @@ async function seedAdminAndResidentUsers(passwordHash: string): Promise<void> {
   ];
 
   for (const user of extraUsers) {
+    const avatarUrl = SEED_PORTRAIT_AVATARS[user.email];
     const existingByEmail = await prisma.user.findUnique({
       where: { email: user.email },
       select: { id: true, idCardNumber: true, idCardNumberHash: true },
@@ -233,6 +236,9 @@ async function seedAdminAndResidentUsers(passwordHash: string): Promise<void> {
             data: idCardUpdate,
           });
         }
+      }
+      if (avatarUrl) {
+        await applySeedAvatarIfMissing(prisma, existingByEmail.id, avatarUrl);
       }
       continue;
     }
@@ -248,9 +254,13 @@ async function seedAdminAndResidentUsers(passwordHash: string): Promise<void> {
             idCardNumberHash: computeIdCardBlindIndex(user.idCardNumber),
           }
         : {};
-    await prisma.user.create({
+    const created = await prisma.user.create({
       data: { ...user, ...idCardData, passwordHash },
+      select: { id: true },
     });
+    if (avatarUrl) {
+      await applySeedAvatarIfMissing(prisma, created.id, avatarUrl);
+    }
   }
 }
 
@@ -278,7 +288,7 @@ async function seedPropertiesRoomsAndKyc(dates: SeedDates): Promise<void> {
       id: DEMO_LL_ADMIN_IDS.rooms.a303HeldDepositConfirmed,
       propertyId: SEED_IDS.properties.propA,
       roomCode: 'A303',
-      description: 'Phòng tầng 3 đã xác nhận nhận đủ tiền đặt cọc, đang chờ chủ trọ bàn giao chỉ số E0/W0 và kích hoạt hợp đồng.',
+      description: 'Phòng tầng 3 diện tích 24m² tại Khu trọ Hòa Hưng, cửa sổ thoáng đón gió trên cao nên mát mẻ và ít bụi hơn các tầng dưới.\n\nNội thất và tiện ích sẵn có:\n- Máy lạnh, tủ lạnh, Wi-Fi tốc độ cao và máy giặt tiện lợi.\n- Mặt bằng sạch đẹp, nhà vệ sinh khép kín và hiện đang chờ bàn giao chỉ số điện nước đầu kỳ E0/W0 sau khi đã xác nhận tiền cọc.\n\nVị trí và nội quy: Ngay khu vực Cách Mạng Tháng 8 (Quận 3), thuận tiện đi học và đi làm trung tâm. Tuân thủ giờ yên tĩnh sau 22h30 và không nuôi thú cưng lớn trong phòng.',
       floor: 3,
       areaM2: 24,
       maxOccupants: 2,
@@ -301,7 +311,7 @@ async function seedPropertiesRoomsAndKyc(dates: SeedDates): Promise<void> {
       id: DEMO_LL_ADMIN_IDS.rooms.d302AdminLocked,
       propertyId: EXTRA_PROPERTY_IDS.propD,
       roomCode: 'D302',
-      description: 'Phòng tầng 3 tạm thời bị quản trị viên khóa hiển thị để kiểm tra khiếu nại thay đổi giá thuê bất thường.',
+      description: 'Phòng tầng 3 diện tích 25m² tại Khu trọ Sư Vạn Hạnh, không gian vuông vắn đủ sáng và yên tĩnh, phù hợp tối đa 2 người ở lâu dài.\n\nNội thất và tiện ích sẵn có:\n- Máy lạnh, tủ lạnh và đường truyền Wi-Fi ổn định.\n- Nhà vệ sinh riêng khép kín, tường sơn sáng sạch và đồng hồ điện nước đo riêng từng phòng.\n\nVị trí và nội quy: Trung tâm Quận 10 gần Vạn Hạnh Mall, ra vào bằng thẻ từ tự do và phân loại rác tại tầng trệt. Lưu ý tin đăng hiện đang tạm khóa bởi quản trị viên để xác minh khiếu nại chênh lệch giá thuê.',
       floor: 3,
       areaM2: 25,
       maxOccupants: 2,
@@ -324,7 +334,7 @@ async function seedPropertiesRoomsAndKyc(dates: SeedDates): Promise<void> {
       id: DEMO_LL_ADMIN_IDS.rooms.d303Liquidating,
       propertyId: EXTRA_PROPERTY_IDS.propD,
       roomCode: 'D303',
-      description: 'Phòng tầng 3 đang trong quá trình bàn giao trả phòng và hoàn trả tiền đặt cọc cho người thuê.',
+      description: 'Phòng tầng 3 diện tích 26m² thuộc Khu trọ Sư Vạn Hạnh, có ban công thoáng giúp đón nắng nhẹ buổi sáng và phơi đồ dễ dàng.\n\nNội thất và tiện ích sẵn có:\n- Máy lạnh, ban công riêng, tủ lạnh và kết nối Wi-Fi đầy đủ.\n- Phòng bố trí gọn gàng cho 2 người, thuận tiện sinh hoạt và hiện đang trong giai đoạn bàn giao thanh lý, hoàn trả tiền cọc cho người thuê cũ.\n\nVị trí và nội quy: Cách Vạn Hạnh Mall và cụm trường đại học Quận 10 chỉ vài phút đi xe. Cư dân ra vào bằng thẻ từ giờ giấc tự do và giữ vệ sinh, phân loại rác tại tầng trệt.',
       floor: 3,
       areaM2: 26,
       maxOccupants: 2,
@@ -348,7 +358,7 @@ async function seedPropertiesRoomsAndKyc(dates: SeedDates): Promise<void> {
   for (const room of extraRooms) {
     await prisma.room.upsert({
       where: { id: room.id },
-      update: {},
+      update: { description: room.description },
       create: {
         id: room.id,
         propertyId: room.propertyId,
@@ -393,6 +403,23 @@ async function seedPropertiesRoomsAndKyc(dates: SeedDates): Promise<void> {
       },
     });
   }
+
+  await prisma.roomAmenity.createMany({
+    data: [
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.a303HeldDepositConfirmed, amenityId: SEED_IDS.amenities.ac },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.a303HeldDepositConfirmed, amenityId: SEED_IDS.amenities.fridge },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.a303HeldDepositConfirmed, amenityId: SEED_IDS.amenities.wifi },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.a303HeldDepositConfirmed, amenityId: SEED_IDS.amenities.washer },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.d302AdminLocked, amenityId: SEED_IDS.amenities.ac },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.d302AdminLocked, amenityId: SEED_IDS.amenities.fridge },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.d302AdminLocked, amenityId: SEED_IDS.amenities.wifi },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.d303Liquidating, amenityId: SEED_IDS.amenities.ac },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.d303Liquidating, amenityId: SEED_IDS.amenities.balcony },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.d303Liquidating, amenityId: SEED_IDS.amenities.fridge },
+      { roomId: DEMO_LL_ADMIN_IDS.rooms.d303Liquidating, amenityId: SEED_IDS.amenities.wifi },
+    ],
+    skipDuplicates: true,
+  });
 
   // Hồ sơ KYC PENDING bổ sung cho Admin duyệt
   const kycUser = await prisma.user.findUnique({
@@ -916,7 +943,7 @@ async function seedRepairsComplaintsNotificationsAndAudits(dates: SeedDates): Pr
       targetRoomId: SEED_IDS.rooms.c101,
       subject: 'Nghi ngờ hình ảnh phòng C101 không đúng thực tế',
       reason: COMPLAINT_REASON_CODE.FRAUD,
-      description: 'Cho rằng tin đăng dùng ảnh cũ đã chỉnh sửa.',
+      description: 'Tình huống: Người thuê gửi phản ánh nghi ngờ tin đăng phòng C101 sử dụng hình ảnh cũ đã chỉnh sửa khiến diện tích và ánh sáng thực tế khác mô tả.\n\nDiễn biến: Khiếu nại được gửi sau buổi khảo sát phòng và chuyển tới quản trị viên đối chiếu với ảnh chụp bàn giao cũng như thông tin do chủ trọ cung cấp.\n\nKết quả mong đợi: Đề nghị kiểm tra tính xác thực của bộ ảnh đăng tải và công khai kết luận để các bên yên tâm giao dịch.',
       status: COMPLAINT_STATUS.REJECTED,
       handledById: SEED_IDS.users.admin,
       resolution: 'Admin đã xác minh ảnh thực tế và biên bản bàn giao trùng khớp, khiếu nại không đủ căn cứ.',
@@ -928,7 +955,7 @@ async function seedRepairsComplaintsNotificationsAndAudits(dates: SeedDates): Pr
       targetRoomId: DEMO_LL_ADMIN_IDS.rooms.d302AdminLocked,
       subject: 'Phản ánh báo giá điện nước khác tin đăng',
       reason: COMPLAINT_REASON_CODE.ILLEGAL_PRICE_CHANGE,
-      description: 'Tin đăng ghi điện 3.500đ/kWh nhưng trao đổi trực tiếp lại báo 3.800đ/kWh.',
+      description: 'Tình huống: Phát sinh chênh lệch đơn giá điện giữa thông tin công khai trên tin đăng phòng D302 và mức báo giá khi trao đổi trực tiếp.\n\nDiễn biến: Tin đăng hiển thị giá điện 3.500đ/kWh nhưng khi hỏi ký hợp đồng, người thuê lại được thông báo 3.800đ/kWh nên đã đính kèm ảnh chụp làm bằng chứng.\n\nĐề nghị hỗ trợ: Quản trị viên kiểm tra lịch sử cập nhật giá, tạm khóa tin đăng nếu cần thiết và yêu cầu chủ trọ giữ đúng mức giá đã niêm yết.',
       evidenceUrl: buildPlaceholderImageUrl('Bang chung gia D302'),
       status: COMPLAINT_STATUS.SUBMITTED,
     },
@@ -939,14 +966,14 @@ async function seedRepairsComplaintsNotificationsAndAudits(dates: SeedDates): Pr
       targetRoomId: EXTRA_ROOM_IDS.c202,
       subject: 'Thông tin chỗ để xe máy trong tin đăng chưa rõ ràng',
       reason: COMPLAINT_REASON_CODE.PROPERTY_MISREPRESENTATION,
-      description: 'Khi xem thực tế hầm xe đã hết suất cho xe thứ hai.',
+      description: 'Tình huống: Tin đăng phòng C202 giới thiệu có chỗ để xe trong nhà nhưng không nêu giới hạn số lượng xe tối đa cho mỗi phòng.\n\nDiễn biến: Khi người thuê đến xem phòng thực tế thì được thông báo hầm xe đã hết suất cho xe máy thứ hai, ảnh hưởng trực tiếp tới kế hoạch ở ghép.\n\nĐề nghị hỗ trợ: Mong quản trị viên nhắc chủ trọ bổ sung rõ quy định gửi xe trên tin đăng để người thuê tiếp theo nắm thông tin chính xác trước khi đặt lịch xem.',
       status: COMPLAINT_STATUS.INVESTIGATING,
       handledById: SEED_IDS.users.admin,
     },
   ]) {
     await prisma.complaint.upsert({
       where: { id: cmp.id },
-      update: {},
+      update: { description: cmp.description },
       create: cmp,
     });
   }

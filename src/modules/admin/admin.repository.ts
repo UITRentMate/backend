@@ -128,6 +128,7 @@ export const ADMIN_ROOM_DETAIL_SELECT = {
   id: true,
   propertyId: true,
   roomCode: true,
+  description: true,
   floor: true,
   areaM2: true,
   maxOccupants: true,
@@ -142,8 +143,16 @@ export const ADMIN_ROOM_DETAIL_SELECT = {
   adminLockReason: true,
   adminLockedAt: true,
   createdAt: true,
+  roomAmenities: {
+    select: { amenity: { select: { id: true, name: true } } },
+  },
   property: {
-    select: ADMIN_ROOM_PROPERTY_SELECT,
+    select: {
+      ...ADMIN_ROOM_PROPERTY_SELECT,
+      propertyAmenities: {
+        select: { amenity: { select: { id: true, name: true } } },
+      },
+    },
   },
   images: {
     select: { id: true, imageUrl: true, sortOrder: true },

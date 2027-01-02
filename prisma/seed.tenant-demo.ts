@@ -851,7 +851,7 @@ async function seedTenant1RepairsAndComplaints(dates: SeedDates): Promise<void> 
       contractId: SEED_IDS.contracts.c1Active,
       subject: 'Cần đối chiếu lại chỉ số điện tháng trước',
       reason: COMPLAINT_REASON_CODE.OTHER,
-      description: 'Mức điện tháng trước tăng cao bất thường so với tháng đầu vào ở.',
+      description: 'Tình huống: Sản lượng điện trên hóa đơn tháng trước của phòng A101 tăng mạnh bất thường so với tháng đầu vào ở dù thiết bị và thói quen sinh hoạt không thay đổi.\n\nDiễn biến: Người thuê đã đối chiếu lại số kWh ghi nhận trên hóa đơn và muốn kiểm tra chéo với ảnh chụp đồng hồ điện trước khi hoàn tất phần tiền còn lại.\n\nĐề nghị hỗ trợ: Đề nghị chủ trọ cung cấp ảnh rõ số seri cùng chỉ số công tơ để hai bên xác nhận minh bạch.',
       status: COMPLAINT_STATUS.NEED_MORE_INFO,
       handledById: SEED_IDS.users.admin,
       evidenceRequestMessage: 'Vui lòng gửi thêm ảnh chụp rõ số seri công tơ điện phòng A101.',
@@ -863,7 +863,7 @@ async function seedTenant1RepairsAndComplaints(dates: SeedDates): Promise<void> 
       contractId: DEMO_IDS.contracts.terminatedRefunded,
       subject: 'Xác nhận chậm hoàn cọc hợp đồng cũ C101',
       reason: COMPLAINT_REASON_CODE.LIQUIDATION_DISPUTE,
-      description: 'Đã bàn giao phòng đủ 5 ngày nhưng chưa nhận chuyển khoản hoàn cọc.',
+      description: 'Tình huống: Hợp đồng phòng C101 đã hoàn tất kiểm tra bàn giao trả phòng và thống nhất số tiền hoàn cọc còn lại là 2.450.000đ.\n\nDiễn biến: Sau 5 ngày kể từ thời điểm chốt biên bản thanh lý, người thuê vẫn chưa nhận được khoản chuyển khoản hoàn trả nên đã gửi yêu cầu hỗ trợ xác minh.\n\nĐề nghị hỗ trợ: Mong quản trị viên theo dõi đến khi chủ trọ chuyển khoản đầy đủ và cập nhật biên lai xác nhận trên hệ thống.',
       status: COMPLAINT_STATUS.RESOLVED,
       handledById: SEED_IDS.users.admin,
       resolution: 'Chủ trọ đã chuyển khoản hoàn đủ 2.450.000đ và đính kèm biên lai xác nhận.',
@@ -871,7 +871,7 @@ async function seedTenant1RepairsAndComplaints(dates: SeedDates): Promise<void> 
   ]) {
     await prisma.complaint.upsert({
       where: { id: cmp.id },
-      update: {},
+      update: { description: cmp.description },
       create: cmp,
     });
   }

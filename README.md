@@ -167,7 +167,7 @@ backend/
 │   ├── schema.prisma       # Định nghĩa 42 models, quan hệ và ràng buộc CSDL
 │   ├── seed.ts             # Entrypoint nạp dữ liệu mẫu idempotent (tự nạp `.env`, kiểm tra khóa PII)
 │   ├── seed.catalog.ts     # Dữ liệu khu trọ & phòng mẫu
-│   ├── seed.helpers.ts     # Helpers (mã hóa CCCD idempotent, kiểm tra an toàn; dùng `placehold.co`, cần internet để tải ảnh placeholder)
+│   ├── seed.helpers.ts     # Helpers (mã hóa CCCD idempotent, kiểm tra an toàn; dùng `placehold.co` cho ảnh placeholder và `randomuser.me` cho ảnh chân dung avatar seed — cần internet để hiển thị)
 │   ├── seed.tenant-demo.ts # Kịch bản dữ liệu demo đầy đủ luồng Người thuê
 │   ├── seed.landlord-admin-demo.ts # Kịch bản dữ liệu demo đầy đủ luồng Chủ trọ & Admin
 │   └── scripts/            # Scripts backfill/migrate dữ liệu (`backfill-pii-encryption.ts`, `migrate-cloudinary-public-to-auth.ts`)

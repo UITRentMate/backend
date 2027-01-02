@@ -2,13 +2,22 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, test } from 'node:test';
+import { Prisma } from '@prisma/client';
 import express from 'express';
 import { ApiError } from '../../src/common/errors/api-error';
 import { errorHandler } from '../../src/common/middleware/error-handler';
 import { prisma } from '../../src/infrastructure/database/prisma';
+import {
+  ADMIN_ROOM_DETAIL_SELECT,
+  ADMIN_ROOM_LIST_SELECT,
+  ADMIN_ROOM_PROPERTY_SELECT,
+} from '../../src/modules/admin/admin.repository';
 import { adminRouter } from '../../src/modules/admin/admin.routes';
 import { AdminService } from '../../src/modules/admin/admin.service';
-import type { AdminRoomDTO } from '../../src/modules/admin/admin.types';
+import type {
+  AdminRoomDTO,
+  AdminRoomDetailDTO,
+} from '../../src/modules/admin/admin.types';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
@@ -98,6 +107,60 @@ async function withServer<T>(work: (baseUrl: string) => Promise<T>): Promise<T> 
       server.close((err) => (err ? reject(err) : resolve())),
     );
   }
+}
+
+function makeRoomDetailPrismaRow(
+  overrides: {
+    roomCode?: string;
+    floor?: number | null;
+    areaM2?: Prisma.Decimal;
+    monthlyRent?: Prisma.Decimal;
+    depositRequired?: Prisma.Decimal;
+    description?: string | null;
+    propertyAmenities?: Array<{ amenity: { id: string; name: string } }>;
+    roomAmenities?: Array<{ amenity: { id: string; name: string } }>;
+    images?: Array<{ id: string; imageUrl: string; sortOrder: number }>;
+    complaintsCount?: number;
+  } = {},
+) {
+  return {
+    id: ROOM_ID,
+    propertyId: '66666666-6666-4666-8666-666666666666',
+    roomCode: overrides.roomCode ?? 'P.101',
+    floor: overrides.floor !== undefined ? overrides.floor : 1,
+    areaM2: overrides.areaM2 ?? new Prisma.Decimal('24.5'),
+    maxOccupants: 2,
+    monthlyRent: overrides.monthlyRent ?? new Prisma.Decimal('3500000'),
+    depositRequired: overrides.depositRequired ?? new Prisma.Decimal('3500000'),
+    electricityRate: new Prisma.Decimal('3500'),
+    waterRate: new Prisma.Decimal('15000'),
+    description: overrides.description !== undefined ? overrides.description : null,
+    occupancyStatus: 'VACANT',
+    visibilityStatus: 'VISIBLE',
+    isArchived: false,
+    adminLocked: false,
+    adminLockReason: null,
+    adminLockedAt: null,
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    property: {
+      id: '66666666-6666-4666-8666-666666666666',
+      name: 'Nhà trọ Hoa Mai',
+      address: '123 Võ Văn Ngân, Thủ Đức',
+      status: 'ACTIVE',
+      landlordId: '77777777-7777-4777-8777-777777777777',
+      landlord: {
+        id: '77777777-7777-4777-8777-777777777777',
+        fullName: 'Nguyễn Văn Chủ',
+        email: 'landlord@rentmate.edu.vn',
+        phone: '0901234567',
+        accountStatus: 'ACTIVE',
+      },
+      propertyAmenities: overrides.propertyAmenities ?? [],
+    },
+    roomAmenities: overrides.roomAmenities ?? [],
+    images: overrides.images ?? [],
+    _count: { complaints: overrides.complaintsCount ?? 0 },
+  };
 }
 
 function bearer(userId: string): HeadersInit {
@@ -228,5 +291,143 @@ describe('Admin Rooms HTTP API Tests', () => {
       assert.equal(okBody.room.adminLocked, false);
       assert.equal(okBody.room.adminLockReason, null);
     });
+  });
+
+  test('GET /api/v1/admin/rooms/:roomId returns description and sorted room/property amenities', async () => {
+    stubAuthUsers();
+    const description =
+      'Phòng thoáng mát, ban công hướng Đông.\nGiờ giấc tự do, gần ĐH CNTT.';
+    let capturedSelect: unknown;
+
+    stub(
+      prisma.room as unknown as Record<string, unknown>,
+      'findUnique',
+      (async (args: { select?: unknown }) => {
+        capturedSelect = args.select;
+        return makeRoomDetailPrismaRow({
+          description,
+          propertyAmenities: [
+            { amenity: { id: 'pa-1', name: 'Gửi xe' } },
+            { amenity: { id: 'pa-2', name: 'Bảo vệ 24/7' } },
+            { amenity: { id: 'pa-3', name: 'Camera an ninh' } },
+          ],
+          roomAmenities: [
+            { amenity: { id: 'ra-1', name: 'Tủ lạnh' } },
+            { amenity: { id: 'ra-4', name: 'Đèn bàn' } },
+            { amenity: { id: 'ra-2', name: 'Ban công' } },
+            { amenity: { id: 'ra-5', name: 'Dụng cụ vệ sinh' } },
+            { amenity: { id: 'ra-3', name: 'Máy lạnh' } },
+          ],
+          images: [
+            { id: 'img-1', imageUrl: 'https://cdn.example.com/room-101.jpg', sortOrder: 0 },
+          ],
+          complaintsCount: 2,
+        });
+      }) as unknown,
+    );
+    stub(
+      prisma.complaint as unknown as Record<string, unknown>,
+      'count',
+      (async () => 1) as unknown,
+    );
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/v1/admin/rooms/${ROOM_ID}`, {
+        headers: bearer(ADMIN_ACTIVE.id),
+      });
+      assert.equal(res.status, 200);
+      assert.equal(capturedSelect, ADMIN_ROOM_DETAIL_SELECT);
+      const body = (await res.json()) as AdminRoomDetailDTO;
+      assert.equal(body.description, description);
+      // Vietnamese collation places Dụng cụ vệ sinh before Đèn bàn (unlike en/default or codepoint sort)
+      assert.deepEqual(
+        body.amenities.roomAmenities.map((item) => item.name),
+        ['Ban công', 'Dụng cụ vệ sinh', 'Đèn bàn', 'Máy lạnh', 'Tủ lạnh'],
+      );
+      assert.deepEqual(
+        body.amenities.propertyAmenities.map((item) => item.name),
+        ['Bảo vệ 24/7', 'Camera an ninh', 'Gửi xe'],
+      );
+      assert.deepEqual(body.amenities, {
+        roomAmenities: [
+          { id: 'ra-2', name: 'Ban công' },
+          { id: 'ra-5', name: 'Dụng cụ vệ sinh' },
+          { id: 'ra-4', name: 'Đèn bàn' },
+          { id: 'ra-3', name: 'Máy lạnh' },
+          { id: 'ra-1', name: 'Tủ lạnh' },
+        ],
+        propertyAmenities: [
+          { id: 'pa-2', name: 'Bảo vệ 24/7' },
+          { id: 'pa-3', name: 'Camera an ninh' },
+          { id: 'pa-1', name: 'Gửi xe' },
+        ],
+      });
+    });
+  });
+
+  test('GET /api/v1/admin/rooms/:roomId handles null description and empty amenities', async () => {
+    stubAuthUsers();
+    let capturedSelect: unknown;
+    stub(
+      prisma.room as unknown as Record<string, unknown>,
+      'findUnique',
+      (async (args: { select?: unknown }) => {
+        capturedSelect = args.select;
+        return makeRoomDetailPrismaRow({
+          roomCode: 'P.102',
+          floor: null,
+          areaM2: new Prisma.Decimal('20'),
+          monthlyRent: new Prisma.Decimal('3000000'),
+          depositRequired: new Prisma.Decimal('3000000'),
+          description: null,
+        });
+      }) as unknown,
+    );
+    stub(
+      prisma.complaint as unknown as Record<string, unknown>,
+      'count',
+      (async () => 0) as unknown,
+    );
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/v1/admin/rooms/${ROOM_ID}`, {
+        headers: bearer(ADMIN_ACTIVE.id),
+      });
+      assert.equal(res.status, 200);
+      assert.equal(capturedSelect, ADMIN_ROOM_DETAIL_SELECT);
+      const body = (await res.json()) as AdminRoomDetailDTO;
+      assert.equal(body.description, null);
+      assert.deepEqual(body.amenities, {
+        roomAmenities: [],
+        propertyAmenities: [],
+      });
+    });
+  });
+
+  test('ADMIN_ROOM_DETAIL_SELECT includes description and amenities while ADMIN_ROOM_LIST_SELECT stays lean', () => {
+    const detailSelect = ADMIN_ROOM_DETAIL_SELECT as Record<string, unknown>;
+    const detailPropertySelect = (
+      detailSelect.property as { select: Record<string, unknown> }
+    ).select;
+    const listSelect = ADMIN_ROOM_LIST_SELECT as Record<string, unknown>;
+    const propertySelect = ADMIN_ROOM_PROPERTY_SELECT as Record<string, unknown>;
+
+    assert.equal(detailSelect.description, true);
+    assert.deepEqual(detailSelect.roomAmenities, {
+      select: { amenity: { select: { id: true, name: true } } },
+    });
+    assert.deepEqual(detailPropertySelect.propertyAmenities, {
+      select: { amenity: { select: { id: true, name: true } } },
+    });
+
+    assert.equal('description' in listSelect, false);
+    assert.equal('roomAmenities' in listSelect, false);
+    assert.equal('propertyAmenities' in listSelect, false);
+    assert.equal('propertyAmenities' in propertySelect, false);
+    assert.equal(
+      'propertyAmenities' in
+        (listSelect.property as { select: Record<string, unknown> }).select,
+      false,
+    );
   });
 });
