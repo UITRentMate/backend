@@ -31,7 +31,8 @@
 
 ## 2. Tính năng chính
 
-- **Xác thực & Tài khoản (`auth`, `users`, `landlord-verifications`):** Đăng ký, đăng nhập JWT kèm `role` claim, refresh token xoay vòng trong HttpOnly Cookie (`SameSite=Lax`), quên/đặt lại mật khẩu qua SMTP, hồ sơ cá nhân và quy trình xét duyệt KYC chủ trọ.
+- **Xác thực & Tài khoản (`auth`, `users`, `landlord-verifications`):** Đăng ký, đăng nhập JWT kèm `role` claim (`ACCESS_TTL_SECONDS = 15m`), thu hồi phiên theo `tokenVersion`, refresh token xoay vòng trong HttpOnly Cookie (`SameSite=Lax`), quên/đặt lại mật khẩu qua SMTP, HTTP security headers với `helmet`, hồ sơ cá nhân, mã hóa CCCD/CMND (AES-256-GCM + blind index HMAC-SHA256) và quy trình xét duyệt KYC chủ trọ (signed authenticated Cloudinary URLs).
+- **Quyền riêng tư & Tuân thủ dữ liệu (`privacy`, `users`):** Quản lý phiên bản chính sách đồng ý theo **NĐ 13/2023**, tác vụ dọn dẹp dữ liệu hết hạn định kỳ (retention cron trong `src/modules/privacy/retention.service.ts`), xuất dữ liệu cá nhân (`GET /api/v1/users/me/export`) và xóa/ẩn danh tài khoản (`DELETE /api/v1/users/me` → `accountStatus: 'DELETED'`).
 - **Khu trọ, Phòng & Khám phá (`properties`, `rooms`, `amenities`, `media`):** Quản lý khu trọ có tọa độ `latitude`/`longitude`, lọc phòng theo bounding box (`bbox`), tải ảnh qua Cloudinary, tiện ích và phí dịch vụ.
 - **Lịch hẹn, Yêu cầu thuê & Hợp đồng (`viewing-appointments`, `rental-requests`, `contracts`, `deposits`, `residents`):** Đặt lịch xem (nội bộ & khách vãng lai), giữ chỗ chống trùng lặp, biên nhận đặt cọc, bàn giao chỉ số đầu kỳ (E0/W0), quản lý người ở cùng & lời mời.
 - **Điện nước, Hóa đơn & Công nợ (`invoices`, `invoice-payments`):** Ghi chỉ số điện nước, phát hành hóa đơn hàng tháng / điều chỉnh / thanh lý, chiếu trạng thái `OVERDUE` & phí phạt trễ hạn động theo ngày UTC+7, đối soát chứng từ thanh toán từng phần và nhắc nợ.
@@ -53,9 +54,11 @@
 | **Ngôn ngữ** | [TypeScript](https://www.typescriptlang.org/) (CommonJS) | `~5.8.0` |
 | **ORM & Database** | [Prisma ORM](https://www.prisma.io/) · [PostgreSQL](https://www.postgresql.org/) | `6.19.3` · `16–18.x` |
 | **Realtime** | [Socket.IO](https://socket.io/) | `^4.8.4` |
-| **Validation & Security** | Zod · bcrypt · jsonwebtoken | `^4.6.7` · `^6.0.0` · `^9.0.3` |
+| **Validation & Security** | Zod · bcrypt · jsonwebtoken · helmet | `^4.6.7` · `^6.0.0` · `^9.0.3` · `^9.0.0` |
 | **Dịch vụ tích hợp** | Cloudinary · Multer · Nodemailer · ExcelJS · Gemini API | Xem `package.json` |
 | **Dev Execution** | tsx | `^4.23.15` |
+
+> **Lưu ý kiểu dữ liệu Nodemailer:** `@types/nodemailer` (`^8.0.2`) là bản mới nhất đã xuất bản trên npm/DefinitelyTyped tương thích với `nodemailer` (`^10.6.1`, vốn không kèm sẵn type definitions); cả `npm run typecheck` và `npm run build` đều chạy pass sạch.
 
 ---
 
@@ -104,13 +107,16 @@ Tham khảo mẫu đầy đủ tại [.env.example](.env.example):
 
 | Nhóm | Biến chính | Ghi chú |
 | :--- | :--- | :--- |
-| **Server & CORS** | `PORT`, `CORS_ORIGINS` | Mặc định `5000`; liệt kê origin FE chính xác (phân cách dấu phẩy) |
+| **Server & CORS** | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY` | Mặc định `5000`; liệt kê origin FE chính xác (phân cách dấu phẩy); `TRUST_PROXY` cấu hình Express `trust proxy` (`false`, `true`, số hop hoặc subnet) |
 | **Database** | `DATABASE_URL` | Chuỗi kết nối PostgreSQL tới `rentmate_dev` |
 | **Auth** | `JWT_SECRET` | Chuỗi bí mật ngẫu nhiên tối thiểu 32 ký tự |
-| **Media** | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Lưu trữ ảnh phòng, biên nhận, sự cố |
+| **Mã hóa PII** | `PII_ENCRYPTION_KEY`, `PII_HMAC_KEY` | Khóa 32 bytes (64 ký tự hex hoặc base64) cho mã hóa AES-256-GCM và blind index HMAC-SHA256 số CCCD/CMND; tạo bằng `npm run pii:keygen` |
+| **Media** | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_SIGNED_URL_TTL_SECONDS` | Lưu trữ ảnh phòng, biên nhận, sự cố; `CLOUDINARY_SIGNED_URL_TTL_SECONDS` (mặc định `600` giây) giới hạn thời hạn signed authenticated URLs |
 | **Email (SMTP)** | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `FRONTEND_RESET_PASSWORD_URL` | Gửi email đặt lại mật khẩu |
 | **AI Assistant** | `GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_TIMEOUT_MS` | Tích hợp Gemini REST API |
+| **Quyền riêng tư (NĐ 13/2023)** | `POLICY_VERSION`, `KYC_REJECTED_RETENTION_DAYS`, `AUTH_ARTIFACT_RETENTION_DAYS`, `AI_MESSAGE_RETENTION_DAYS`, `RETENTION_JOB_INTERVAL_MS` | Phiên bản chính sách & vòng đời lưu trữ dữ liệu (mặc định: `2026-12-v1`, `7`, `7`, `90` ngày, `86400000` ms) |
 | **Seed** | `SEED_DEFAULT_PASSWORD` | Mật khẩu mặc định cho `npm run db:seed` (`>= 8` ký tự) |
+| **Integration Test DB** | `RENTMATE_TEST_DATABASE_URL` | Chỉ dùng cho `npm run test:integration`; tên database phải chứa `'test'`, từ chối `rentmate_dev`, và phải khớp chính xác `DATABASE_URL` |
 
 > **Quy tắc an toàn Migration & Bảo mật:**
 > - **Tuyệt đối không commit file `.env`** hay bất kỳ khóa bí mật/mật khẩu thật nào lên Git.
@@ -128,7 +134,10 @@ Tham khảo mẫu đầy đủ tại [.env.example](.env.example):
 | `npm start` | Chạy bản production từ `dist/server.js` |
 | `npm run db:check` | Kiểm tra kết nối PostgreSQL bằng truy vấn `SELECT 1` |
 | `npm run db:seed` | Nạp dữ liệu mẫu idempotent (yêu cầu `SEED_DEFAULT_PASSWORD`) |
-| `npm test` | Chạy bộ kiểm thử tự động (`tsx --test tests/**/*.test.ts tests/*.test.ts`) |
+| `npm run pii:keygen` | Sinh cặp khóa ngẫu nhiên 32 bytes cho `PII_ENCRYPTION_KEY` và `PII_HMAC_KEY` |
+| `npm test` | Chạy unit & HTTP tests (alias của `npm run test:unit`, an toàn không chạm DB dev) |
+| `npm run test:unit` | Chạy unit & HTTP tests qua `tsx scripts/run-tests.ts unit` (loại trừ `*-db.integration.test.ts`) |
+| `npm run test:integration` | Chạy DB integration tests qua `tsx scripts/run-tests.ts integration` (yêu cầu `RENTMATE_TEST_DATABASE_URL`) |
 
 ### Kiểm tra sức khỏe máy chủ
 
@@ -154,23 +163,23 @@ Phản hồi `200 OK`:
 ```text
 backend/
 ├── prisma/
-│   ├── migrations/         # Lịch sử migration đã kiểm toán
-│   ├── schema.prisma       # Định nghĩa models, quan hệ và ràng buộc CSDL
+│   ├── migrations/         # 20 migration đã kiểm toán (mới nhất: 20270102100000_add_viewing_pending_unique_and_hot_indexes)
+│   ├── schema.prisma       # Định nghĩa 42 models, quan hệ và ràng buộc CSDL
 │   ├── seed.ts             # Entrypoint nạp dữ liệu mẫu idempotent (tự nạp `.env`, kiểm tra khóa PII)
 │   ├── seed.catalog.ts     # Dữ liệu khu trọ & phòng mẫu
-│   ├── seed.helpers.ts     # Helpers (bao gồm mã hóa CCCD idempotent) và kiểm tra an toàn cho seed
+│   ├── seed.helpers.ts     # Helpers (mã hóa CCCD idempotent, kiểm tra an toàn; dùng `placehold.co`, cần internet để tải ảnh placeholder)
 │   ├── seed.tenant-demo.ts # Kịch bản dữ liệu demo đầy đủ luồng Người thuê
 │   ├── seed.landlord-admin-demo.ts # Kịch bản dữ liệu demo đầy đủ luồng Chủ trọ & Admin
-│   └── scripts/            # Scripts backfill/migrate dữ liệu (`--dry-run` mặc định)
-├── scripts/                # Tiện ích CLI (ví dụ `pii-keygen.ts` cho `npm run pii:keygen`)
+│   └── scripts/            # Scripts backfill/migrate dữ liệu (`backfill-pii-encryption.ts`, `migrate-cloudinary-public-to-auth.ts`)
+├── scripts/                # Tiện ích CLI (`run-tests.ts`, `pii-keygen.ts`, `manual-auth-smoke.ts`)
 ├── src/
 │   ├── common/             # Hằng số, lỗi, middleware và tiện ích dùng chung
 │   ├── config/             # Nạp và kiểm tra biến môi trường (`env.ts`)
-│   ├── infrastructure/     # Kết nối PostgreSQL / Prisma Client
-│   ├── modules/            # 26 module nghiệp vụ tự đóng gói (auth, rooms, contracts, invoices, ai...)
-│   ├── app.ts              # Khởi tạo ứng dụng Express & middlewares
+│   ├── infrastructure/     # 6 thư mục hạ tầng: `ai`, `cloudinary`, `database`, `mail`, `scheduler`, `socket`
+│   ├── modules/            # 27 module nghiệp vụ tự đóng gói (gồm `privacy`, `auth`, `rooms`, `contracts`, `invoices`, `ai`...)
+│   ├── app.ts              # Khởi tạo ứng dụng Express & middlewares (`helmet`, CORS...)
 │   └── server.ts           # Entrypoint HTTP server & Socket.IO
-├── tests/                  # Unit, HTTP và integration tests
+├── tests/                  # Unit/HTTP tests (`*.test.ts`) và DB integration tests (`*-db.integration.test.ts`)
 ├── docs/                   # Tài liệu kiến trúc & hợp đồng API
 ├── .env.example            # Mẫu cấu hình môi trường
 ├── package.json            # Dependencies và npm scripts
@@ -183,21 +192,29 @@ Chi tiết phân tầng và quy ước mở rộng module xem tại [docs/folder
 
 ## 7. Kiểm thử (Testing)
 
-Chạy kiểm tra kiểu và bộ kiểm thử tự động trước khi mở Pull Request:
+### Unit & HTTP tests (không chạm DB thật)
+
+Chạy kiểm tra kiểu và bộ kiểm thử unit/HTTP trước khi mở Pull Request:
 
 ```bash
 npm run typecheck
-npm test
+npm test        # tương đương: npm run test:unit
 ```
 
-*(Các test tích hợp DB sẽ yêu cầu PostgreSQL cục bộ đang chạy và đã áp dụng đủ migrations.)*
+`npm test` chỉ chạy các file không kết thúc bằng `-db.integration.test.ts` (qua `scripts/run-tests.ts unit`), không yêu cầu PostgreSQL đang chạy và an toàn tuyệt đối với database dev.
+
+### DB Integration tests (yêu cầu DB test tách biệt)
+
+```bash
+npm run test:integration
+```
+
+Chạy các file `*-db.integration.test.ts` qua `scripts/run-tests.ts integration`. Guard tại [tests/helpers/db-test-guard.ts](tests/helpers/db-test-guard.ts) bắt buộc cấu hình `RENTMATE_TEST_DATABASE_URL` riêng có tên database chứa `'test'`, từ chối `rentmate_dev` (`*_dev`, `*_prod`, `*_staging`), và phải khớp chính xác `DATABASE_URL` đã áp dụng đủ migrations.
 
 ---
 
 ## 8. Định hướng phát triển (Roadmap)
 
-- Bổ sung `newContractId` trong `RenewalRequestDTO` để giữ liên kết tới hợp đồng gia hạn mới sau khi tải lại trang.
-- Đồng bộ `lateFee` lưu trong DB khi chốt/đóng hợp đồng thanh lý và tách helper tính công nợ dùng chung.
 - Bổ sung API quản lý danh sách phòng yêu thích (favorites) để đồng bộ đa thiết bị.
 
 ---

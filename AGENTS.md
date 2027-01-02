@@ -15,7 +15,7 @@ Tài liệu này xác lập các nguyên tắc bắt buộc đối với tất c
    - Giữ nguyên cấu hình TypeScript CommonJS hiện tại (`"module": "CommonJS"` trong `tsconfig.json`). Tuyệt đối không tự chuyển đổi sang ES Modules (ESM) hoặc can thiệp cấu hình hệ thống module.
 3. **Không tự ý thêm thư viện ngoài (No Dependency Creep):**
    - Tuyệt đối không tự ý chạy `npm install` thêm các package bên ngoài nếu người dùng không yêu cầu cụ thể.
-   - Tận dụng tối đa các thư viện đã được cài đặt và kiểm thử: Express 5, Prisma 6.19.3, và các API native của Node.js 24.
+   - Tận dụng tối đa các thư viện đã được cài đặt và kiểm thử: Express 5, `helmet`, Prisma 6.19.3, và các API native của Node.js 24.
 
 ---
 
@@ -40,8 +40,12 @@ Tài liệu này xác lập các nguyên tắc bắt buộc đối với tất c
 4. **Bảo mật & Che giấu dữ liệu nhạy cảm (Security):**
    - **Tuyệt đối không bao giờ** trả về trường mật khẩu của người dùng — dù là dưới tên field trong Prisma model (`passwordHash`) hay tên cột trong PostgreSQL database (`password_hash`) — trong bất kỳ API response nào.
    - Không để lộ mật khẩu, `passwordHash`, `password_hash`, chuỗi kết nối chứa thông tin đăng nhập hoặc tokens bí mật qua console log hay file log.
+   - **Mã hóa CCCD/CMND (PII):** lưu trữ dưới dạng bản mã AES-256-GCM bằng `PII_ENCRYPTION_KEY` kèm blind index HMAC-SHA256 bằng `PII_HMAC_KEY` (sinh khóa bằng `npm run pii:keygen`); không lưu hoặc log số CCCD thô.
+   - **Signed Authenticated Cloudinary URLs:** các tệp nhạy cảm (tài liệu KYC, chứng từ...) sử dụng delivery type `authenticated` và trả về signed URL có thời hạn cấu hình qua `CLOUDINARY_SIGNED_URL_TTL_SECONDS` (mặc định `600` giây).
+   - **Chống rò rỉ dữ liệu trong Audit Log & Log ứng dụng:** tuyệt đối không ghi PII thô (số CCCD, thông tin mật) hoặc raw URL nhạy cảm vào bảng `AuditLog` hay log ứng dụng.
+   - **Kiểm soát phiên & Quyền riêng tư (NĐ 13/2023):** Access Token JWT dùng thời hạn ngắn `ACCESS_TTL_SECONDS = 15m` (`15 * 60` giây), thu hồi phiên tức thì thông qua `tokenVersion` (tăng khi đổi/đặt lại mật khẩu hoặc xóa tài khoản), và hỗ trợ xóa/ẩn danh tài khoản qua `DELETE /api/v1/users/me` (`accountStatus: 'DELETED'`).
 5. **Cơ sở dữ liệu & Prisma Migrations:**
-   - Cơ sở dữ liệu hiện đã có Initial Migration hoàn chỉnh với 32 bảng nghiệp vụ.
+   - Cơ sở dữ liệu hiện có **42 Prisma models và 20 migrations** (mới nhất: `20270102100000_add_viewing_pending_unique_and_hot_indexes`).
    - **Tuyệt đối KHÔNG** tự ý chỉnh sửa file `prisma/schema.prisma` hoặc chạy các lệnh migration (`prisma migrate dev`, `prisma db push`, `prisma migrate reset`) nếu không có chỉ thị và phê duyệt riêng từ người dùng.
 
 ---
@@ -79,13 +83,19 @@ Mỗi khi hoàn thành một tác vụ code trên Backend, AI Agent bắt buộc
    ```bash
    npm run build
    ```
-   *Bảo đảm mã nguồn được biên dịch thành công sang thư mục `dist/` mà không phát sinh lỗi cú pháp.*
-3. **Kiểm tra kết nối Database:**
+   *Bảo đảm mã nguồn được biên dịch thành công sang thư mục `dist/` mà không phát sinh lỗi cú pháp (kèm bước `prebuild` chạy `prisma generate`).*
+3. **Kiểm tra unit & HTTP tests:**
+   ```bash
+   npm test
+   ```
+   *Chạy `npm run test:unit` (qua `tsx scripts/run-tests.ts unit`), an toàn và không chạm tới database dev.*
+   *(Lưu ý: `npm run test:integration` chỉ chạy khi có PostgreSQL test tách biệt cấu hình qua `RENTMATE_TEST_DATABASE_URL` — tên database phải chứa `'test'`, từ chối `rentmate_dev`, và phải khớp chính xác `DATABASE_URL`.)*
+4. **Kiểm tra kết nối Database:**
    ```bash
    npm run db:check
    ```
    *Xác minh kết nối tới PostgreSQL an toàn.*
-4. **Kiểm tra trạng thái Git:**
+5. **Kiểm tra trạng thái Git:**
    ```bash
    git status
    ```
