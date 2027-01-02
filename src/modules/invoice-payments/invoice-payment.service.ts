@@ -165,10 +165,8 @@ export async function confirmPaymentProof(
     if (preProof.invoice.invoiceType === INVOICE_TYPE.LIQUIDATION) {
       await lockHoldRoom(tx, preProof.invoice.contract.roomId);
       await lockHoldContract(tx, preProof.invoice.contractId);
-      await lockInvoiceRow(tx, preProof.invoiceId);
-    } else {
-      await lockInvoiceRow(tx, preProof.invoiceId);
     }
+    await lockInvoiceRow(tx, preProof.invoiceId);
     const proof = await findProofForLandlordReview(proofId, landlordId, tx);
     if (!proof) throw proofNotFound();
     if (proof.invoice.contractId !== preProof.invoice.contractId) {

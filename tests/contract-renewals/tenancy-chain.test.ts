@@ -17,17 +17,19 @@ type MockContractNode = {
 function makeFakeClient(records: MockContractNode[]) {
   const byId = new Map(records.map((r) => [r.id, r]));
   const queriedIds: string[] = [];
+  const selectCalls: Array<Record<string, unknown> | undefined> = [];
 
   const client = {
     contract: {
-      findUnique: async (args: { where: { id: string } }) => {
+      findUnique: async (args: { where: { id: string }; select?: Record<string, unknown> }) => {
         queriedIds.push(args.where.id);
+        selectCalls.push(args.select);
         return byId.get(args.where.id) ?? null;
       },
     },
   } as unknown as Parameters<typeof resolveTenancyContractChain>[0];
 
-  return { client, queriedIds };
+  return { client, queriedIds, selectCalls };
 }
 
 function makeHandover(e0: string, w0: string) {
@@ -87,12 +89,21 @@ describe('resolveTenancyContractChain', () => {
       handoverRecord: null,
     };
 
-    const { client } = makeFakeClient([c1, c2WithHandover, c3NullHandover]);
+    const { client, selectCalls } = makeFakeClient([c1, c2WithHandover, c3NullHandover]);
     const result = await resolveTenancyContractChain(client, c3NullHandover);
 
     assert.deepEqual(result.ids, ['c3', 'c2', 'c1']);
     assert.equal(result.rootHandover?.electricityE0.toString(), '100');
     assert.equal(result.rootHandover?.waterW0.toString(), '10');
+    assert.ok(selectCalls.length > 0);
+    for (const sel of selectCalls) {
+      assert.deepEqual(sel, {
+        id: true,
+        tenantId: true,
+        renewedFromId: true,
+        handoverRecord: { select: { electricityE0: true, waterW0: true } },
+      });
+    }
 
     // Also verify when C2 has null handover and C3 has its own handover -> root C1 still wins
     const c2NullHandover: MockContractNode = {

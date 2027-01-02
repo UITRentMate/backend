@@ -352,7 +352,6 @@ export async function findLatestMeterReadings(
     tx.meterReading.findMany({
       where: { ...baseWhere, meterType: 'ELECTRICITY' },
       orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-      take: 20,
       select: {
         id: true,
         currentValue: true,
@@ -363,7 +362,6 @@ export async function findLatestMeterReadings(
     tx.meterReading.findMany({
       where: { ...baseWhere, meterType: 'WATER' },
       orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-      take: 20,
       select: {
         id: true,
         currentValue: true,

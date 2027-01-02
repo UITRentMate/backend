@@ -273,6 +273,7 @@ test('unilateralContractLiquidation (existing liq, balance < 0) sets AWAITING_RE
 
   assert.equal(calls.invoiceUpdate.length, 1);
   assert.equal(calls.invoiceUpdate[0].data.status, INVOICE_STATUS.ISSUED);
+  assert.equal(calls.invoiceUpdate[0].data.dueAt, null);
   assert.equal(calls.invoiceUpdate[0].data.paidAt, null);
   assert.ok(calls.invoiceUpdate[0].data.issuedAt instanceof Date);
 

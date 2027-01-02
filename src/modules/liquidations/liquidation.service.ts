@@ -77,12 +77,19 @@ const LIQUIDATION_METER_PHOTO_FOLDERS = [
   'rentmate/meter-readings',
 ] as const;
 
-const ISSUED_MONTHLY_INVOICE_STATUSES = [
+const ISSUED_MONTHLY_INVOICE_STATUS_SET = new Set<string>([
   INVOICE_STATUS.ISSUED,
   INVOICE_STATUS.PARTIALLY_PAID,
   INVOICE_STATUS.OVERDUE,
   INVOICE_STATUS.PAID,
-] as const;
+]);
+
+function resolveActiveStartDate(contract: { activatedAt: Date | null; startDate: Date }): Date {
+  if (contract.activatedAt && contract.startDate) {
+    return contract.activatedAt > contract.startDate ? contract.activatedAt : contract.startDate;
+  }
+  return contract.activatedAt ?? contract.startDate;
+}
 
 const DRAFT_MONTHLY_CANCEL_REASON = 'Đã hủy hóa đơn nháp để chuyển sang quyết toán thanh lý';
 
@@ -232,12 +239,7 @@ function buildLiquidationInvoiceCalculation(
   prevReadings: { electricity: number | null; water: number | null },
   rootHandover?: { electricityE0: Prisma.Decimal; waterW0: Prisma.Decimal } | null,
 ) {
-  const activeStart =
-    contract.activatedAt && contract.startDate
-      ? contract.activatedAt > contract.startDate
-        ? contract.activatedAt
-        : contract.startDate
-      : (contract.activatedAt ?? contract.startDate);
+  const activeStart = resolveActiveStartDate(contract);
   const activeStartDateOnly = getTodayUtc7Date(activeStart);
   if (input.actualMoveout < activeStartDateOnly) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày trả phòng thực tế không được trước ngày kích hoạt hợp đồng', {
@@ -256,7 +258,7 @@ function buildLiquidationInvoiceCalculation(
   const m = input.actualMoveout.getUTCMonth() + 1;
   const hasMonthlyInvoiceForMoveoutMonth = contract.invoices.some((inv) =>
     inv.invoiceType === INVOICE_TYPE.MONTHLY
-    && ISSUED_MONTHLY_INVOICE_STATUSES.some((s) => s === inv.status)
+    && ISSUED_MONTHLY_INVOICE_STATUS_SET.has(inv.status)
     && inv.billingMonth !== null
     && inv.billingMonth.getUTCFullYear() === y
     && inv.billingMonth.getUTCMonth() + 1 === m,
@@ -955,7 +957,7 @@ export async function unilateralContractLiquidation(
         if (balance < 0) {
           await tx.invoice.update({
             where: { id: liquidation.invoiceId },
-            data: { status: INVOICE_STATUS.ISSUED, issuedAt: now, paidAt: null },
+            data: { status: INVOICE_STATUS.ISSUED, issuedAt: now, dueAt: null, paidAt: null },
           });
         } else if (balance === 0) {
           await tx.invoice.update({
@@ -998,16 +1000,11 @@ export async function unilateralContractLiquidation(
         const moveoutDate = getTodayUtc7Date(now);
         const y = moveoutDate.getUTCFullYear();
         const m = moveoutDate.getUTCMonth() + 1;
-        const activeStartRaw =
-          contract.activatedAt && contract.startDate
-            ? contract.activatedAt > contract.startDate
-              ? contract.activatedAt
-              : contract.startDate
-            : (contract.activatedAt ?? contract.startDate);
+        const activeStartRaw = resolveActiveStartDate(contract);
         const activeStartDateOnly = getTodayUtc7Date(activeStartRaw);
         const hasMonthlyInvoiceForMoveoutMonth = contract.invoices.some((inv) =>
           inv.invoiceType === INVOICE_TYPE.MONTHLY
-          && ISSUED_MONTHLY_INVOICE_STATUSES.some((s) => s === inv.status)
+          && ISSUED_MONTHLY_INVOICE_STATUS_SET.has(inv.status)
           && inv.billingMonth !== null
           && inv.billingMonth.getUTCFullYear() === y
           && inv.billingMonth.getUTCMonth() + 1 === m,

@@ -109,7 +109,11 @@ test('POST /invoices/:invoiceId/payment-proofs kiểm tra quyền, rollback Clou
   });
 });
 
-test('PATCH /payment-proofs/:proofId/confirm đóng băng phạt tại submittedAt và cập nhật PARTIALLY_PAID / PAID', async () => {
+test('PATCH /payment-proofs/:proofId/confirm đóng băng phạt tại submittedAt và cập nhật PARTIALLY_PAID / PAID', async (t) => {
+  const fixedNow = new Date('2026-12-05T03:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now: fixedNow });
+  t.after(() => t.mock.timers.reset());
+
   stub(prisma.user, 'findUnique', async () => ({
     id: landlordId,
     role: 'LANDLORD',

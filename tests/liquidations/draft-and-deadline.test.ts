@@ -345,7 +345,11 @@ test('createContractLiquidation cancels leftover DRAFT monthly invoice, releases
   assert.equal(repairItems[0].amount.toNumber(), 500_000);
 });
 
-test('unilateralContractLiquidation (new liq) cancels leftover DRAFT monthly invoice, releases its repair ticket before scanning, and charges proratedRent + repair once', async () => {
+test('unilateralContractLiquidation (new liq) cancels leftover DRAFT monthly invoice, releases its repair ticket before scanning, and charges proratedRent + repair once', async (t) => {
+  const fixedNow = new Date('2026-12-10T03:00:00.000Z'); // 2026-12-10 10:00:00+07:00
+  t.mock.timers.enable({ apis: ['Date'], now: fixedNow });
+  t.after(() => t.mock.timers.reset());
+
   const now = new Date();
   const expiredDate = new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000);
   const currentMonthBilling = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
@@ -439,7 +443,7 @@ test('unilateralContractLiquidation (new liq) cancels leftover DRAFT monthly inv
   const createdItems = calls.invoiceCreate[0].data.items.create;
   const rentItem = createdItems.find((it: any) => it.itemType === INVOICE_ITEM_TYPE.PRORATED_RENT);
   assert.ok(rentItem, 'Expected PRORATED_RENT item when only a DRAFT monthly invoice existed');
-  assert.ok(rentItem.amount.toNumber() > 0);
+  assert.equal(rentItem.amount.toNumber(), 1_000_000); // 10/31 * 3,100,000 = 1,000,000
 
   const repairItems = createdItems.filter((it: any) => it.itemType === INVOICE_ITEM_TYPE.REPAIR);
   assert.equal(repairItems.length, 1, 'Expected repair ticket to be billed exactly once');

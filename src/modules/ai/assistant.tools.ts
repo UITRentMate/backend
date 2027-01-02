@@ -677,7 +677,7 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
         }
 
         case 'get_my_invoices': {
-          if (rawArgs.status === INVOICE_STATUS.DRAFT) {
+          if (rawArgs && typeof rawArgs === 'object' && rawArgs.status === INVOICE_STATUS.DRAFT) {
             return sanitizePiiDeep({
               ok: true,
               summary: {
