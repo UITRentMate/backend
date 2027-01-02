@@ -11,7 +11,12 @@ import {
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
-import { calculateOverdueDays, calculateProratedRent, getDaysInMonth } from '../../common/utils/billing.util';
+import {
+  calculateOverdueDays,
+  calculateProratedRent,
+  computeEffectiveLateFee,
+  getDaysInMonth,
+} from '../../common/utils/billing.util';
 import { createNotificationsBatch } from '../../common/utils/notification.util';
 import { hasOpenComplaintForContract } from '../complaints';
 import { getTodayUtc7Date } from '../contract-renewals/contract-renewal.service';
@@ -164,24 +169,6 @@ export async function createContractTerminationNotice(
   }
 }
 
-function computeLiveLateFee(
-  inv: { status?: string; lateFee: { toNumber: () => number }; dueAt: Date | null },
-  now: Date = new Date(),
-): number {
-  const baseLateFee = inv.lateFee.toNumber();
-  if (!inv.dueAt || inv.dueAt >= now) {
-    return baseLateFee;
-  }
-  if (inv.status === INVOICE_STATUS.PAID || inv.status === INVOICE_STATUS.CANCELLED || inv.status === INVOICE_STATUS.DRAFT) {
-    return baseLateFee;
-  }
-  const overdueDays = calculateOverdueDays(inv.dueAt, now);
-  if (overdueDays <= 0) {
-    return baseLateFee;
-  }
-  return Math.max(baseLateFee, overdueDays * BILLING_RULES.DAILY_LATE_FEE_VND);
-}
-
 function buildLiquidationInvoiceCalculation(
   contract: NonNullable<Awaited<ReturnType<typeof findContractForTerminationTx>>>,
   input: {
@@ -235,7 +222,12 @@ function buildLiquidationInvoiceCalculation(
   const oldDebt = contract.invoices
     .filter((inv) => OPEN_DEBT_INVOICE_STATUSES.some((s) => s === inv.status))
     .reduce((sum, inv) => {
-      const due = inv.totalAmount.toNumber() + computeLiveLateFee(inv) - inv.paidAmount.toNumber();
+      const effectiveLateFee = computeEffectiveLateFee({
+        status: inv.status,
+        dueAt: inv.dueAt,
+        storedLateFee: inv.lateFee.toNumber(),
+      });
+      const due = inv.totalAmount.toNumber() + effectiveLateFee - inv.paidAmount.toNumber();
       return sum + Math.max(0, due);
     }, 0);
 
@@ -927,10 +919,12 @@ export async function unilateralContractLiquidation(
         const repairTotal = repairTickets.reduce((sum, t) => sum + (t.repairCost?.toNumber() ?? 0), 0);
 
         const oldDebt = openInvoices.reduce((sum, inv) => {
-          const overdueDays = inv.dueAt && inv.dueAt < now ? calculateOverdueDays(inv.dueAt, now) : 0;
-          const syncedLateFee = overdueDays > 0
-            ? Math.max(inv.lateFee.toNumber(), overdueDays * BILLING_RULES.DAILY_LATE_FEE_VND)
-            : inv.lateFee.toNumber();
+          const syncedLateFee = computeEffectiveLateFee({
+            status: inv.status,
+            dueAt: inv.dueAt,
+            storedLateFee: inv.lateFee.toNumber(),
+            atDate: now,
+          });
           const due = inv.totalAmount.toNumber() + syncedLateFee - inv.paidAmount.toNumber();
           return sum + Math.max(0, due);
         }, 0);
@@ -1138,7 +1132,12 @@ export async function listAdminBadDebts(page = 1, pageSize = 20) {
         const effectiveInvoices = liqInvoices.length > 0 ? liqInvoices : c.invoices;
         for (const inv of effectiveInvoices) {
           overdueInvoicesCount += 1;
-          const due = inv.totalAmount.toNumber() + computeLiveLateFee(inv) - inv.paidAmount.toNumber();
+          const effectiveLateFee = computeEffectiveLateFee({
+            status: inv.status,
+            dueAt: inv.dueAt,
+            storedLateFee: inv.lateFee.toNumber(),
+          });
+          const due = inv.totalAmount.toNumber() + effectiveLateFee - inv.paidAmount.toNumber();
           totalOverdueDebt += Math.max(0, due);
         }
       }

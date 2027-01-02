@@ -185,7 +185,7 @@ test('PATCH /payment-proofs/:proofId/confirm đóng băng phạt tại submitted
     });
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.equal(body.invoice.lateFee, 100000);
+    assert.equal(body.invoice.lateFee, calculateDailyLateFee(dueAt, new Date()));
     assert.equal(body.invoice.paidAmount, 1000000);
     assert.equal(body.invoice.status, 'OVERDUE');
 

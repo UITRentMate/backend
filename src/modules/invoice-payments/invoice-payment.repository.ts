@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import {
   BILLING_NOTIFICATION_EVENT_TYPE,
@@ -8,6 +8,7 @@ import {
   ACTIVE_TERMINATION_NOTICE_STATUSES, LIQUIDATION_STATUS, TERMINATION_NOTICE_STATUS,
 } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
+import { computeEffectiveLateFee, getStartOfVietnamDay } from '../../common/utils/billing.util';
 import { unlockGroupByRentalRequestId } from '../../common/utils/roommate-group-lock.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
@@ -252,7 +253,7 @@ export async function findOverdueCandidateInvoices(
   const baseWhere: Prisma.InvoiceWhereInput = {
     ...(scope?.invoiceId ? { id: scope.invoiceId } : {}),
     ...(scope?.actor ? buildInvoiceActorScope(scope.actor) : {}),
-    dueAt: { lt: now },
+    dueAt: { lt: getStartOfVietnamDay(now) },
   };
   const limit = scope?.invoiceId ? 1 : 200;
   const firstGroup = await prisma.invoice.findMany({
@@ -292,7 +293,7 @@ export function countRemainingOverdueInvoices(tx: Prisma.TransactionClient, tena
       contract: { tenantId },
       OR: [
         { status: INVOICE_STATUS.OVERDUE },
-        { status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] }, dueAt: { lt: now } },
+        { status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] }, dueAt: { lt: getStartOfVietnamDay(now) } },
       ],
     },
   });
@@ -349,14 +350,22 @@ export async function closeLiquidationContractAndRoom(
       ...(liquidationInvoiceId ? { id: { not: liquidationInvoiceId } } : {}),
       status: { in: [...OPEN_DEBT_INVOICE_STATUSES] },
     },
-    select: { id: true, totalAmount: true, lateFee: true },
+    select: { id: true, status: true, dueAt: true, totalAmount: true, lateFee: true },
   });
   for (const inv of openOldInvoices) {
+    const effectiveLateFee = computeEffectiveLateFee({
+      status: inv.status,
+      dueAt: inv.dueAt,
+      storedLateFee: inv.lateFee.toNumber(),
+      atDate: now,
+    });
+    const effectiveLateFeeDecimal = new Prisma.Decimal(effectiveLateFee.toFixed(2));
     await tx.invoice.update({
       where: { id: inv.id },
       data: {
         status: INVOICE_STATUS.PAID,
-        paidAmount: inv.totalAmount.add(inv.lateFee),
+        lateFee: effectiveLateFeeDecimal,
+        paidAmount: inv.totalAmount.add(effectiveLateFeeDecimal),
         paidAt: now,
       },
     });
