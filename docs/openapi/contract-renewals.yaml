@@ -215,10 +215,11 @@ components:
             depositCarried: { type: number }
     RenewalRequest:
       type: object
-      required: [id, contractId, requestedById, respondedById, proposedEndDate, proposedRent, note, responseNote, status, acceptedAt, respondedAt, createdAt]
+      required: [id, contractId, newContractId, requestedById, respondedById, proposedEndDate, proposedRent, note, responseNote, status, acceptedAt, respondedAt, createdAt]
       properties:
         id: { type: string, format: uuid }
         contractId: { type: string, format: uuid }
+        newContractId: { type: [string, "null"], format: uuid }
         requestedById: { type: string, format: uuid }
         respondedById: { type: [string, "null"], format: uuid }
         proposedEndDate: { type: string, format: date }

@@ -59,8 +59,11 @@ function assertAccountsAndContractEligible(
   if (contract.status !== CONTRACT_STATUS.ACTIVE || contract.pendingMoveout || contract.terminationNotices.length > 0) {
     throw new ApiError(409, 'INVALID_CONTRACT_STATUS', 'Hợp đồng không ở trạng thái đủ điều kiện gia hạn');
   }
+  if (contract.room.adminLocked || contract.room.isArchived || contract.room.property.status !== 'ACTIVE') {
+    throw new ApiError(409, 'ROOM_UNAVAILABLE_FOR_RENEWAL', 'Phòng hoặc khu trọ hiện không khả dụng để gia hạn hợp đồng');
+  }
   if (contract.invoices.length > 0) {
-    throw new ApiError(422, 'OVERDUE_INVOICE_BLOCKS_RENEWAL', 'Không thể gia hạn khi hợp đồng đang có hóa đơn quá hạn');
+    throw new ApiError(422, 'OVERDUE_INVOICE_BLOCKS_RENEWAL', 'Hợp đồng cũ còn hóa đơn chưa thanh toán, vui lòng thanh toán hết trước khi gia hạn');
   }
 }
 
@@ -82,7 +85,7 @@ export async function listContractRenewals(actor: HoldActor, contractId: string)
     console.warn('[ContractRenewals] Lazy-check hết hạn hợp đồng thất bại:', error);
   }
   const items = await findRenewalHistory(contractId);
-  return { items: items.map(mapToRenewalRequest) };
+  return { items: items.map((item) => mapToRenewalRequest(item)) };
 }
 
 export async function createContractRenewal(
@@ -233,7 +236,8 @@ export async function respondContractRenewal(
 
     const dayAfterOldEnd = addDaysUtc(contract.endDate, 1);
     const nextStartDate = todayUtc7 > dayAfterOldEnd ? todayUtc7 : dayAfterOldEnd;
-    const residentUserIds = contract.contractResidents.map((r) => r.userId);
+    const residents = contract.contractResidents.map((r) => ({ userId: r.userId, joinedAt: r.joinedAt }));
+    const residentUserIds = residents.map((r) => r.userId);
 
     await closeOldContractResidents(tx, contract.id, now);
     const newContract = await createRenewedActiveContract(tx, {
@@ -249,9 +253,9 @@ export async function respondContractRenewal(
       electricityRate: contract.electricityRate,
       waterRate: contract.waterRate,
       acceptedAt: now,
-      activatedAt: now,
+      activatedAt: nextStartDate,
       serviceFees: contract.contractServiceFees.map(({ feeName, monthlyAmount }) => ({ feeName, monthlyAmount })),
-      residentUserIds,
+      residents,
     });
 
     await recordAuditLog(tx, {
@@ -285,7 +289,7 @@ export async function respondContractRenewal(
     })));
 
     return {
-      renewal: mapToRenewalRequest(updatedRenewal),
+      renewal: mapToRenewalRequest(updatedRenewal, newContract.id),
       newContract: {
         ...mapToContract(newContract),
         renewedFromId: newContract.renewedFromId,

@@ -5,7 +5,6 @@ import {
   ACTIVE_TERMINATION_NOTICE_STATUSES, CONTRACT_RENEWED_STATUS, RENEWAL_STATUS,
 } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
-import { getStartOfVietnamDay } from '../../common/utils/billing.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import type { HoldActor } from '../contracts/contract.repository';
 
@@ -47,6 +46,16 @@ export function findContractScopeWithCoResident(contractId: string, actor: HoldA
 export function findRenewalHistory(contractId: string) {
   return prisma.renewalRequest.findMany({
     where: { contractId },
+    include: {
+      contract: {
+        select: {
+          renewedContracts: {
+            select: { id: true },
+            take: 1,
+          },
+        },
+      },
+    },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });
 }
@@ -55,16 +64,19 @@ export function findRenewalById(id: string, client: Prisma.TransactionClient | t
   return client.renewalRequest.findUnique({ where: { id } });
 }
 
-export function findContractForRenewalTx(tx: Prisma.TransactionClient, contractId: string, now: Date) {
+export function findContractForRenewalTx(tx: Prisma.TransactionClient, contractId: string, _now: Date) {
   return tx.contract.findUnique({
     where: { id: contractId },
     include: {
       room: {
         select: {
           id: true,
+          adminLocked: true,
+          isArchived: true,
           property: {
             select: {
               landlordId: true,
+              status: true,
               landlord: { select: { accountStatus: true } },
             },
           },
@@ -72,7 +84,7 @@ export function findContractForRenewalTx(tx: Prisma.TransactionClient, contractI
       },
       tenant: { select: { accountStatus: true } },
       contractServiceFees: { select: { feeName: true, monthlyAmount: true } },
-      contractResidents: { where: { leftAt: null }, select: { userId: true } },
+      contractResidents: { where: { leftAt: null }, select: { userId: true, joinedAt: true } },
       terminationNotices: {
         where: { status: { in: [...ACTIVE_TERMINATION_NOTICE_STATUSES] } },
         select: { id: true },
@@ -80,10 +92,7 @@ export function findContractForRenewalTx(tx: Prisma.TransactionClient, contractI
       },
       invoices: {
         where: {
-          OR: [
-            { status: INVOICE_STATUS.OVERDUE },
-            { status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID] }, dueAt: { lt: getStartOfVietnamDay(now) } },
-          ],
+          status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID, INVOICE_STATUS.OVERDUE] },
         },
         select: { id: true },
         take: 1,
@@ -147,7 +156,7 @@ export function createRenewedActiveContract(
     acceptedAt: Date;
     activatedAt: Date;
     serviceFees: Array<{ feeName: string; monthlyAmount: Prisma.Decimal }>;
-    residentUserIds: string[];
+    residents: Array<{ userId: string; joinedAt: Date }>;
   },
 ) {
   return tx.contract.create({
@@ -168,7 +177,7 @@ export function createRenewedActiveContract(
       activatedAt: data.activatedAt,
       contractServiceFees: { create: data.serviceFees },
       contractResidents: {
-        create: data.residentUserIds.map((userId) => ({ userId })),
+        create: data.residents.map(({ userId, joinedAt }) => ({ userId, joinedAt })),
       },
     },
     include: {
