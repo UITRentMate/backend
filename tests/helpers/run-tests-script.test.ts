@@ -38,9 +38,7 @@ test('collectTestFiles(unit) includes root and nested .test.ts, excludes -db.int
   touch(dir, 'nested/notes.txt');
 
   const files = collectTestFiles(dir, 'unit');
-  const expected = [nestedAlphaTest, nestedServiceTest, rootTest].sort((a, b) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
+  const expected = [nestedAlphaTest, nestedServiceTest, rootTest];
 
   assert.deepEqual(files, expected);
 });
@@ -54,7 +52,7 @@ test('collectTestFiles(integration) returns only -db.integration.test.ts files s
   touch(dir, 'helper.ts');
 
   const files = collectTestFiles(dir, 'integration');
-  const expected = [rootDbTest, nestedDbTest].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const expected = [rootDbTest, nestedDbTest];
 
   assert.deepEqual(files, expected);
 });
