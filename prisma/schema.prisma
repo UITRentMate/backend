@@ -346,6 +346,9 @@ model Contract {
   liquidation         Liquidation?
   complaints          Complaint[]
 
+  // Partial unique index uq_contracts_renewed_from_id on ("renewed_from_id")
+  // WHERE "renewed_from_id" IS NOT NULL is managed via migration SQL
+  // (20270102010000_unique_contract_renewed_from_id).
   @@index([status, endDate])
   @@map("contracts")
 }
