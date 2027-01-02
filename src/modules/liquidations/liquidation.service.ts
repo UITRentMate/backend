@@ -21,7 +21,13 @@ import { createNotificationsBatch } from '../../common/utils/notification.util';
 import { hasOpenComplaintForContract } from '../complaints';
 import { getTodayUtc7Date } from '../contract-renewals/contract-renewal.service';
 import {
-  findContractRoom, lockHoldContract, lockHoldRoom, resolveTenancyStartedAt, withHoldTransaction, type HoldActor,
+  findContractRoom,
+  lockHoldContract,
+  lockHoldRoom,
+  resolveTenancyContractChain,
+  resolveTenancyStartedAt,
+  withHoldTransaction,
+  type HoldActor,
 } from '../contracts/contract.repository';
 import {
   canonicalizeUploadedEvidenceRef,
@@ -179,8 +185,14 @@ function buildLiquidationInvoiceCalculation(
   },
   repairs: Array<{ id: string; title: string; repairCost: Prisma.Decimal | null }>,
   prevReadings: { electricity: number | null; water: number | null },
+  rootHandover?: { electricityE0: Prisma.Decimal; waterW0: Prisma.Decimal } | null,
 ) {
-  const activeStart = contract.activatedAt ?? contract.startDate;
+  const activeStart =
+    contract.activatedAt && contract.startDate
+      ? contract.activatedAt > contract.startDate
+        ? contract.activatedAt
+        : contract.startDate
+      : (contract.activatedAt ?? contract.startDate);
   const activeStartDateOnly = getTodayUtc7Date(activeStart);
   if (input.actualMoveout < activeStartDateOnly) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày trả phòng thực tế không được trước ngày kích hoạt hợp đồng', {
@@ -188,8 +200,9 @@ function buildLiquidationInvoiceCalculation(
     });
   }
 
-  const prevElec = prevReadings.electricity ?? (contract.handoverRecord ? contract.handoverRecord.electricityE0.toNumber() : 0);
-  const prevWater = prevReadings.water ?? (contract.handoverRecord ? contract.handoverRecord.waterW0.toNumber() : 0);
+  const effectiveHandover = contract.handoverRecord ?? rootHandover ?? null;
+  const prevElec = prevReadings.electricity ?? (effectiveHandover ? effectiveHandover.electricityE0.toNumber() : 0);
+  const prevWater = prevReadings.water ?? (effectiveHandover ? effectiveHandover.waterW0.toNumber() : 0);
   if (input.finalElectricity.toNumber() < prevElec || input.finalWater.toNumber() < prevWater) {
     throw new ApiError(422, 'INVALID_METER_READING', 'Chỉ số điện hoặc nước cuối kỳ không được nhỏ hơn chỉ số kỳ trước');
   }
@@ -337,11 +350,20 @@ export async function createContractLiquidation(
     };
 
     const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
+    const chain = contract.renewedFromId
+      ? await resolveTenancyContractChain(tx, contract)
+      : { ids: [contract.id], rootHandover: contract.handoverRecord ?? null };
     const [repairs, prevReadings] = await Promise.all([
       findUnbilledTenantRepairTickets(tx, room.roomId, undefined, tenancyStartedAt),
-      findLatestMeterReadings(tx, contract.id),
+      findLatestMeterReadings(tx, chain.ids),
     ]);
-    const calc = buildLiquidationInvoiceCalculation(contract, canonicalInput, repairs, prevReadings);
+    const calc = buildLiquidationInvoiceCalculation(
+      contract,
+      canonicalInput,
+      repairs,
+      prevReadings,
+      chain.rootHandover,
+    );
     const now = new Date();
     const responseDeadline = new Date(now.getTime() + CONTRACT_LIFECYCLE_RULES.LIQUIDATION_RESPONSE_WAIT_MS);
     const invoiceTotal = Math.max(0, calc.finalBalance);
@@ -496,11 +518,20 @@ export async function updateDisputedLiquidation(
     };
 
     const tenancyStartedAt = await resolveTenancyStartedAt(tx, contract);
+    const chain = contract.renewedFromId
+      ? await resolveTenancyContractChain(tx, contract)
+      : { ids: [contract.id], rootHandover: contract.handoverRecord ?? null };
     const [repairs, prevReadings] = await Promise.all([
       findUnbilledTenantRepairTickets(tx, contract.roomId, liq.invoiceId, tenancyStartedAt),
-      findLatestMeterReadings(tx, contract.id, liq.invoiceId),
+      findLatestMeterReadings(tx, chain.ids, liq.invoiceId),
     ]);
-    const calc = buildLiquidationInvoiceCalculation(contract, canonicalInput, repairs, prevReadings);
+    const calc = buildLiquidationInvoiceCalculation(
+      contract,
+      canonicalInput,
+      repairs,
+      prevReadings,
+      chain.rootHandover,
+    );
     const now = new Date();
     const responseDeadline = new Date(now.getTime() + CONTRACT_LIFECYCLE_RULES.LIQUIDATION_RESPONSE_WAIT_MS);
     const invoiceTotal = Math.max(0, calc.finalBalance);
@@ -895,7 +926,12 @@ export async function unilateralContractLiquidation(
         const moveoutDate = getTodayUtc7Date(now);
         const y = moveoutDate.getUTCFullYear();
         const m = moveoutDate.getUTCMonth() + 1;
-        const activeStartRaw = contract.activatedAt ?? contract.startDate;
+        const activeStartRaw =
+          contract.activatedAt && contract.startDate
+            ? contract.activatedAt > contract.startDate
+              ? contract.activatedAt
+              : contract.startDate
+            : (contract.activatedAt ?? contract.startDate);
         const activeStartDateOnly = getTodayUtc7Date(activeStartRaw);
         const hasMonthlyInvoiceForMoveoutMonth = contract.invoices.some((inv) =>
           inv.invoiceType === INVOICE_TYPE.MONTHLY

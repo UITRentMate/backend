@@ -88,7 +88,12 @@ export interface ContractForMeterReading {
   waterRate: Prisma.Decimal;
   rentSnapshot: Prisma.Decimal;
   startDate?: Date | null;
+  endDate?: Date | null;
   renewedFromId?: string | null;
+  renewedContracts?: Array<{
+    id: string;
+    startDate: Date;
+  }>;
   activatedAt: Date | null;
   room: {
     id: string;

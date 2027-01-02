@@ -305,28 +305,68 @@ export async function cancelMergedOldInvoices(
 
 export async function findLatestMeterReadings(
   tx: Prisma.TransactionClient,
-  contractId: string,
+  contractIdOrIds: string | string[],
   excludeInvoiceId?: string,
 ) {
+  const ids = Array.isArray(contractIdOrIds)
+    ? Array.from(new Set(contractIdOrIds))
+    : [contractIdOrIds];
   const baseWhere = {
-    invoice: { contractId },
+    invoice: {
+      contractId: { in: ids },
+      status: { not: INVOICE_STATUS.CANCELLED },
+    },
     ...(excludeInvoiceId ? { invoiceId: { not: excludeInvoiceId } } : {}),
   };
-  const [elec, water] = await Promise.all([
-    tx.meterReading.findFirst({
+
+  type ReadingCandidate = {
+    id: string;
+    currentValue: Prisma.Decimal;
+    recordedAt: Date;
+    invoice: { billingMonth: Date | null };
+  };
+
+  const pickLatest = (rows: ReadingCandidate[]): number | null => {
+    if (rows.length === 0) return null;
+    const sorted = [...rows].sort((a, b) => {
+      const aMonth = a.invoice.billingMonth ? a.invoice.billingMonth.getTime() : -Infinity;
+      const bMonth = b.invoice.billingMonth ? b.invoice.billingMonth.getTime() : -Infinity;
+      if (aMonth !== bMonth) return bMonth - aMonth;
+      const timeDiff = b.recordedAt.getTime() - a.recordedAt.getTime();
+      if (timeDiff !== 0) return timeDiff;
+      return b.id.localeCompare(a.id);
+    });
+    return sorted[0].currentValue.toNumber();
+  };
+
+  const [elecRows, waterRows] = await Promise.all([
+    tx.meterReading.findMany({
       where: { ...baseWhere, meterType: 'ELECTRICITY' },
       orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-      select: { currentValue: true },
+      take: 20,
+      select: {
+        id: true,
+        currentValue: true,
+        recordedAt: true,
+        invoice: { select: { billingMonth: true } },
+      },
     }),
-    tx.meterReading.findFirst({
+    tx.meterReading.findMany({
       where: { ...baseWhere, meterType: 'WATER' },
       orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-      select: { currentValue: true },
+      take: 20,
+      select: {
+        id: true,
+        currentValue: true,
+        recordedAt: true,
+        invoice: { select: { billingMonth: true } },
+      },
     }),
   ]);
+
   return {
-    electricity: elec ? elec.currentValue.toNumber() : null,
-    water: water ? water.currentValue.toNumber() : null,
+    electricity: pickLatest(elecRows),
+    water: pickLatest(waterRows),
   };
 }
 

@@ -122,10 +122,11 @@ function shouldPreferCandidate(incoming: ResidentCandidate, current: ResidentCan
   return compareCodepoint(incoming.contractId, current.contractId) < 0;
 }
 
-function extractDeduplicatedCandidates(
+async function extractDeduplicatedCandidates(
   contracts: readonly ResidenceContractRow[],
-): ResidentCandidate[] {
+): Promise<ResidentCandidate[]> {
   const byRoomUser = new Map<string, ResidentCandidate>();
+  const tenancyStartCache = new Map<string, Date | null>();
 
   const register = (candidate: ResidentCandidate) => {
     const key = `${candidate.roomId}::${candidate.userId}`;
@@ -137,9 +138,22 @@ function extractDeduplicatedCandidates(
 
   for (const contract of contracts) {
     const contractStatus = contract.status as ResidenceContractStatus;
-    const holderMoveIn = contract.activatedAt
-      ? toVietnamCalendarDate(contract.activatedAt, false)
-      : toVietnamCalendarDate(contract.startDate, true);
+    let holderMoveInDate: Date | null;
+    if (!contract.renewedFromId) {
+      holderMoveInDate = contract.activatedAt ?? contract.startDate;
+    } else if (tenancyStartCache.has(contract.id)) {
+      holderMoveInDate = tenancyStartCache.get(contract.id) ?? null;
+    } else {
+      holderMoveInDate = await ResidenceReportRepository.resolveTenancyStartedAt(contract);
+      tenancyStartCache.set(contract.id, holderMoveInDate);
+    }
+    const isDateOnly = !holderMoveInDate || (
+      !contract.renewedFromId && !contract.activatedAt
+    );
+    const holderMoveIn = toVietnamCalendarDate(
+      holderMoveInDate ?? contract.startDate,
+      isDateOnly,
+    );
 
     register({
       userId: contract.tenant.id,
@@ -382,7 +396,7 @@ async function loadOwnedPropertyAndResidents(
     filters.roomIds,
   );
 
-  let candidates = extractDeduplicatedCandidates(contracts);
+  let candidates = await extractDeduplicatedCandidates(contracts);
 
   if (filters.residentUserIds && filters.residentUserIds.length > 0) {
     const allowedUserIds = new Set(filters.residentUserIds);
@@ -551,7 +565,7 @@ export class ResidenceReportService {
     assertPropertyFound(property);
 
     const contracts = await ResidenceReportRepository.findActiveContractsWithResidents(property.id);
-    const allItems = extractDeduplicatedCandidates(contracts).map(toResidenceReportItemDTO);
+    const allItems = (await extractDeduplicatedCandidates(contracts)).map(toResidenceReportItemDTO);
     const uniqueProfiles = groupUniqueResidentsByUser(allItems);
     const profileByUserId = new Map(uniqueProfiles.map((profile) => [profile.userId, profile]));
 

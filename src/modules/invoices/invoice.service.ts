@@ -10,12 +10,17 @@ import {
   METER_TYPE,
   type MeterType,
 } from '../../common/constants/billing.constants';
+import { CONTRACT_RENEWED_STATUS } from '../../common/constants/contract-lifecycle.constants';
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { computeInvoiceLateState } from '../../common/utils/billing.util';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
-import { resolveTenancyStartedAt } from '../contracts/contract.repository';
+import { prisma } from '../../infrastructure/database/prisma';
+import {
+  resolveTenancyContractChain,
+  resolveTenancyStartedAt,
+} from '../contracts/contract.repository';
 import { canonicalizeUploadedEvidenceRef, resolveAssetUrl } from '../media/media.service';
 import {
   calculateMeterUsage,
@@ -282,42 +287,63 @@ function resolveUnitPrice(contract: ContractForMeterReading, meterType: MeterTyp
     : contract.waterRate.toNumber();
 }
 
-function resolveHandoverBaseline(contract: ContractForMeterReading, meterType: MeterType): number {
-  if (!contract.handoverRecord) {
+function startOfDateOnlyUtc(date: Date): number {
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+function resolveHandoverBaseline(
+  contract: ContractForMeterReading,
+  meterType: MeterType,
+  rootHandover?: { electricityE0: Prisma.Decimal; waterW0: Prisma.Decimal } | null,
+): number {
+  const handover = contract.handoverRecord ?? rootHandover ?? null;
+  if (!handover) {
     return 0;
   }
   return meterType === METER_TYPE.ELECTRICITY
-    ? contract.handoverRecord.electricityE0.toNumber()
-    : contract.handoverRecord.waterW0.toNumber();
+    ? handover.electricityE0.toNumber()
+    : handover.waterW0.toNumber();
 }
 
 async function resolvePreviousValue(
   contract: ContractForMeterReading,
   meterType: MeterType,
   billingMonthDate: Date,
-  client?: InvoiceDbClient,
+  client: InvoiceDbClient = prisma,
 ): Promise<number> {
+  const chain = contract.renewedFromId
+    ? await resolveTenancyContractChain(client, contract)
+    : { ids: [contract.id], rootHandover: contract.handoverRecord ?? null };
   const prevReading = await findPreviousMeterReading(
     contract.id,
     meterType,
     billingMonthDate,
     client,
+    chain.ids,
   );
   if (prevReading) {
     return prevReading.currentValue.toNumber();
   }
-  return resolveHandoverBaseline(contract, meterType);
+  return resolveHandoverBaseline(contract, meterType, chain.rootHandover);
 }
 
 function assertContractActiveAndInvoiceEditable(
   contract: ContractForMeterReading | null,
   existingInvoice: { id: string; status: string } | null,
+  billingMonthDate?: Date,
 ): ContractForMeterReading {
   if (!contract) {
     throw contractNotFound();
   }
 
-  if (contract.status !== CONTRACT_STATUS.ACTIVE) {
+  const nextContract = contract.renewedContracts?.[0];
+  const isAllowedRenewedFinalMonth =
+    contract.status === CONTRACT_RENEWED_STATUS &&
+    nextContract !== undefined &&
+    billingMonthDate !== undefined &&
+    billingMonthDate.getTime() < startOfDateOnlyUtc(nextContract.startDate);
+
+  if (contract.status !== CONTRACT_STATUS.ACTIVE && !isAllowedRenewedFinalMonth) {
     throw new ApiError(
       409,
       'INVALID_CONTRACT_STATUS',
@@ -358,6 +384,7 @@ export interface InvoiceServiceDeps {
   markInvoiceCancelled: typeof markInvoiceCancelled;
   findBillableRepairTickets: typeof findBillableRepairTickets;
   resolveTenancyStartedAt?: typeof resolveTenancyStartedAt;
+  resolveTenancyContractChain?: typeof resolveTenancyContractChain;
   markRepairTicketsBilled: typeof markRepairTicketsBilled;
   releaseRepairTicketsForInvoice: typeof releaseRepairTicketsForInvoice;
   replaceInvoiceItemsAndUpdateTotals: typeof replaceInvoiceItemsAndUpdateTotals;
@@ -392,6 +419,7 @@ const defaultDeps: InvoiceServiceDeps = {
   markInvoiceCancelled,
   findBillableRepairTickets,
   resolveTenancyStartedAt,
+  resolveTenancyContractChain,
   markRepairTicketsBilled,
   releaseRepairTicketsForInvoice,
   replaceInvoiceItemsAndUpdateTotals,
@@ -428,7 +456,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
       contract.id,
       billingMonthDate,
     );
-    assertContractActiveAndInvoiceEditable(contract, existingInvoice);
+    assertContractActiveAndInvoiceEditable(contract, existingInvoice, billingMonthDate);
 
     if (isBillingMonthBeforeActivation(input.billingMonth, contract.activatedAt)) {
       throw new ApiError(
@@ -438,14 +466,20 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
       );
     }
 
+    const resolveChain = deps.resolveTenancyContractChain ?? resolveTenancyContractChain;
+    const chain = contract.renewedFromId
+      ? await resolveChain(prisma, contract)
+      : { ids: [contract.id], rootHandover: contract.handoverRecord ?? null };
     const prevReading = await deps.findPreviousMeterReading(
       contract.id,
       input.meterType,
       billingMonthDate,
+      undefined,
+      chain.ids,
     );
     const previousValue = prevReading
       ? prevReading.currentValue.toNumber()
-      : resolveHandoverBaseline(contract, input.meterType);
+      : resolveHandoverBaseline(contract, input.meterType, chain.rootHandover);
     const unitPrice = resolveUnitPrice(contract, input.meterType);
 
     calculateMeterUsage(previousValue, input.currentValue, unitPrice);
@@ -473,7 +507,11 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           billingMonthDate,
           tx,
         );
-        const validContract = assertContractActiveAndInvoiceEditable(contract, existingInvoice);
+        const validContract = assertContractActiveAndInvoiceEditable(
+          contract,
+          existingInvoice,
+          billingMonthDate,
+        );
 
         if (isBillingMonthBeforeActivation(input.billingMonth, validContract.activatedAt)) {
           throw new ApiError(
@@ -487,15 +525,20 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           ? await deps.findExistingMeterReadingOnInvoice(existingInvoice.id, input.meterType, tx)
           : null;
 
+        const resolveChain = deps.resolveTenancyContractChain ?? resolveTenancyContractChain;
+        const chain = validContract.renewedFromId
+          ? await resolveChain(tx, validContract)
+          : { ids: [validContract.id], rootHandover: validContract.handoverRecord ?? null };
         const prevReading = await deps.findPreviousMeterReading(
           validContract.id,
           input.meterType,
           billingMonthDate,
           tx,
+          chain.ids,
         );
         const previousValue = prevReading
           ? prevReading.currentValue.toNumber()
-          : resolveHandoverBaseline(validContract, input.meterType);
+          : resolveHandoverBaseline(validContract, input.meterType, chain.rootHandover);
         const unitPrice = resolveUnitPrice(validContract, input.meterType);
         const usageCalc = calculateMeterUsage(previousValue, input.currentValue, unitPrice);
 
@@ -702,7 +745,11 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           billingMonthDate,
           tx,
         );
-        const validContract = assertContractActiveAndInvoiceEditable(contract, existingInvoice);
+        const validContract = assertContractActiveAndInvoiceEditable(
+          contract,
+          existingInvoice,
+          billingMonthDate,
+        );
 
         if (isBillingMonthBeforeActivation(input.billingMonth, validContract.activatedAt)) {
           throw new ApiError(
@@ -728,11 +775,12 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           amount: number;
         }> = [];
 
-        // 1. Tiền phòng (trọn tháng hoặc prorated theo ngày kích hoạt)
+        // 1. Tiền phòng (trọn tháng hoặc prorated theo ngày kích hoạt / ngày kết thúc khi gia hạn)
         const rentCalc = calculateMonthlyRent(
           validContract.rentSnapshot.toNumber(),
           input.billingMonth,
           validContract.activatedAt,
+          validContract.status === CONTRACT_RENEWED_STATUS ? (validContract.endDate ?? null) : null,
         );
         itemDrafts.push({
           itemType: rentCalc.itemType,

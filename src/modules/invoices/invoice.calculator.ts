@@ -126,13 +126,14 @@ export function calculateWaterEstimate(waterRate: number): WaterEstimateCalculat
 }
 
 /**
- * Tính tiền thuê phòng hàng tháng: chia tỷ lệ theo ngày ở thực tế nếu hợp đồng kích hoạt giữa tháng,
- * ngược lại tính trọn tháng.
+ * Tính tiền thuê phòng hàng tháng: chia tỷ lệ theo ngày ở thực tế nếu hợp đồng kích hoạt giữa tháng
+ * hoặc kết thúc giữa tháng (khi gia hạn), ngược lại tính trọn tháng.
  */
 export function calculateMonthlyRent(
   rentSnapshot: number,
   billingMonth: string,
   contractActivatedAt: Date | null,
+  contractEndDate?: Date | null,
 ): MonthlyRentCalculation {
   if (!Number.isFinite(rentSnapshot) || rentSnapshot < 0) {
     throw new RangeError('Giá thuê phòng không hợp lệ');
@@ -143,6 +144,7 @@ export function calculateMonthlyRent(
   const month1To12 = monthStart.getUTCMonth() + 1;
   const daysInMonth = getDaysInMonth(year, month1To12);
 
+  let startDay = 1;
   if (contractActivatedAt && !Number.isNaN(contractActivatedAt.getTime())) {
     const vnActivated = new Date(contractActivatedAt.getTime() + VN_TIMEZONE_OFFSET_MS);
     const activatedYear = vnActivated.getUTCFullYear();
@@ -150,20 +152,35 @@ export function calculateMonthlyRent(
     const activatedDay = vnActivated.getUTCDate();
 
     if (activatedYear === year && activatedMonth === month1To12 && activatedDay > 1) {
-      const daysBilled = daysInMonth - activatedDay + 1;
-      return {
-        itemType: INVOICE_ITEM_TYPE.PRORATED_RENT,
-        daysBilled,
-        daysInMonth,
-        amount: calculateProratedRent(rentSnapshot, daysInMonth, daysBilled),
-      };
+      startDay = activatedDay;
     }
   }
 
+  let endDay = daysInMonth;
+  if (contractEndDate && !Number.isNaN(contractEndDate.getTime())) {
+    const endYear = contractEndDate.getUTCFullYear();
+    const endMonth = contractEndDate.getUTCMonth() + 1;
+    const endUtcDay = contractEndDate.getUTCDate();
+
+    if (endYear === year && endMonth === month1To12) {
+      endDay = Math.min(daysInMonth, Math.max(1, endUtcDay));
+    }
+  }
+
+  if (startDay === 1 && endDay === daysInMonth) {
+    return {
+      itemType: INVOICE_ITEM_TYPE.RENT,
+      daysBilled: daysInMonth,
+      daysInMonth,
+      amount: Math.round(rentSnapshot),
+    };
+  }
+
+  const daysBilled = Math.max(0, endDay - startDay + 1);
   return {
-    itemType: INVOICE_ITEM_TYPE.RENT,
-    daysBilled: daysInMonth,
+    itemType: INVOICE_ITEM_TYPE.PRORATED_RENT,
+    daysBilled,
     daysInMonth,
-    amount: Math.round(rentSnapshot),
+    amount: calculateProratedRent(rentSnapshot, daysInMonth, daysBilled),
   };
 }

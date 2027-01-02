@@ -83,7 +83,15 @@ export function findContractForMeterReading(
       waterRate: true,
       rentSnapshot: true,
       startDate: true,
+      endDate: true,
       renewedFromId: true,
+      renewedContracts: {
+        select: {
+          id: true,
+          startDate: true,
+        },
+        take: 1,
+      },
       activatedAt: true,
       room: {
         select: {
@@ -175,15 +183,26 @@ export function findPreviousMeterReading(
   meterType: MeterType,
   targetBillingMonth: Date,
   client: InvoiceDbClient = prisma,
+  contractIds?: string[],
 ): Promise<{ currentValue: Prisma.Decimal } | null> {
+  const ancestorIds =
+    contractIds && contractIds.length > 0
+      ? Array.from(new Set(contractIds)).filter((id) => id !== contractId)
+      : [];
+
   return client.meterReading.findFirst({
     where: {
       meterType,
       invoice: {
-        contractId,
         invoiceType: INVOICE_TYPE.MONTHLY,
         status: { not: INVOICE_STATUS.CANCELLED },
-        billingMonth: { lt: targetBillingMonth },
+        OR:
+          ancestorIds.length > 0
+            ? [
+                { contractId, billingMonth: { lt: targetBillingMonth } },
+                { contractId: { in: ancestorIds }, billingMonth: { lte: targetBillingMonth } },
+              ]
+            : [{ contractId, billingMonth: { lt: targetBillingMonth } }],
       },
     },
     orderBy: [{ invoice: { billingMonth: 'desc' } }, { recordedAt: 'desc' }],
