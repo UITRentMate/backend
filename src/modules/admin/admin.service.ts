@@ -139,24 +139,24 @@ function mapAdminRoomListItem(row: AdminRoomListItemRow): AdminRoomListItemDTO {
   };
 }
 
+function toSortedAmenities(
+  items: Array<{ amenity: AdminRoomAmenityItemDTO }>,
+): AdminRoomAmenityItemDTO[] {
+  return items
+    .map((item) => ({
+      id: item.amenity.id,
+      name: item.amenity.name,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+}
+
 function mapAdminRoomDetail(
   row: AdminRoomDetailRow,
   activeComplaintsCount: number,
 ): AdminRoomDetailDTO {
-  const roomAmenities: AdminRoomAmenityItemDTO[] = row.roomAmenities
-    .map((ra) => ({
-      id: ra.amenity.id,
-      name: ra.amenity.name,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-
   const { propertyAmenities: rawPropertyAmenities, ...property } = row.property;
-  const propertyAmenities: AdminRoomAmenityItemDTO[] = rawPropertyAmenities
-    .map((pa) => ({
-      id: pa.amenity.id,
-      name: pa.amenity.name,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  const roomAmenities = toSortedAmenities(row.roomAmenities);
+  const propertyAmenities = toSortedAmenities(rawPropertyAmenities);
 
   return {
     id: row.id,

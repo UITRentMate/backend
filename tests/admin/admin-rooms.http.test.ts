@@ -109,6 +109,60 @@ async function withServer<T>(work: (baseUrl: string) => Promise<T>): Promise<T> 
   }
 }
 
+function makeRoomDetailPrismaRow(
+  overrides: {
+    roomCode?: string;
+    floor?: number | null;
+    areaM2?: Prisma.Decimal;
+    monthlyRent?: Prisma.Decimal;
+    depositRequired?: Prisma.Decimal;
+    description?: string | null;
+    propertyAmenities?: Array<{ amenity: { id: string; name: string } }>;
+    roomAmenities?: Array<{ amenity: { id: string; name: string } }>;
+    images?: Array<{ id: string; imageUrl: string; sortOrder: number }>;
+    complaintsCount?: number;
+  } = {},
+) {
+  return {
+    id: ROOM_ID,
+    propertyId: '66666666-6666-4666-8666-666666666666',
+    roomCode: overrides.roomCode ?? 'P.101',
+    floor: overrides.floor !== undefined ? overrides.floor : 1,
+    areaM2: overrides.areaM2 ?? new Prisma.Decimal('24.5'),
+    maxOccupants: 2,
+    monthlyRent: overrides.monthlyRent ?? new Prisma.Decimal('3500000'),
+    depositRequired: overrides.depositRequired ?? new Prisma.Decimal('3500000'),
+    electricityRate: new Prisma.Decimal('3500'),
+    waterRate: new Prisma.Decimal('15000'),
+    description: overrides.description !== undefined ? overrides.description : null,
+    occupancyStatus: 'VACANT',
+    visibilityStatus: 'VISIBLE',
+    isArchived: false,
+    adminLocked: false,
+    adminLockReason: null,
+    adminLockedAt: null,
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    property: {
+      id: '66666666-6666-4666-8666-666666666666',
+      name: 'Nhà trọ Hoa Mai',
+      address: '123 Võ Văn Ngân, Thủ Đức',
+      status: 'ACTIVE',
+      landlordId: '77777777-7777-4777-8777-777777777777',
+      landlord: {
+        id: '77777777-7777-4777-8777-777777777777',
+        fullName: 'Nguyễn Văn Chủ',
+        email: 'landlord@rentmate.edu.vn',
+        phone: '0901234567',
+        accountStatus: 'ACTIVE',
+      },
+      propertyAmenities: overrides.propertyAmenities ?? [],
+    },
+    roomAmenities: overrides.roomAmenities ?? [],
+    images: overrides.images ?? [],
+    _count: { complaints: overrides.complaintsCount ?? 0 },
+  };
+}
+
 function bearer(userId: string): HeadersInit {
   return { Authorization: `Bearer ${signAccessToken(userId)}` };
 }
@@ -243,58 +297,33 @@ describe('Admin Rooms HTTP API Tests', () => {
     stubAuthUsers();
     const description =
       'Phòng thoáng mát, ban công hướng Đông.\nGiờ giấc tự do, gần ĐH CNTT.';
+    let capturedSelect: unknown;
 
     stub(
       prisma.room as unknown as Record<string, unknown>,
       'findUnique',
-      (async () => ({
-        id: ROOM_ID,
-        propertyId: '66666666-6666-4666-8666-666666666666',
-        roomCode: 'P.101',
-        floor: 1,
-        areaM2: new Prisma.Decimal('24.5'),
-        maxOccupants: 2,
-        monthlyRent: new Prisma.Decimal('3500000'),
-        depositRequired: new Prisma.Decimal('3500000'),
-        electricityRate: new Prisma.Decimal('3500'),
-        waterRate: new Prisma.Decimal('15000'),
-        description,
-        occupancyStatus: 'VACANT',
-        visibilityStatus: 'VISIBLE',
-        isArchived: false,
-        adminLocked: false,
-        adminLockReason: null,
-        adminLockedAt: null,
-        createdAt: new Date('2026-01-01T10:00:00.000Z'),
-        property: {
-          id: '66666666-6666-4666-8666-666666666666',
-          name: 'Nhà trọ Hoa Mai',
-          address: '123 Võ Văn Ngân, Thủ Đức',
-          status: 'ACTIVE',
-          landlordId: '77777777-7777-4777-8777-777777777777',
-          landlord: {
-            id: '77777777-7777-4777-8777-777777777777',
-            fullName: 'Nguyễn Văn Chủ',
-            email: 'landlord@rentmate.edu.vn',
-            phone: '0901234567',
-            accountStatus: 'ACTIVE',
-          },
+      (async (args: { select?: unknown }) => {
+        capturedSelect = args.select;
+        return makeRoomDetailPrismaRow({
+          description,
           propertyAmenities: [
             { amenity: { id: 'pa-1', name: 'Gửi xe' } },
             { amenity: { id: 'pa-2', name: 'Bảo vệ 24/7' } },
             { amenity: { id: 'pa-3', name: 'Camera an ninh' } },
           ],
-        },
-        roomAmenities: [
-          { amenity: { id: 'ra-1', name: 'Tủ lạnh' } },
-          { amenity: { id: 'ra-2', name: 'Ban công' } },
-          { amenity: { id: 'ra-3', name: 'Máy lạnh' } },
-        ],
-        images: [
-          { id: 'img-1', imageUrl: 'https://cdn.example.com/room-101.jpg', sortOrder: 0 },
-        ],
-        _count: { complaints: 2 },
-      })) as unknown,
+          roomAmenities: [
+            { amenity: { id: 'ra-1', name: 'Tủ lạnh' } },
+            { amenity: { id: 'ra-4', name: 'Đèn bàn' } },
+            { amenity: { id: 'ra-2', name: 'Ban công' } },
+            { amenity: { id: 'ra-5', name: 'Dụng cụ vệ sinh' } },
+            { amenity: { id: 'ra-3', name: 'Máy lạnh' } },
+          ],
+          images: [
+            { id: 'img-1', imageUrl: 'https://cdn.example.com/room-101.jpg', sortOrder: 0 },
+          ],
+          complaintsCount: 2,
+        });
+      }) as unknown,
     );
     stub(
       prisma.complaint as unknown as Record<string, unknown>,
@@ -307,11 +336,13 @@ describe('Admin Rooms HTTP API Tests', () => {
         headers: bearer(ADMIN_ACTIVE.id),
       });
       assert.equal(res.status, 200);
+      assert.equal(capturedSelect, ADMIN_ROOM_DETAIL_SELECT);
       const body = (await res.json()) as AdminRoomDetailDTO;
       assert.equal(body.description, description);
+      // Vietnamese collation places Dụng cụ vệ sinh before Đèn bàn (unlike en/default or codepoint sort)
       assert.deepEqual(
         body.amenities.roomAmenities.map((item) => item.name),
-        ['Ban công', 'Máy lạnh', 'Tủ lạnh'],
+        ['Ban công', 'Dụng cụ vệ sinh', 'Đèn bàn', 'Máy lạnh', 'Tủ lạnh'],
       );
       assert.deepEqual(
         body.amenities.propertyAmenities.map((item) => item.name),
@@ -320,6 +351,8 @@ describe('Admin Rooms HTTP API Tests', () => {
       assert.deepEqual(body.amenities, {
         roomAmenities: [
           { id: 'ra-2', name: 'Ban công' },
+          { id: 'ra-5', name: 'Dụng cụ vệ sinh' },
+          { id: 'ra-4', name: 'Đèn bàn' },
           { id: 'ra-3', name: 'Máy lạnh' },
           { id: 'ra-1', name: 'Tủ lạnh' },
         ],
@@ -334,47 +367,21 @@ describe('Admin Rooms HTTP API Tests', () => {
 
   test('GET /api/v1/admin/rooms/:roomId handles null description and empty amenities', async () => {
     stubAuthUsers();
+    let capturedSelect: unknown;
     stub(
       prisma.room as unknown as Record<string, unknown>,
       'findUnique',
-      (async () => ({
-        id: ROOM_ID,
-        propertyId: '66666666-6666-4666-8666-666666666666',
-        roomCode: 'P.102',
-        floor: null,
-        areaM2: new Prisma.Decimal('20'),
-        maxOccupants: 2,
-        monthlyRent: new Prisma.Decimal('3000000'),
-        depositRequired: new Prisma.Decimal('3000000'),
-        electricityRate: new Prisma.Decimal('3500'),
-        waterRate: new Prisma.Decimal('15000'),
-        description: null,
-        occupancyStatus: 'VACANT',
-        visibilityStatus: 'VISIBLE',
-        isArchived: false,
-        adminLocked: false,
-        adminLockReason: null,
-        adminLockedAt: null,
-        createdAt: new Date('2026-01-01T10:00:00.000Z'),
-        property: {
-          id: '66666666-6666-4666-8666-666666666666',
-          name: 'Nhà trọ Hoa Mai',
-          address: '123 Võ Văn Ngân, Thủ Đức',
-          status: 'ACTIVE',
-          landlordId: '77777777-7777-4777-8777-777777777777',
-          landlord: {
-            id: '77777777-7777-4777-8777-777777777777',
-            fullName: 'Nguyễn Văn Chủ',
-            email: 'landlord@rentmate.edu.vn',
-            phone: '0901234567',
-            accountStatus: 'ACTIVE',
-          },
-          propertyAmenities: [],
-        },
-        roomAmenities: [],
-        images: [],
-        _count: { complaints: 0 },
-      })) as unknown,
+      (async (args: { select?: unknown }) => {
+        capturedSelect = args.select;
+        return makeRoomDetailPrismaRow({
+          roomCode: 'P.102',
+          floor: null,
+          areaM2: new Prisma.Decimal('20'),
+          monthlyRent: new Prisma.Decimal('3000000'),
+          depositRequired: new Prisma.Decimal('3000000'),
+          description: null,
+        });
+      }) as unknown,
     );
     stub(
       prisma.complaint as unknown as Record<string, unknown>,
@@ -387,6 +394,7 @@ describe('Admin Rooms HTTP API Tests', () => {
         headers: bearer(ADMIN_ACTIVE.id),
       });
       assert.equal(res.status, 200);
+      assert.equal(capturedSelect, ADMIN_ROOM_DETAIL_SELECT);
       const body = (await res.json()) as AdminRoomDetailDTO;
       assert.equal(body.description, null);
       assert.deepEqual(body.amenities, {

@@ -86,6 +86,115 @@ test('key demo rooms in seed.catalog.ts have multi-paragraph plain-text descript
   }
 });
 
+function advancePastTemplateChunk(
+  source: string,
+  startIndex: number,
+  templateBraceDepths: number[],
+): number {
+  let i = startIndex;
+  while (i < source.length) {
+    if (source[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (source[i] === '$' && source[i + 1] === '{') {
+      templateBraceDepths.push(1);
+      return i + 2;
+    }
+    if (source[i] === '`') {
+      return i + 1;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+function findMatchingDelimiter(
+  source: string,
+  openIndex: number,
+  openChar: '{' | '[',
+  closeChar: '}' | ']',
+): number {
+  let depth = 0;
+  const templateBraceDepths: number[] = [];
+  let i = openIndex;
+
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    // Skip single-line comments
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < source.length && source[i] !== '\n') i += 1;
+      continue;
+    }
+
+    // Skip block comments
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+
+    // Skip single- and double-quoted strings
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    // Skip template literals, tracking nested ${...} brace depths
+    if (ch === '`') {
+      i = advancePastTemplateChunk(source, i + 1, templateBraceDepths);
+      continue;
+    }
+
+    if (templateBraceDepths.length > 0) {
+      if (ch === '{') {
+        templateBraceDepths[templateBraceDepths.length - 1] += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === '}') {
+        const remaining = templateBraceDepths[templateBraceDepths.length - 1] - 1;
+        if (remaining > 0) {
+          templateBraceDepths[templateBraceDepths.length - 1] = remaining;
+          i += 1;
+          continue;
+        }
+        templateBraceDepths.pop();
+        i = advancePastTemplateChunk(source, i + 1, templateBraceDepths);
+        continue;
+      }
+    }
+
+    if (ch === openChar) {
+      depth += 1;
+    } else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+    i += 1;
+  }
+
+  return -1;
+}
+
 function extractCallBlock(source: string, needle: string): string[] {
   const blocks: string[] = [];
   let searchFrom = 0;
@@ -94,21 +203,10 @@ function extractCallBlock(source: string, needle: string): string[] {
     if (idx < 0) break;
     const openBrace = source.indexOf('{', idx + needle.length - 1);
     if (openBrace < 0) break;
-    let depth = 0;
-    let end = openBrace;
-    for (let i = openBrace; i < source.length; i += 1) {
-      const ch = source[i];
-      if (ch === '{') depth += 1;
-      else if (ch === '}') {
-        depth -= 1;
-        if (depth === 0) {
-          end = i + 1;
-          break;
-        }
-      }
-    }
-    blocks.push(source.slice(idx, end));
-    searchFrom = end;
+    const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+    assert.ok(closeBrace >= 0, `Unclosed brace in call block for ${needle}`);
+    blocks.push(source.slice(idx, closeBrace + 1));
+    searchFrom = closeBrace + 1;
   }
   return blocks;
 }
@@ -132,18 +230,22 @@ test('seed scripts contain zero HTML tags, seed missing roomAmenities, update de
   const llAdminTs = sources.get('seed.landlord-admin-demo.ts')!;
   const tenantTs = sources.get('seed.tenant-demo.ts')!;
 
-  // Avatar updates must go through applySeedAvatarIfMissing, never unconditional avatarUrl in upsert/create
+  // Avatar updates must go through applySeedAvatarIfMissing, never unconditional avatarUrl in upsert/create/update
   assert.match(seedTs, /applySeedAvatarIfMissing\(/);
   assert.match(llAdminTs, /applySeedAvatarIfMissing\(/);
   for (const [name, src] of [
     ['seed.ts', seedTs],
     ['seed.landlord-admin-demo.ts', llAdminTs],
+    ['seed.tenant-demo.ts', tenantTs],
   ] as const) {
-    for (const block of extractCallBlock(src, 'prisma.user.upsert({')) {
-      assert.equal(/avatarUrl/.test(block), false, `${name} must not pass avatarUrl in prisma.user.upsert`);
-    }
-    for (const block of extractCallBlock(src, 'prisma.user.create({')) {
-      assert.equal(/avatarUrl/.test(block), false, `${name} must not pass avatarUrl in prisma.user.create`);
+    for (const method of ['upsert', 'create', 'update'] as const) {
+      for (const block of extractCallBlock(src, `prisma.user.${method}({`)) {
+        assert.equal(
+          /avatarUrl/.test(block),
+          false,
+          `${name} must not pass avatarUrl in prisma.user.${method}`,
+        );
+      }
     }
   }
 
@@ -181,15 +283,21 @@ test('all 7 seeded complaints and 3 extra demo rooms use multi-paragraph plain t
   const seedTs = fs.readFileSync(path.join(PRISMA_DIR, 'seed.ts'), 'utf8');
 
   const checkDescriptionStrings = (src: string, anchor: string, label: string, expectedCount: number) => {
-    const start = src.indexOf(anchor);
-    assert.ok(start >= 0, `Missing block ${label}`);
-    const section = src.slice(start, start + 6000);
-    const matches = [...section.matchAll(/description:\s*'([^']+)'/g)];
+    const anchorIdx = src.indexOf(anchor);
+    assert.ok(anchorIdx >= 0, `Missing block ${label}`);
+    const openBracket = anchor.includes('[')
+      ? anchorIdx + anchor.indexOf('[')
+      : src.lastIndexOf('[', anchorIdx);
+    assert.ok(openBracket >= 0, `Missing opening '[' for ${label}`);
+    const closeBracket = findMatchingDelimiter(src, openBracket, '[', ']');
+    assert.ok(closeBracket > openBracket, `Missing closing ']' for ${label}`);
+    const section = src.slice(openBracket, closeBracket + 1);
+    const matches = [...section.matchAll(/description:\s*'((?:\\.|[^'\\])*)'/g)];
     assert.ok(
       matches.length >= expectedCount,
       `Expected at least ${expectedCount} descriptions in ${label}, found ${matches.length}`,
     );
-    for (let i = 0; i < expectedCount; i += 1) {
+    for (let i = 0; i < matches.length; i += 1) {
       const value = matches[i][1];
       assert.equal(value.includes('<'), false, `${label} #${i + 1} must not contain '<'`);
       assert.ok(
