@@ -683,7 +683,8 @@ describe('HTTP POST /api/v1/landlord-verifications & GET /api/v1/landlord-verifi
 
     assert.equal(response.status, 400);
     assert.equal(body.code, 'VALIDATION_ERROR');
-    assert.match(body.message, /ownershipProof/);
+    assert.match(body.message, /Giấy tờ chứng minh quyền sở hữu\/cho thuê/);
+    assert.ok(Array.isArray(body.errors?.ownershipProof));
     assert.equal(uploadCalled, false);
   });
 

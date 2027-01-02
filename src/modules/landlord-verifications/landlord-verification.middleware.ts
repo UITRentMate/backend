@@ -120,7 +120,7 @@ export const uploadLandlordVerificationDocuments: RequestHandler = (
           );
           return;
         }
-        next(new ApiError(400, 'INVALID_FILE_UPLOAD', err.message));
+        next(new ApiError(400, 'INVALID_FILE_UPLOAD', 'Dữ liệu file tải lên không hợp lệ'));
         return;
       }
 

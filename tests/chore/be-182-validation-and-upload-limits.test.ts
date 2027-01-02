@@ -14,7 +14,12 @@ import {
   validateUpdateMessageActionStatusBody,
 } from '../../src/modules/ai/assistant.validation';
 import { validateResolveComplaintBody } from '../../src/modules/complaints/complaint.validation';
-import { validateRecordMeterReadingBody } from '../../src/modules/invoices/invoice.validation';
+import {
+  validateListInvoicesQuery,
+  validateListRoomMeterReadingsQuery,
+  validateRecordMeterReadingBody,
+  validateUpdateDraftInvoiceBody,
+} from '../../src/modules/invoices/invoice.validation';
 import { uploadLandlordVerificationDocuments } from '../../src/modules/landlord-verifications/landlord-verification.middleware';
 import {
   extractAndValidateVerificationFiles,
@@ -117,6 +122,8 @@ const FORBIDDEN_MULTER_ENGLISH = [
   'LIMIT_FIELD_COUNT',
   'LIMIT_UNEXPECTED_FILE',
   'LIMIT_FILE_SIZE',
+  'LIMIT_FIELD_VALUE',
+  'LIMIT_PART_COUNT',
 ] as const;
 
 function captureValidationError(fn: () => unknown): ApiError {
@@ -188,7 +195,8 @@ async function postToUploadMiddleware(formData: FormData): Promise<{
     const body = (await response.json()) as { code?: string; message?: string; ok?: boolean };
     return { status: response.status, body };
   } finally {
-    server.close();
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
 
@@ -263,6 +271,19 @@ test('uploadLandlordVerificationDocuments keeps 413 FILE_TOO_LARGE and 400 unexp
   assert.equal(unexpectedRes.status, 400);
   assert.equal(unexpectedRes.body.code, 'INVALID_FILE_UPLOAD');
   assert.match(unexpectedRes.body.message ?? '', /Trường tải file không hợp lệ/);
+});
+
+test('uploadLandlordVerificationDocuments maps unhandled MulterError codes to generic Vietnamese 400 INVALID_FILE_UPLOAD', async () => {
+  const form = buildThreeValidFilesForm();
+  form.append('note', 'a'.repeat(1024 * 1024 + 1));
+
+  const res = await postToUploadMiddleware(form);
+  assert.equal(res.status, 400);
+  assert.equal(res.body.code, 'INVALID_FILE_UPLOAD');
+  assert.equal(res.body.message, 'Dữ liệu file tải lên không hợp lệ');
+  for (const term of FORBIDDEN_MULTER_ENGLISH) {
+    assert.equal(res.body.message?.includes(term), false, `Must not include "${term}"`);
+  }
 });
 
 test('all 11 validation modules return clean Vietnamese enum messages and preserve errors keys', () => {
@@ -486,4 +507,114 @@ test('residence-report.validation.ts preserves CSV and XLSX file format labels',
   const errors = err.errors;
   assert.ok(errors && Array.isArray(errors.format));
   assert.equal(errors.format[0], 'Định dạng xuất file chỉ hỗ trợ CSV hoặc XLSX');
+});
+
+test('extractAndValidateVerificationFiles uses Vietnamese labels in top-level message and keeps field keys in errors', () => {
+  const err = captureValidationError(() => extractAndValidateVerificationFiles({}));
+  assert.equal(
+    err.message,
+    'Thiếu tài liệu xác minh bắt buộc: Ảnh CCCD mặt trước, Ảnh CCCD mặt sau, Giấy tờ chứng minh quyền sở hữu/cho thuê',
+  );
+  assertCleanVietnameseMessage(err.message, 'missing verification files message');
+  assert.deepEqual(Object.keys(err.errors ?? {}), ['cccdFront', 'cccdBack', 'ownershipProof']);
+
+  let formatErr: unknown;
+  try {
+    extractAndValidateVerificationFiles({
+      cccdFront: [{ mimetype: 'image/jpeg', buffer: Buffer.from('not-an-image') }],
+      cccdBack: [{ mimetype: 'image/png', buffer: VALID_PNG_BUFFER }],
+      ownershipProof: [{ mimetype: 'image/webp', buffer: VALID_WEBP_BUFFER }],
+    });
+  } catch (caught) {
+    formatErr = caught;
+  }
+  assert.ok(formatErr instanceof ApiError);
+  assert.equal(formatErr.statusCode, 400);
+  assert.equal(formatErr.code, 'INVALID_IMAGE_FORMAT');
+  assert.match(formatErr.message, /Ảnh CCCD mặt trước:/);
+  assertCleanVietnameseMessage(formatErr.message, 'invalid image format message');
+  assert.ok(Array.isArray(formatErr.errors?.cccdFront));
+});
+
+test('invoice.validation.ts returns clean Vietnamese errors for all remaining z.enum schemas', () => {
+  const forbiddenInvoiceCodes = [
+    ...FORBIDDEN_ENUM_CODES,
+    'DRAFT',
+    'ISSUED',
+    'PARTIALLY_PAID',
+    'PAID',
+    'OVERDUE',
+    'MONTHLY',
+    'ADJUSTMENT',
+    'LIQUIDATION',
+    'RENT',
+    'PRORATED_RENT',
+    'WATER_ESTIMATED',
+    'SERVICE_FEE',
+    'REPAIR',
+    'OLD_DEBT',
+    'DAMAGE',
+    'PENALTY',
+    'OTHER',
+  ] as const;
+
+  const cases: Array<{
+    name: string;
+    run: () => unknown;
+    expected: Record<string, string>;
+  }> = [
+    {
+      name: 'listRoomMeterReadingsQuerySchema.meterType',
+      run: () => validateListRoomMeterReadingsQuery({ meterType: 'INVALID' }),
+      expected: {
+        meterType: 'Loại đồng hồ chỉ chấp nhận Điện hoặc Nước',
+      },
+    },
+    {
+      name: 'editableInvoiceItemSchema.itemType',
+      run: () =>
+        validateUpdateDraftInvoiceBody({
+          items: [
+            {
+              itemType: 'OLD_DEBT',
+              description: 'Nợ cũ',
+              quantity: 1,
+              unitPrice: 100000,
+            },
+          ],
+        }),
+      expected: {
+        'items.0.itemType':
+          'Loại khoản mục chỉ chấp nhận Tiền phòng, Tiền thuê theo ngày, Tiền điện, Tiền nước, Nước tạm tính, Phí dịch vụ, Sửa chữa, Hư hỏng, Phạt, Điều chỉnh hoặc Khác',
+      },
+    },
+    {
+      name: 'listInvoicesQuerySchema.status and invoiceType',
+      run: () => validateListInvoicesQuery({ status: 'INVALID', invoiceType: 'INVALID' }),
+      expected: {
+        status:
+          'Trạng thái hóa đơn phải là Bản nháp, Đã phát hành, Thanh toán một phần, Đã thanh toán, Quá hạn hoặc Đã hủy',
+        invoiceType: 'Loại hóa đơn chỉ chấp nhận Hàng tháng, Điều chỉnh hoặc Thanh lý',
+      },
+    },
+  ];
+
+  for (const tc of cases) {
+    const err = captureValidationError(tc.run);
+    const errors = err.errors;
+    assert.ok(errors && typeof errors === 'object', `${tc.name}: expected errors object`);
+
+    for (const [key, expectedMessage] of Object.entries(tc.expected)) {
+      assert.ok(Array.isArray(errors[key]), `${tc.name}: expected errors.${key} to exist`);
+      assert.equal(errors[key][0], expectedMessage, `${tc.name}: errors.${key} mismatch`);
+      assert.equal(/Invalid|expected|one of/i.test(errors[key][0]), false, `${tc.name}: must not leak Zod English wording`);
+      for (const code of forbiddenInvoiceCodes) {
+        assert.equal(
+          new RegExp(`\\b${code}\\b`).test(errors[key][0]),
+          false,
+          `${tc.name}: message must not leak raw enum code "${code}": ${errors[key][0]}`,
+        );
+      }
+    }
+  }
 });

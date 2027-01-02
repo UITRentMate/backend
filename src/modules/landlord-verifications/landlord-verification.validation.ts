@@ -225,7 +225,7 @@ export function extractAndValidateVerificationFiles(files: unknown): UploadedVer
     throw new ApiError(
       400,
       'VALIDATION_ERROR',
-      `Thiếu tài liệu xác minh bắt buộc: ${missingFields.join(', ')}`,
+      `Thiếu tài liệu xác minh bắt buộc: ${missingFields.map((field) => FIELD_LABELS[field]).join(', ')}`,
       missingErrors,
     );
   }
@@ -241,7 +241,7 @@ export function extractAndValidateVerificationFiles(files: unknown): UploadedVer
         check.reason ??
         'Nội dung file không đúng định dạng ảnh hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP)';
       formatErrors[field] = [reason];
-      invalidMessages.push(`${field}: ${reason}`);
+      invalidMessages.push(`${FIELD_LABELS[field]}: ${reason}`);
     }
   }
 
