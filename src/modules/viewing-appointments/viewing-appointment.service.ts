@@ -141,29 +141,41 @@ export class ViewingAppointmentService {
 
     // Tạo lịch, các slot đề xuất và thông báo In-App trong cùng một transaction
     const roomLabel = formatRoomLabel(room.roomCode, room.property.name);
-    const appointment = await prisma.$transaction(async (tx) => {
-      const created = await ViewingAppointmentRepository.createAppointmentWithSlots(
-        tenantId,
-        contactPhone,
-        input,
-        tx,
-      );
+    let appointment: Awaited<ReturnType<typeof ViewingAppointmentRepository.createAppointmentWithSlots>>;
+    try {
+      appointment = await prisma.$transaction(async (tx) => {
+        const created = await ViewingAppointmentRepository.createAppointmentWithSlots(
+          tenantId,
+          contactPhone,
+          input,
+          tx,
+        );
 
-      if (room.property.landlordId) {
-        await createNotification(tx, {
-          recipientId: room.property.landlordId,
-          title: 'Có lịch hẹn xem phòng mới',
-          eventType: NOTIFICATION_EVENT_TYPE.VIEWING_APPOINTMENT_CREATED,
-          payload: buildViewingNotificationPayload(
-            created.id,
-            `Người thuê vừa đặt lịch hẹn xem ${roomLabel}.`,
-            `/landlord/viewing-appointments/${created.id}`,
-          ),
-        });
+        if (room.property.landlordId) {
+          await createNotification(tx, {
+            recipientId: room.property.landlordId,
+            title: 'Có lịch hẹn xem phòng mới',
+            eventType: NOTIFICATION_EVENT_TYPE.VIEWING_APPOINTMENT_CREATED,
+            payload: buildViewingNotificationPayload(
+              created.id,
+              `Người thuê vừa đặt lịch hẹn xem ${roomLabel}.`,
+              `/landlord/viewing-appointments/${created.id}`,
+            ),
+          });
+        }
+
+        return created;
+      });
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+        throw new ApiError(
+          409,
+          'DUPLICATE_APPOINTMENT',
+          'Bạn đã có một lịch hẹn xem phòng đang chờ xử lý cho phòng trọ này',
+        );
       }
-
-      return created;
-    });
+      throw error;
+    }
 
     return {
       appointmentId: appointment.id,

@@ -124,6 +124,7 @@ model LandlordApplication {
   user     User  @relation("ApplicantUser", fields: [userId], references: [id], onDelete: Restrict)
   reviewer User? @relation("ReviewerUser", fields: [reviewerId], references: [id], onDelete: SetNull)
 
+  @@index([userId, status], map: "idx_landlord_apps_user_status")
   @@index([status, documentsDeletedAt, reviewedAt], map: "idx_landlord_apps_retention")
   @@map("landlord_applications")
 }
@@ -147,6 +148,7 @@ model Property {
   repairTickets     RepairTicket[]
 
   @@index([latitude, longitude])
+  @@index([landlordId, status], map: "idx_properties_landlord_status")
   @@map("properties")
 }
 
@@ -182,6 +184,7 @@ model Room {
   complaints          Complaint[]
   conversations       Conversation[]
 
+  @@index([propertyId, occupancyStatus, visibilityStatus, isArchived], map: "idx_rooms_prop_occ_vis_arch")
   @@map("rooms")
 }
 
@@ -273,7 +276,11 @@ model ViewingAppointment {
   viewedBy     User?               @relation("ViewedByViewingAppointments", fields: [viewedById], references: [id], onDelete: SetNull)
   timeOptions  ViewingTimeOption[] @relation("AppointmentOptions")
 
+  // Partial unique index "uq_viewing_appointments_pending_tenant_room"
+  // (WHERE "status" = 'PENDING' AND "tenant_id" IS NOT NULL) is defined in migration SQL
+  // (20270102100000_add_viewing_pending_unique_and_hot_indexes).
   @@index([roomId, status])
+  @@index([tenantId, status], map: "idx_viewing_appts_tenant_status")
   @@map("viewing_appointments")
 }
 
@@ -361,6 +368,8 @@ model Contract {
   // WHERE "renewed_from_id" IS NOT NULL is managed via migration SQL
   // (20270102010000_unique_contract_renewed_from_id).
   @@index([status, endDate])
+  @@index([tenantId, status], map: "idx_contracts_tenant_status")
+  @@index([roomId, status], map: "idx_contracts_room_status")
   @@map("contracts")
 }
 
@@ -402,6 +411,7 @@ model ContractResident {
   user     User     @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@id([contractId, userId])
+  @@index([userId, leftAt], map: "idx_contract_residents_user_left")
   @@map("contract_residents")
 }
 
@@ -438,6 +448,7 @@ model DepositReceipt {
   contract    Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
   confirmedBy User?    @relation(fields: [confirmedById], references: [id], onDelete: SetNull)
 
+  @@index([contractId, status], map: "idx_deposit_receipts_contract_status")
   @@map("deposit_receipts")
 }
 
@@ -477,6 +488,7 @@ model Invoice {
 
   @@index([contractId, status])
   @@index([status, dueAt])
+  @@index([adjustsInvoiceId], map: "idx_invoices_adjusts_invoice_id")
   @@map("invoices")
 }
 
@@ -534,6 +546,7 @@ model InvoicePaymentProof {
   submittedBy User    @relation("PaymentProofSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
   confirmedBy User?   @relation("PaymentProofConfirmedBy", fields: [confirmedById], references: [id], onDelete: SetNull)
 
+  @@index([invoiceId, status], map: "idx_inv_pay_proofs_inv_status")
   @@map("invoice_payment_proofs")
 }
 
@@ -560,6 +573,7 @@ model RenewalRequest {
   requestedBy User     @relation("RenewalRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
   respondedBy User?    @relation("RenewalRespondedBy", fields: [respondedById], references: [id], onDelete: SetNull)
 
+  @@index([contractId, status], map: "idx_renewal_requests_contract_status")
   @@map("renewal_requests")
 }
 
@@ -578,6 +592,7 @@ model TerminationNotice {
   contract    Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
   requestedBy User     @relation(fields: [requestedById], references: [id], onDelete: Restrict)
 
+  @@index([contractId, status], map: "idx_termination_notices_contract_status")
   @@map("termination_notices")
 }
 
@@ -636,6 +651,7 @@ model RepairTicket {
 
   @@index([propertyId, status])
   @@index([billedInvoiceId])
+  @@index([roomId, status, costBearer], map: "idx_repair_tickets_room_status_bearer")
   @@map("repair_tickets")
 }
 
@@ -706,6 +722,8 @@ model RoommateConnection {
   senderProfile   RoommateProfile @relation("SenderProfile", fields: [senderProfileId], references: [id], onDelete: Restrict)
   receiverProfile RoommateProfile @relation("ReceiverProfile", fields: [receiverProfileId], references: [id], onDelete: Restrict)
 
+  @@index([senderProfileId, status], map: "idx_rm_conn_sender_status")
+  @@index([receiverProfileId, status], map: "idx_rm_conn_receiver_status")
   @@map("roommate_connections")
 }
 
