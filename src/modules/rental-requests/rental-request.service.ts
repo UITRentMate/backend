@@ -78,6 +78,12 @@ export class RentalRequestService {
         const { room } = request;
         if (room.occupancyStatus !== 'VACANT' || room.isArchived || room.adminLocked || room.property.status !== 'ACTIVE'
           || await findLiveContract(tx, roomId)) throw unavailable;
+        if (request.tenant.accountStatus !== 'ACTIVE') {
+          throw new ApiError(409, 'TENANT_ACCOUNT_INACTIVE', 'Tài khoản người thuê hiện không hoạt động');
+        }
+        if (request.tenant.hasBadDebt === true) {
+          throw new ApiError(409, 'TENANT_HAS_BAD_DEBT', 'Người thuê hiện đang có nợ xấu, không thể duyệt yêu cầu thuê');
+        }
 
         const now = new Date();
         const updated = await RentalRequestRepository.approvePendingRequest(tx, requestId, now);
@@ -159,6 +165,18 @@ export class RentalRequestService {
     try {
       const created = await withSerializableRetry(async (tx) => {
         await lockHoldRoom(tx, input.roomId);
+        // 0. Kiểm tra trạng thái tài khoản & nợ xấu của người thuê (M11)
+        const tenant = await RentalRequestRepository.findTenantEligibility(tenantId, tx);
+        if (!tenant || tenant.accountStatus !== 'ACTIVE') {
+          throw new ApiError(409, 'TENANT_ACCOUNT_INACTIVE', 'Tài khoản người thuê hiện không hoạt động');
+        }
+        if (tenant.hasBadDebt === true) {
+          throw new ApiError(
+            409,
+            'TENANT_HAS_BAD_DEBT',
+            'Tài khoản đang có nợ xấu chưa thanh toán, không thể gửi yêu cầu thuê phòng',
+          );
+        }
         // 1. Kiểm tra phòng tồn tại và thỏa mãn 5 điều kiện hiển thị công khai
         const eligibleRoom = await RentalRequestRepository.findEligiblePublicRoom(input.roomId, tx);
         if (!eligibleRoom) {

@@ -209,6 +209,7 @@ test('PATCH /rental-requests/:requestId/approve xử lý 404, 409 (status & admi
             status: 'PENDING',
             desiredStartDate: new Date('2027-01-01'),
             durationMonths: 6,
+            tenant: { id: tenantId, accountStatus: 'ACTIVE', hasBadDebt: false },
             room: {
               occupancyStatus: 'VACANT',
               isArchived: false,
@@ -335,6 +336,7 @@ test('POST /rental-requests kích hoạt lazy-expire trước khi kiểm tra ph�
   stub(prisma, '$transaction', async (work: any) =>
     work({
       $queryRaw: async () => [],
+      user: { findUnique: async () => ({ accountStatus: 'ACTIVE', hasBadDebt: false }) },
       room: { findFirst: async () => null },
     }),
   );

@@ -14,6 +14,16 @@ export class RentalRequestRepository {
     });
   }
 
+  public static findTenantEligibility(
+    tenantId: string,
+    client: Prisma.TransactionClient | typeof prisma = prisma,
+  ) {
+    return client.user.findUnique({
+      where: { id: tenantId },
+      select: { accountStatus: true, hasBadDebt: true },
+    });
+  }
+
   public static findRequestForApproval(
     requestId: string,
     landlordId: string,
@@ -22,6 +32,7 @@ export class RentalRequestRepository {
     return client.rentalRequest.findFirst({
       where: { id: requestId, room: { property: { landlordId } } },
       include: {
+        tenant: { select: { id: true, accountStatus: true, hasBadDebt: true } },
         room: {
           include: {
             property: { select: { status: true } },

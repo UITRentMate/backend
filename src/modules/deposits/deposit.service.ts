@@ -50,6 +50,13 @@ function assertCanSubmit(contract: DepositContract | null, amount: Prisma.Decima
   if (amount.lt(contract.depositSnapshot)) {
     throw new ApiError(400, 'INSUFFICIENT_DEPOSIT_AMOUNT', 'Số tiền phải đạt mức tiền cọc của hợp đồng');
   }
+  if (amount.gt(contract.depositSnapshot)) {
+    throw new ApiError(
+      400,
+      'EXCESS_DEPOSIT_AMOUNT',
+      'Số tiền đặt cọc không được vượt quá mức cọc quy định trong hợp đồng',
+    );
+  }
   return contract;
 }
 

@@ -363,6 +363,39 @@ async function resolveRoomBranch(
     );
   }
 
+  if (room.isArchived || room.property.status !== 'ACTIVE') {
+    throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Phòng trọ không còn hoạt động để gửi khiếu nại');
+  }
+
+  if (room.visibilityStatus !== 'VISIBLE' || room.adminLocked === true) {
+    const hasRelationship = await ComplaintRepository.hasReporterRoomRelationship(
+      db,
+      actorId,
+      room.id,
+    );
+    if (!hasRelationship) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Bạn chỉ có thể khiếu nại phòng đang ẩn hoặc bị khóa nếu từng có giao dịch liên quan',
+      );
+    }
+  }
+
+  const duplicate = await ComplaintRepository.findOpenComplaintByRoomReason(
+    db,
+    actorId,
+    room.id,
+    input.reason,
+  );
+  if (duplicate) {
+    throw new ApiError(
+      409,
+      'DUPLICATE_OPEN_COMPLAINT',
+      'Đã tồn tại khiếu nại đang mở với cùng lý do cho phòng trọ này',
+    );
+  }
+
   return {
     targetUserId: resolvedTargetUserId,
     targetRoomId: room.id,
@@ -397,6 +430,33 @@ async function resolveUserBranch(
       422,
       'CANNOT_COMPLAINT_ADMIN',
       'Không thể gửi khiếu nại đối với tài khoản quản trị viên',
+    );
+  }
+
+  const hasInteraction = await ComplaintRepository.hasPriorUserInteraction(
+    db,
+    actorId,
+    targetUser.id,
+  );
+  if (!hasInteraction) {
+    throw new ApiError(
+      403,
+      'NO_PRIOR_INTERACTION',
+      'Bạn chỉ có thể khiếu nại người dùng đã từng tương tác trên hệ thống',
+    );
+  }
+
+  const duplicate = await ComplaintRepository.findOpenComplaintByUserReason(
+    db,
+    actorId,
+    targetUser.id,
+    input.reason,
+  );
+  if (duplicate) {
+    throw new ApiError(
+      409,
+      'DUPLICATE_OPEN_COMPLAINT',
+      'Đã tồn tại khiếu nại đang mở với cùng lý do đối với người dùng này',
     );
   }
 

@@ -302,10 +302,14 @@ export class ComplaintRepository {
       where: { id: roomId },
       select: {
         id: true,
+        isArchived: true,
+        adminLocked: true,
+        visibilityStatus: true,
         property: {
           select: {
             id: true,
             landlordId: true,
+            status: true,
           },
         },
       },
@@ -371,6 +375,172 @@ export class ComplaintRepository {
       },
       select: { id: true },
     });
+  }
+
+  public static async findOpenComplaintByRoomReason(
+    db: PrismaDbClient | undefined,
+    reporterId: string,
+    targetRoomId: string,
+    reason: string,
+  ): Promise<{ id: string } | null> {
+    const client = db ?? prisma;
+    return client.complaint.findFirst({
+      where: {
+        reporterId,
+        targetRoomId,
+        reason,
+        status: { in: [...OPEN_COMPLAINT_STATUSES] },
+      },
+      select: { id: true },
+    });
+  }
+
+  public static async findOpenComplaintByUserReason(
+    db: PrismaDbClient | undefined,
+    reporterId: string,
+    targetUserId: string,
+    reason: string,
+  ): Promise<{ id: string } | null> {
+    const client = db ?? prisma;
+    return client.complaint.findFirst({
+      where: {
+        reporterId,
+        targetUserId,
+        reason,
+        status: { in: [...OPEN_COMPLAINT_STATUSES] },
+      },
+      select: { id: true },
+    });
+  }
+
+  public static async hasReporterRoomRelationship(
+    db: PrismaDbClient | undefined,
+    reporterId: string,
+    roomId: string,
+  ): Promise<boolean> {
+    const client = db ?? prisma;
+    const contract = await client.contract.findFirst({
+      where: {
+        roomId,
+        OR: [
+          { tenantId: reporterId },
+          { contractResidents: { some: { userId: reporterId } } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (contract) return true;
+
+    const viewing = await client.viewingAppointment.findFirst({
+      where: { roomId, tenantId: reporterId },
+      select: { id: true },
+    });
+    if (viewing) return true;
+
+    const rentalRequest = await client.rentalRequest.findFirst({
+      where: { roomId, tenantId: reporterId },
+      select: { id: true },
+    });
+    return Boolean(rentalRequest);
+  }
+
+  public static async hasPriorUserInteraction(
+    db: PrismaDbClient | undefined,
+    actorId: string,
+    targetUserId: string,
+  ): Promise<boolean> {
+    const client = db ?? prisma;
+    const contract = await client.contract.findFirst({
+      where: {
+        OR: [
+          {
+            AND: [
+              { OR: [{ tenantId: actorId }, { contractResidents: { some: { userId: actorId } } }] },
+              {
+                OR: [
+                  { tenantId: targetUserId },
+                  { contractResidents: { some: { userId: targetUserId } } },
+                  { room: { property: { landlordId: targetUserId } } },
+                ],
+              },
+            ],
+          },
+          {
+            AND: [
+              { OR: [{ tenantId: targetUserId }, { contractResidents: { some: { userId: targetUserId } } }] },
+              {
+                OR: [
+                  { tenantId: actorId },
+                  { contractResidents: { some: { userId: actorId } } },
+                  { room: { property: { landlordId: actorId } } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    if (contract) return true;
+
+    const viewing = await client.viewingAppointment.findFirst({
+      where: {
+        OR: [
+          { tenantId: actorId, room: { property: { landlordId: targetUserId } } },
+          { tenantId: targetUserId, room: { property: { landlordId: actorId } } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (viewing) return true;
+
+    const rentalRequest = await client.rentalRequest.findFirst({
+      where: {
+        OR: [
+          { tenantId: actorId, room: { property: { landlordId: targetUserId } } },
+          { tenantId: targetUserId, room: { property: { landlordId: actorId } } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (rentalRequest) return true;
+
+    const conversation = await client.conversation.findFirst({
+      where: {
+        AND: [
+          { participants: { some: { userId: actorId } } },
+          { participants: { some: { userId: targetUserId } } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (conversation) return true;
+
+    const connection = await client.roommateConnection.findFirst({
+      where: {
+        OR: [
+          { senderProfile: { userId: actorId }, receiverProfile: { userId: targetUserId } },
+          { senderProfile: { userId: targetUserId }, receiverProfile: { userId: actorId } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (connection) return true;
+
+    const sharedGroupMember = await client.roommateGroupMember.findFirst({
+      where: {
+        profile: { userId: actorId },
+        group: {
+          members: {
+            some: {
+              profile: { userId: targetUserId },
+            },
+          },
+        },
+      },
+      select: { id: true },
+    });
+    return Boolean(sharedGroupMember);
   }
 
   public static async createComplaint(

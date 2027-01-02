@@ -329,6 +329,19 @@ export function acceptContractTerms(tenantId: string, contractId: string) {
     if (contract.status !== CONTRACT_STATUS.PENDING_TENANT_CONFIRMATION) {
       throw invalidContractStatus('Chỉ có thể đồng ý hợp đồng đang chờ xác nhận');
     }
+    if (
+      contract.room.adminLocked
+      || contract.room.isArchived
+      || contract.room.property.status !== 'ACTIVE'
+    ) {
+      throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Phòng hiện không khả dụng để tiếp nhận hợp đồng');
+    }
+    if (
+      contract.room.property.landlord?.accountStatus !== 'ACTIVE'
+      || contract.tenant?.accountStatus !== 'ACTIVE'
+    ) {
+      throw new ApiError(409, 'ACCOUNT_NOT_ACTIVE', 'Tài khoản liên quan hiện không hoạt động');
+    }
     const hasDeposit = contract.depositSnapshot.gt(0);
     const nextStatus = hasDeposit ? CONTRACT_STATUS.AWAITING_DEPOSIT : CONTRACT_STATUS.DEPOSIT_CONFIRMED;
     const depositDeadlineAt = hasDeposit

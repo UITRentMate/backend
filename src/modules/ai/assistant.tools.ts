@@ -500,6 +500,7 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
         contractResidents: {
           where: { leftAt: null },
           select: {
+            userId: true,
             user: {
               select: { fullName: true },
             },
@@ -891,6 +892,7 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
               c.id,
               `Hợp đồng phòng ${c.room.roomCode} · ${c.room.property.name}`,
             );
+            const coResidents = c.contractResidents.filter((r) => r.userId !== user.id);
             return {
               id: c.id,
               roomCode: c.room.roomCode,
@@ -911,6 +913,9 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
                     handoverAt: toIsoDate(c.handoverRecord.handoverAt),
                   }
                 : null,
+              isPrimaryTenant: c.tenantId === user.id,
+              coResidentCount: coResidents.length,
+              coResidents: coResidents.map((r) => maskPersonName(r.user.fullName) ?? 'Cư dân'),
               residentCount: c.contractResidents.length,
               residents: c.contractResidents.map((r) => maskPersonName(r.user.fullName) ?? 'Cư dân'),
             };

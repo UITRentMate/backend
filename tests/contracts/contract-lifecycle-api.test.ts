@@ -72,10 +72,19 @@ function makeContract(overrides: Record<string, unknown> = {}) {
     contractServiceFees: [{ feeName: 'Rác', monthlyAmount: new Prisma.Decimal(50000) }],
     handoverRecord: null,
     depositReceipts: [],
+    tenant: { accountStatus: 'ACTIVE' },
     room: {
       id: roomId,
       roomCode: 'P101',
-      property: { id: '550e8400-e29b-41d4-a716-446655440105', name: 'Nhà Trọ Test', landlordId },
+      isArchived: false,
+      adminLocked: false,
+      property: {
+        id: '550e8400-e29b-41d4-a716-446655440105',
+        name: 'Nhà Trọ Test',
+        landlordId,
+        status: 'ACTIVE',
+        landlord: { accountStatus: 'ACTIVE' },
+      },
     },
     ...overrides,
   };
