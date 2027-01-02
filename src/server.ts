@@ -7,6 +7,7 @@ import { assertJwtConfigured } from './modules/auth/auth.security';
 import {
   registerContractHoldExpiryJob,
   registerContractLifecycleExpiryJob,
+  registerDataRetentionJob,
   registerLiquidationRefundAutoConfirmJob,
   registerOverdueInvoiceSyncJob,
   registerRepairTicketAutoCloseJob,
@@ -29,6 +30,7 @@ registerContractHoldExpiryJob();
 registerContractLifecycleExpiryJob();
 registerOverdueInvoiceSyncJob();
 registerLiquidationRefundAutoConfirmJob();
+registerDataRetentionJob();
 
 assertJwtConfigured();
 const server = createServer(app);
