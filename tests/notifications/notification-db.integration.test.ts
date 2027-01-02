@@ -11,6 +11,7 @@ import {
 import { createNotification } from '../../src/common/utils/notification.util';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
+import { skipUnlessIsolatedTestDb } from '../helpers/db-test-guard';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 
@@ -37,6 +38,7 @@ async function apiRequest(path: string, token: string, init: RequestInit = {}) {
 }
 
 test('Live DB: Notifications CRUD, filtering, Anti-IDOR, idempotent mark-read & Viewing hooks', async (t) => {
+  if (skipUnlessIsolatedTestDb(t)) return;
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {

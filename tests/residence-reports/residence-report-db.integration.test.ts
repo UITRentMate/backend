@@ -14,11 +14,18 @@ import type {
   RemindResidenceInfoResponseDTO,
   ResidenceReportResponseDTO,
 } from '../../src/modules/residence-reports/residence-report.types';
+import { checkIsolatedTestDatabase } from '../helpers/db-test-guard';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 
-describe('Residence Report PostgreSQL Live DB Integration Tests', () => {
-  let server: http.Server;
+const testDbCheck = checkIsolatedTestDatabase();
+
+describe(
+  'Residence Report PostgreSQL Live DB Integration Tests',
+  { skip: testDbCheck.ok ? false : testDbCheck.reason },
+  () => {
+  let dbReady = false;
+  let server: http.Server | undefined;
   let baseUrl = '';
 
   const createdUserIds: string[] = [];
@@ -140,7 +147,9 @@ describe('Residence Report PostgreSQL Live DB Integration Tests', () => {
   let draftTenantId = '';
 
   before(async () => {
+    if (!testDbCheck.ok) return;
     await prisma.$connect();
+    dbReady = true;
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -285,6 +294,7 @@ describe('Residence Report PostgreSQL Live DB Integration Tests', () => {
   });
 
   after(async () => {
+    if (!dbReady) return;
     try {
       if (createdPropertyIds.length > 0) {
         await prisma.auditLog.deleteMany({
@@ -314,9 +324,11 @@ describe('Residence Report PostgreSQL Live DB Integration Tests', () => {
         await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
       }
     } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
+      if (server) {
+        await new Promise<void>((resolve, reject) =>
+          server!.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
       await prisma.$disconnect();
     }
   });

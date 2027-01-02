@@ -10,6 +10,7 @@ import type { EmailSender, SendPasswordResetEmailParams } from '../../src/infras
 import { createAuthRoutes } from '../../src/modules/auth/auth.routes';
 import { sha256Hex } from '../../src/modules/auth/auth.security';
 import { FORGOT_PASSWORD_NEUTRAL_RESPONSE } from '../../src/modules/auth/auth.service';
+import { skipUnlessIsolatedTestDb } from '../helpers/db-test-guard';
 
 async function sendForgotPasswordRequest(targetApp: express.Express, email: string) {
   const server = http.createServer(targetApp);
@@ -34,6 +35,7 @@ async function sendForgotPasswordRequest(targetApp: express.Express, email: stri
 }
 
 test('Live DB: forgot-password stores SHA-256 tokenHash, respects cooldown, invalidates prior token & rolls back on SMTP failure', async (t) => {
+  if (skipUnlessIsolatedTestDb(t)) return;
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {

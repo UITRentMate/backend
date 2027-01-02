@@ -6,6 +6,7 @@ import { app } from '../../src/app';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
 import { mediaService } from '../../src/modules/media/media.service';
+import { skipUnlessIsolatedTestDb } from '../helpers/db-test-guard';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 
@@ -23,6 +24,7 @@ function stub(delegate: any, name: string, implementation: (...args: any[]) => a
 }
 
 test('Live DB: concurrent room image batch uploads strictly enforce max 10 images limit and compensate orphaned Cloudinary uploads', async (t) => {
+  if (skipUnlessIsolatedTestDb(t)) return;
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {

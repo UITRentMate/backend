@@ -7,6 +7,7 @@ import { app } from '../../src/app';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
 import { mediaService } from '../../src/modules/media/media.service';
+import { skipUnlessIsolatedTestDb } from '../helpers/db-test-guard';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 
@@ -17,6 +18,9 @@ async function checkProfileSchemaReady(
   t: { skip: (message?: string) => void },
   requiredColumns: string[],
 ): Promise<boolean> {
+  if (skipUnlessIsolatedTestDb(t)) {
+    return false;
+  }
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {
