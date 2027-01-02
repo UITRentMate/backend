@@ -10,6 +10,37 @@ try {
 export const PORT = Number(process.env.PORT) || 5000;
 export const DATABASE_URL = process.env.DATABASE_URL || '';
 
+/**
+ * Chuyển đổi biến môi trường TRUST_PROXY sang cấu hình `trust proxy` của Express.
+ */
+export function getTrustProxySetting(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean | number | string {
+  const raw = env.TRUST_PROXY?.trim();
+  if (!raw || raw.toLowerCase() === 'false') {
+    return false;
+  }
+  if (raw.toLowerCase() === 'true') {
+    return true;
+  }
+  if (/^\d+$/.test(raw)) {
+    return Number(raw);
+  }
+  return raw;
+}
+
+/**
+ * Phân tách danh sách origin được phép CORS từ biến môi trường CORS_ORIGINS.
+ */
+export function getAllowedCorsOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  return new Set(
+    (env.CORS_ORIGINS ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+}
+
 const DEFAULT_FRONTEND_RESET_PASSWORD_URL = 'http://localhost:5173/reset-password';
 
 /**

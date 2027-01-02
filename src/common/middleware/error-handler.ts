@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ErrorRequestHandler } from 'express';
 import { ApiError, type ApiErrorResponse } from '../errors/api-error';
 
-export const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (error: unknown, req, res, _next) => {
   const traceId = randomUUID();
 
   if (error instanceof ApiError) {
@@ -27,6 +27,18 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, _ne
     res.status(400).json(payload);
     return;
   }
+
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      traceId,
+      method: req.method,
+      path: req.originalUrl.split('?')[0],
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+      errorMessage: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+    }),
+  );
 
   const payload: ApiErrorResponse = {
     success: false,

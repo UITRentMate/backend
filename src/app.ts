@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response } from 'express';
+import helmet from 'helmet';
 
 import { errorHandler } from './common/middleware/error-handler';
+import { getAllowedCorsOrigins, getTrustProxySetting } from './config/env';
 
 import { adminRouter } from './modules/admin/admin.routes';
 import { adminDashboardRouter } from './modules/admin-dashboard/admin-dashboard.routes';
@@ -30,16 +33,28 @@ import { viewingAppointmentRouter } from './modules/viewing-appointments/viewing
 
 export const app = express();
 
+app.disable('x-powered-by');
+app.set('trust proxy', getTrustProxySetting());
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    hsts: process.env.NODE_ENV === 'production' ? undefined : false,
+    referrerPolicy: { policy: 'no-referrer' },
+    frameguard: { action: 'deny' },
+  }),
+);
+
 app.use((req, res, next) => {
   const origin = req.header('Origin');
   if (origin) {
     res.vary('Origin');
-    const allowedOrigins = new Set(
-      (process.env.CORS_ORIGINS ?? '')
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean),
-    );
+    const allowedOrigins = getAllowedCorsOrigins();
 
     if (allowedOrigins.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
@@ -62,6 +77,11 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json());
+app.use('/api/v1', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/users', usersRoutes);
 
@@ -107,6 +127,16 @@ app.use(landlordVerificationRouter);
 app.use(roommateRouter);
 app.use(conversationRouter);
 app.use('/api/v1/ai', aiRouter);
+
+// JSON 404 catch-all for unmatched routes
+app.use((_req, res) => {
+  res.status(404).json({
+    success: false,
+    code: 'NOT_FOUND',
+    message: 'Không tìm thấy đường dẫn API',
+    traceId: randomUUID(),
+  });
+});
 
 // Global Error Handler Middleware
 app.use(errorHandler);

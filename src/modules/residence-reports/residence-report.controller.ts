@@ -98,7 +98,7 @@ export class ResidenceReportController {
       res.setHeader('X-Export-Missing-Count', String(result.missingCount));
       res.setHeader(
         'Access-Control-Expose-Headers',
-        'Content-Disposition, X-Export-Row-Count, X-Export-Missing-Count',
+        'Content-Disposition, X-Export-Row-Count, X-Export-Missing-Count, Retry-After',
       );
       res.status(200).send(result.buffer);
     } catch (error) {

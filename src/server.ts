@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { app } from './app';
 import { assertPiiKeysConfigured } from './common/utils/pii-crypto.util';
 import { PORT } from './config/env';
+import { assertJwtConfigured } from './modules/auth/auth.security';
 import {
   registerContractHoldExpiryJob,
   registerContractLifecycleExpiryJob,
@@ -29,6 +30,7 @@ registerContractLifecycleExpiryJob();
 registerOverdueInvoiceSyncJob();
 registerLiquidationRefundAutoConfirmJob();
 
+assertJwtConfigured();
 const server = createServer(app);
 initSocketServer(server);
 wireConversationRealtimeHooks();

@@ -428,7 +428,7 @@ function buildReminderNotification(
   );
   const baseContent =
     `Khu trọ ${property.name} (phòng ${resident.roomCodes.join(', ')}) nhắc bạn bổ sung các trường còn thiếu: ` +
-    `${missingLabels.join(', ')}. Vui lòng cập nhật hồ sơ cá nhân tại PUT /api/v1/users/me.`;
+    `${missingLabels.join(', ')}. Vui lòng cập nhật hồ sơ cá nhân tại trang Hồ sơ cá nhân (/profile).`;
   const content = customMessage
     ? `${baseContent} Ghi chú từ chủ trọ: ${customMessage}`
     : baseContent;
