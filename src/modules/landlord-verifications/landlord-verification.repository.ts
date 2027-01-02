@@ -20,6 +20,7 @@ export const LANDLORD_VERIFICATION_SELECT = {
   rejectionReason: true,
   submittedAt: true,
   reviewedAt: true,
+  documentsDeletedAt: true,
 } as const satisfies Prisma.LandlordApplicationSelect;
 
 export const ADMIN_LANDLORD_VERIFICATION_SELECT = {
@@ -120,6 +121,10 @@ export class LandlordVerificationRepository {
         cccdBackUrl: data.cccdBackUrl,
         ownershipProofUrl: data.ownershipProofUrl,
         status: LANDLORD_APPLICATION_STATUS.PENDING,
+        ...(data.kycConsentAt !== undefined ? { kycConsentAt: data.kycConsentAt } : {}),
+        ...(data.kycConsentVersion !== undefined
+          ? { kycConsentVersion: data.kycConsentVersion }
+          : {}),
       },
       select: LANDLORD_VERIFICATION_SELECT,
     });

@@ -30,6 +30,8 @@ model User {
   idCardIssuedPlace        String?   @map("id_card_issued_place") @db.VarChar(200)
   hasBadDebt               Boolean   @default(false) @map("has_bad_debt")
   tokenVersion             Int       @default(0) @map("token_version")
+  termsAcceptedAt          DateTime? @map("terms_accepted_at") @db.Timestamptz(6)
+  privacyConsentVersion    String?   @map("privacy_consent_version") @db.VarChar(32)
   createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -82,6 +84,8 @@ model RefreshSession {
 
   @@index([userId])
   @@index([familyId])
+  @@index([expiresAt])
+  @@index([revokedAt])
   @@map("refresh_sessions")
 }
 
@@ -96,6 +100,8 @@ model PasswordResetToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
+  @@index([usedAt])
   @@map("password_reset_tokens")
 }
 
@@ -110,11 +116,15 @@ model LandlordApplication {
   rejectionReason   String?   @map("rejection_reason") @db.Text
   submittedAt       DateTime  @default(now()) @map("submitted_at") @db.Timestamptz(6)
   reviewedAt        DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  kycConsentAt       DateTime? @map("kyc_consent_at") @db.Timestamptz(6)
+  kycConsentVersion  String?   @map("kyc_consent_version") @db.VarChar(32)
+  documentsDeletedAt DateTime? @map("documents_deleted_at") @db.Timestamptz(6)
 
   // Relations
   user     User  @relation("ApplicantUser", fields: [userId], references: [id], onDelete: Restrict)
   reviewer User? @relation("ReviewerUser", fields: [reviewerId], references: [id], onDelete: SetNull)
 
+  @@index([status, documentsDeletedAt, reviewedAt], map: "idx_landlord_apps_retention")
   @@map("landlord_applications")
 }
 
@@ -919,5 +929,6 @@ model AiMessage {
   conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt(sort: Desc)])
+  @@index([createdAt])
   @@map("ai_messages")
 }

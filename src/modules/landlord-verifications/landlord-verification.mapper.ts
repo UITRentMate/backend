@@ -38,6 +38,9 @@ export function toLandlordVerificationDTO(
     rejectionReason: record.rejectionReason ?? null,
     submittedAt: record.submittedAt.toISOString(),
     reviewedAt: record.reviewedAt ? record.reviewedAt.toISOString() : null,
+    documentsDeletedAt: record.documentsDeletedAt
+      ? record.documentsDeletedAt.toISOString()
+      : null,
   };
 }
 
@@ -83,6 +86,9 @@ export function toAdminLandlordVerificationListItemDTO(
     rejectionReason: record.rejectionReason ?? null,
     submittedAt: record.submittedAt.toISOString(),
     reviewedAt: record.reviewedAt ? record.reviewedAt.toISOString() : null,
+    documentsDeletedAt: record.documentsDeletedAt
+      ? record.documentsDeletedAt.toISOString()
+      : null,
     applicant: {
       id: record.user.id,
       fullName: record.user.fullName,

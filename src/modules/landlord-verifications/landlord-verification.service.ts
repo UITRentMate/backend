@@ -12,6 +12,7 @@ import {
   createNotification,
   createNotificationsBatch,
 } from '../../common/utils/notification.util';
+import { getRetentionConfig } from '../../config/env';
 import { prisma } from '../../infrastructure/database/prisma';
 import { mediaService } from '../media/media.service';
 import {
@@ -204,6 +205,8 @@ export class LandlordVerificationService {
           cccdFrontUrl: uploadedUrls.cccdFront!,
           cccdBackUrl: uploadedUrls.cccdBack!,
           ownershipProofUrl: uploadedUrls.ownershipProof!,
+          kycConsentAt: new Date(),
+          kycConsentVersion: getRetentionConfig().policyVersion,
         });
 
         const adminIds = await LandlordVerificationRepository.findActiveAdminIdsInTx(tx);

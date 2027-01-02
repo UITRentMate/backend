@@ -30,6 +30,8 @@ export function toAuditAssetSummary(raw: string | null | undefined): AuditAssetS
 
 export type PrismaDbClient = PrismaClient | Prisma.TransactionClient;
 
+export type AuditLogDbClient = PrismaDbClient | Pick<PrismaClient, 'auditLog'>;
+
 export interface RecordAuditLogInput {
   actorId?: string | null;
   entityType: string;
@@ -43,7 +45,7 @@ export interface RecordAuditLogInput {
  * Ghi nhận Audit Log bất biến (BR-23).
  * Nhận được cả PrismaClient lẫn Prisma.TransactionClient để đảm bảo ghi nguyên tử cùng giao dịch nghiệp vụ.
  */
-export async function recordAuditLog(db: PrismaDbClient, input: RecordAuditLogInput) {
+export async function recordAuditLog(db: AuditLogDbClient, input: RecordAuditLogInput) {
   return db.auditLog.create({
     data: {
       actorId: input.actorId ?? null,

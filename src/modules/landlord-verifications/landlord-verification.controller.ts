@@ -3,6 +3,7 @@ import { ApiError } from '../../common/errors/api-error';
 import { LandlordVerificationService } from './landlord-verification.service';
 import {
   extractAndValidateVerificationFiles,
+  parseKycConsentField,
   validateAdminVerificationListQuery,
   validateApplicationId,
   validateRejectApplicationBody,
@@ -28,6 +29,7 @@ export class LandlordVerificationController {
   ): Promise<void> {
     try {
       const userId = requireCurrentUserId(res);
+      parseKycConsentField(req.body);
       const files =
         res.locals.verificationFiles ?? extractAndValidateVerificationFiles(req.files);
       const result = await LandlordVerificationService.submitLandlordVerification(userId, files);

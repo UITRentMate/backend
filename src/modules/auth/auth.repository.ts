@@ -18,10 +18,40 @@ export interface ConsumedPasswordResetToken {
   userId: string;
 }
 
+export interface CreateUserParams {
+  fullName: string;
+  email: string;
+  phone: string;
+  passwordHash: string;
+  role: string;
+  accountStatus: string;
+  termsAcceptedAt?: Date | null;
+  privacyConsentVersion?: string | null;
+}
+
 /**
- * Repository truy vấn dữ liệu cho luồng quên/đặt lại mật khẩu trong module Auth.
+ * Repository truy vấn dữ liệu cho module Auth (đăng ký, quên/đặt lại mật khẩu).
  */
 export const AuthRepository = {
+  async createUser(params: CreateUserParams, db: PrismaDbClient = prisma) {
+    return db.user.create({
+      data: {
+        fullName: params.fullName,
+        email: params.email,
+        phone: params.phone,
+        passwordHash: params.passwordHash,
+        role: params.role,
+        accountStatus: params.accountStatus,
+        ...(params.termsAcceptedAt !== undefined
+          ? { termsAcceptedAt: params.termsAcceptedAt }
+          : {}),
+        ...(params.privacyConsentVersion !== undefined
+          ? { privacyConsentVersion: params.privacyConsentVersion }
+          : {}),
+      },
+    });
+  },
+
   async findUserForPasswordResetByEmail(
     email: string,
     db: PrismaDbClient = prisma,

@@ -7,7 +7,12 @@ import {
   updateCurrentUser,
   uploadMyAvatar,
 } from './users.service';
-import { validateChangePassword, validateUpdateUserProfile } from './users.validation';
+import { anonymizeMyAccount, exportMyData } from './users-privacy.service';
+import {
+  parseDeleteAccountBody,
+  validateChangePassword,
+  validateUpdateUserProfile,
+} from './users.validation';
 
 export async function getMeController(
   _req: Request,
@@ -65,6 +70,42 @@ export async function changePasswordController(
     const input = validateChangePassword(req.body);
     const result = await changeMyPassword(userId, input);
     res.cookie(REFRESH_COOKIE, '', refreshCookieOptions(0));
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function exportMyDataController(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const userId = res.locals.userId as string;
+    const payload = await exportMyData(userId);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="rentmate-my-data-${dateStamp}.json"`,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(payload);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function deleteMeController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const userId = res.locals.userId as string;
+    const { currentPassword } = parseDeleteAccountBody(req.body);
+    const result = await anonymizeMyAccount(userId, currentPassword);
+    res.clearCookie(REFRESH_COOKIE, refreshCookieOptions(0));
     res.status(200).json(result);
   } catch (error) {
     next(error);

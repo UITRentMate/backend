@@ -154,6 +154,38 @@ export function validateRejectApplicationBody(body: unknown): RejectLandlordAppl
   return parsed.data;
 }
 
+function isExplicitConsentRejection(value: unknown): boolean {
+  if (value === false || value === 0) {
+    return true;
+  }
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return normalized === 'false' || normalized === '0' || normalized === 'no';
+  }
+  return false;
+}
+
+/**
+ * Kiểm tra trường đồng ý chính sách bảo mật dữ liệu (kycConsent / privacyConsent) khi nộp hồ sơ KYC.
+ * Cho phép vắng mặt để tương thích ngược với frontend hiện tại; từ chối nếu người dùng chủ động truyền false/0.
+ */
+export function parseKycConsentField(body: unknown): void {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return;
+  }
+  const record = body as Record<string, unknown>;
+  if (
+    isExplicitConsentRejection(record.kycConsent) ||
+    isExplicitConsentRejection(record.privacyConsent)
+  ) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'Bạn cần đồng ý chính sách bảo mật dữ liệu để nộp hồ sơ xác minh',
+    );
+  }
+}
+
 export const VERIFICATION_FILE_FIELDS = ['cccdFront', 'cccdBack', 'ownershipProof'] as const;
 export type VerificationFileField = (typeof VERIFICATION_FILE_FIELDS)[number];
 

@@ -1,17 +1,21 @@
+import { getRetentionConfig } from '../../config/env';
 import { syncExpiredAndExpiringContracts } from '../../modules/contract-renewals/contract-renewal.service';
 import { expireOverdueHeldContracts } from '../../modules/contracts/contract.service';
 import { syncOverdueInvoicesAndPenalties } from '../../modules/invoice-payments/invoice-payment.service';
 import { syncAutoConfirmRefunds } from '../../modules/liquidations/liquidation.service';
+import { runDataRetentionCycle } from '../../modules/privacy/retention.service';
 import { autoCloseStaleRepairTickets } from '../../modules/repair-tickets/repair-ticket.service';
 
 export interface ScheduledJobDefinition {
   name: string;
   intervalMs: number;
+  initialDelayMs?: number;
   handler: () => Promise<void>;
 }
 
 const registeredJobs = new Map<string, ScheduledJobDefinition>();
 const activeTimers: NodeJS.Timeout[] = [];
+const activeTimeouts: NodeJS.Timeout[] = [];
 
 /**
  * Đăng ký tác vụ định kỳ nhẹ cho Phase 3 (vd: hết hạn giữ chỗ hợp đồng, tự đóng sự cố sau 5 ngày).
@@ -41,7 +45,7 @@ export function startPhase3Timers(env: NodeJS.ProcessEnv = process.env): () => v
 
   for (const job of registeredJobs.values()) {
     let isRunning = false;
-    const timer = setInterval(() => {
+    const runJob = () => {
       if (isRunning) {
         return;
       }
@@ -54,7 +58,17 @@ export function startPhase3Timers(env: NodeJS.ProcessEnv = process.env): () => v
         .finally(() => {
           isRunning = false;
         });
-    }, job.intervalMs);
+    };
+
+    if (job.initialDelayMs && job.initialDelayMs > 0) {
+      const startupTimeout = setTimeout(runJob, job.initialDelayMs);
+      if (typeof startupTimeout.unref === 'function') {
+        startupTimeout.unref();
+      }
+      activeTimeouts.push(startupTimeout);
+    }
+
+    const timer = setInterval(runJob, job.intervalMs);
 
     if (typeof timer.unref === 'function') {
       timer.unref();
@@ -66,6 +80,12 @@ export function startPhase3Timers(env: NodeJS.ProcessEnv = process.env): () => v
 }
 
 export function stopPhase3Timers(): void {
+  while (activeTimeouts.length > 0) {
+    const timeout = activeTimeouts.pop();
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
   while (activeTimers.length > 0) {
     const timer = activeTimers.pop();
     if (timer) {
@@ -122,6 +142,17 @@ export function registerLiquidationRefundAutoConfirmJob(): void {
     intervalMs: 60 * 60 * 1000,
     handler: async () => {
       await syncAutoConfirmRefunds();
+    },
+  });
+}
+
+export function registerDataRetentionJob(): void {
+  registerPhase3Job({
+    name: 'data-retention-cleanup',
+    initialDelayMs: 60_000,
+    intervalMs: getRetentionConfig().retentionIntervalMs,
+    handler: async () => {
+      await runDataRetentionCycle();
     },
   });
 }
