@@ -1,7 +1,12 @@
-import { BILLING_RULES } from '../constants/billing.constants';
+import { BILLING_RULES, INVOICE_STATUS } from '../constants/billing.constants';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const VN_TIMEZONE_OFFSET_MS = 7 * 60 * 60 * 1000;
+const NON_OVERDUE_INVOICE_STATUSES = new Set<string>([
+  INVOICE_STATUS.PAID,
+  INVOICE_STATUS.CANCELLED,
+  INVOICE_STATUS.DRAFT,
+]);
 
 /**
  * Lấy số ngày dương lịch của một tháng bất kỳ (hỗ trợ chính xác năm nhuận).
@@ -86,4 +91,75 @@ export function calculateDailyLateFee(
 
   const overdueDays = calculateOverdueDays(dueAt, atDate);
   return overdueDays * dailyRate;
+}
+
+/**
+ * Kiểm tra hóa đơn đã quá hạn theo ngày dương lịch Việt Nam (UTC+7) hay chưa.
+ * Hạn đóng trong ngày D chỉ trở thành quá hạn từ 00:00:00.000+07:00 của ngày D+1.
+ */
+export function isOverdueByVietnamDay(
+  dueAt: Date | null | undefined,
+  atDate: Date = new Date(),
+): boolean {
+  if (!dueAt) return false;
+  return calculateOverdueDays(dueAt, atDate) >= 1;
+}
+
+export interface InvoiceLateFeeInput {
+  status: string;
+  dueAt: Date | null | undefined;
+  storedLateFee: number;
+  atDate?: Date;
+  dailyRate?: number;
+}
+
+export interface InvoiceLateState {
+  overdueDays: number;
+  effectiveLateFee: number;
+  isOverdue: boolean;
+  effectiveStatus: string;
+}
+
+/**
+ * Tính phí phạt trễ hạn hiệu lực: giữ nguyên phí đã lưu với hóa đơn terminal/draft hoặc thiếu dueAt;
+ * với hóa đơn đang mở, lấy max(storedLateFee, phí phạt live theo ngày dương lịch Việt Nam).
+ */
+export function computeEffectiveLateFee(input: InvoiceLateFeeInput): number {
+  if (NON_OVERDUE_INVOICE_STATUSES.has(input.status) || !input.dueAt) {
+    return input.storedLateFee;
+  }
+
+  const liveLateFee = calculateDailyLateFee(
+    input.dueAt,
+    input.atDate ?? new Date(),
+    input.dailyRate,
+  );
+  return Math.max(input.storedLateFee, liveLateFee);
+}
+
+/**
+ * Tổng hợp trạng thái quá hạn hiệu lực của hóa đơn theo quy tắc ngày dương lịch Việt Nam (UTC+7).
+ */
+export function computeInvoiceLateState(input: InvoiceLateFeeInput): InvoiceLateState {
+  if (NON_OVERDUE_INVOICE_STATUSES.has(input.status) || !input.dueAt) {
+    return {
+      overdueDays: 0,
+      effectiveLateFee: input.storedLateFee,
+      isOverdue: false,
+      effectiveStatus: input.status,
+    };
+  }
+
+  const atDate = input.atDate ?? new Date();
+  const overdueDays = calculateOverdueDays(input.dueAt, atDate);
+  const effectiveLateFee = computeEffectiveLateFee({ ...input, atDate });
+  const isOverdue = input.status === INVOICE_STATUS.OVERDUE || overdueDays >= 1;
+  const effectiveStatus = isOverdue ? INVOICE_STATUS.OVERDUE : input.status;
+
+  return {
+    overdueDays,
+    effectiveLateFee,
+    isOverdue,
+    effectiveStatus,
+  };
 }
