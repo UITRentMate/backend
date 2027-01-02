@@ -10,8 +10,11 @@ import {
 } from '../../src/common/constants/phase3-status';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
+import { checkIsolatedTestDatabase } from '../helpers/db-test-guard';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
+
+const testDbCheck = checkIsolatedTestDatabase();
 
 function assertStandardNotificationPayload(
   payload: unknown,
@@ -29,8 +32,11 @@ function assertStandardNotificationPayload(
   assert.ok(record.metadata && typeof record.metadata === 'object');
 }
 
-describe('Resident PostgreSQL Live DB Integration Tests', () => {
-  let dbReady = true;
+describe(
+  'Resident PostgreSQL Live DB Integration Tests',
+  { skip: testDbCheck.ok ? false : testDbCheck.reason },
+  () => {
+  let dbReady = false;
   let server: http.Server;
   let baseUrl = '';
 
@@ -136,8 +142,13 @@ describe('Resident PostgreSQL Live DB Integration Tests', () => {
   }
 
   before(async () => {
+    if (!testDbCheck.ok) {
+      dbReady = false;
+      return;
+    }
     try {
       await prisma.$queryRaw`SELECT 1`;
+      dbReady = true;
     } catch {
       dbReady = false;
       return;

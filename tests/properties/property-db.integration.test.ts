@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { PropertyService } from '../../src/modules/properties/property.service';
 import { ApiError } from '../../src/common/errors/api-error';
+import { skipUnlessIsolatedTestDb } from '../helpers/db-test-guard';
 
 test('Live DB: full property lifecycle and ownership isolation', async (t) => {
+  if (skipUnlessIsolatedTestDb(t)) return;
   // Check if DB is reachable
   try {
     await prisma.$queryRaw`SELECT 1`;

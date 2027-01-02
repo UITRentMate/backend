@@ -20,8 +20,12 @@ import {
   SLEEP_SCHEDULE,
 } from '../src/common/constants/roommate.constants';
 import { prisma } from '../src/infrastructure/database/prisma';
+import { skipUnlessIsolatedTestDb } from './helpers/db-test-guard';
 
 async function checkPhase5SchemaReady(t: { skip: (message?: string) => void }): Promise<boolean> {
+  if (skipUnlessIsolatedTestDb(t)) {
+    return false;
+  }
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {

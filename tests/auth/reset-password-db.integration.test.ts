@@ -10,8 +10,10 @@ import { prisma } from '../../src/infrastructure/database/prisma';
 import type { EmailSender, SendPasswordResetEmailParams } from '../../src/infrastructure/mail/email.service';
 import { createAuthRoutes } from '../../src/modules/auth/auth.routes';
 import { newPasswordResetToken, sha256Hex } from '../../src/modules/auth/auth.security';
+import { hasIsolatedTestDb } from '../helpers/db-test-guard';
 
 async function isDatabaseAvailable(): Promise<boolean> {
+  if (!hasIsolatedTestDb()) return false;
   try {
     await prisma.$queryRaw`SELECT 1`;
     return true;

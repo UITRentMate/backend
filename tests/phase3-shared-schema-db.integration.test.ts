@@ -19,12 +19,14 @@ import {
   createNotificationsBatch,
 } from '../src/common/utils/notification.util';
 import { prisma } from '../src/infrastructure/database/prisma';
+import { skipUnlessIsolatedTestDb } from './helpers/db-test-guard';
 
 function isUniqueConstraintError(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 }
 
 test('Live DB: Phase 3 shared schema, 3 partial unique indexes, audit log & notification helpers', async (t) => {
+  if (skipUnlessIsolatedTestDb(t)) return;
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {

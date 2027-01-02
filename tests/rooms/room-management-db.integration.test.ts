@@ -5,10 +5,12 @@ import { test } from 'node:test';
 import { app } from '../../src/app';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { signAccessToken } from '../../src/modules/auth/auth.security';
+import { hasIsolatedTestDb } from '../helpers/db-test-guard';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 
 async function checkPostgresAvailable(): Promise<boolean> {
+  if (!hasIsolatedTestDb()) return false;
   try {
     await prisma.$queryRaw`SELECT 1`;
     return true;

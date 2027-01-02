@@ -5,10 +5,12 @@ import { test } from 'node:test';
 import { app } from '../src/app';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { signAccessToken } from '../src/modules/auth/auth.security';
+import { skipUnlessIsolatedTestDb } from './helpers/db-test-guard';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 
 test('Live DB: simultaneous duplicate rental requests yield one PENDING request', async (t) => {
+  if (skipUnlessIsolatedTestDb(t)) return;
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {

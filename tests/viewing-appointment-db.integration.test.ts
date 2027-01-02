@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { app } from '../src/app';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { signAccessToken } from '../src/modules/auth/auth.security';
+import { skipUnlessIsolatedTestDb } from './helpers/db-test-guard';
 
 process.env.JWT_SECRET = 'test-secret-must-have-at-least-thirty-two-bytes';
 async function request(path: string, token: string, body: unknown) {
@@ -21,6 +22,7 @@ async function request(path: string, token: string, body: unknown) {
 }
 
 test('Live DB: concurrent confirmations of one room/time slot cannot both succeed', async (t) => {
+  if (skipUnlessIsolatedTestDb(t)) return;
   try { await prisma.$queryRaw`SELECT 1`; } catch { t.skip('PostgreSQL is not available'); return; }
 
   const requiredColumns = ['note', 'rejection_reason', 'cancellation_reason'];
