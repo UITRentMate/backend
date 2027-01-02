@@ -62,6 +62,8 @@ import {
 } from './seed.catalog';
 import {
   SEED_IDS,
+  SEED_PORTRAIT_AVATARS,
+  applySeedAvatarIfMissing,
   assertSeedAllowed,
   assertSeedPassword,
   buildPlaceholderImageUrl,
@@ -159,11 +161,15 @@ async function seedUsers(passwordHash: string): Promise<void> {
   ];
 
   for (const user of users) {
+    const avatarUrl = SEED_PORTRAIT_AVATARS[user.email];
     const existingByEmail = await prisma.user.findUnique({
       where: { email: user.email },
       select: { id: true },
     });
     if (existingByEmail) {
+      if (avatarUrl) {
+        await applySeedAvatarIfMissing(prisma, existingByEmail.id, avatarUrl);
+      }
       continue;
     }
     const existingByPhone = await prisma.user.findUnique({
@@ -176,12 +182,16 @@ async function seedUsers(passwordHash: string): Promise<void> {
       );
       continue;
     }
-    await prisma.user.create({
+    const created = await prisma.user.create({
       data: {
         ...user,
         passwordHash,
       },
+      select: { id: true },
     });
+    if (avatarUrl) {
+      await applySeedAvatarIfMissing(prisma, created.id, avatarUrl);
+    }
   }
 }
 
@@ -1270,7 +1280,7 @@ async function seedLifecycleRepairsAndComplaints(
       contractId: c1Exists ? SEED_IDS.contracts.c1Active : null,
       subject: 'Chưa xử lý rò rỉ nước quá 72 giờ',
       reason: COMPLAINT_REASON_CODE.UNRESOLVED_REPAIR_72H,
-      description: 'Sự cố rò rỉ nước ảnh hưởng sinh hoạt nhiều ngày nhưng chưa có thợ đến.',
+      description: 'Tình huống: Đường ống cấp nước dưới chậu rửa mặt tại phòng A101 bị rò rỉ liên tục, gây đọng nước và trơn trượt trong nhà vệ sinh.\n\nDiễn biến: Người thuê đã gửi phiếu sự cố khẩn cấp kèm hình ảnh minh họa nhưng sau hơn 72 giờ vẫn chưa có thợ đến kiểm tra hoặc thông báo lịch sửa chữa cụ thể.\n\nĐề nghị hỗ trợ: Quản trị viên hỗ trợ liên hệ chủ trọ sắp xếp xử lý dứt điểm trong ngày và kiểm tra chi phí nước phát sinh bất thường do rò rỉ.',
       evidenceUrl: buildPlaceholderImageUrl('Bang chung khieu nai 1'),
       status: COMPLAINT_STATUS.SUBMITTED,
     },
@@ -1281,14 +1291,14 @@ async function seedLifecycleRepairsAndComplaints(
       contractId: c2Exists ? SEED_IDS.contracts.c2Active : null,
       subject: 'Cần làm rõ khoản phí phạt quá hạn',
       reason: COMPLAINT_REASON_CODE.OTHER,
-      description: 'Đã chuyển khoản đúng hạn nhưng hệ thống báo quá hạn do chờ duyệt.',
+      description: 'Tình huống: Hóa đơn kỳ hiện tại của phòng A102 đang hiển thị trạng thái quá hạn và cộng thêm phí phạt trễ hạn 150.000đ.\n\nDiễn biến: Người thuê đã chuyển khoản thanh toán phần đầu trước hạn và tải chứng từ bổ sung lên hệ thống, nhưng chứng từ vẫn đang ở trạng thái chờ chủ trọ duyệt nên phát sinh cảnh báo quá hạn.\n\nĐề nghị hỗ trợ: Mong chủ trọ và quản trị viên đối chiếu thời gian chuyển khoản thực tế để xem xét miễn khoản phí phạt nêu trên.',
       status: COMPLAINT_STATUS.INVESTIGATING,
       handledById: SEED_IDS.users.admin,
     },
   ]) {
     await prisma.complaint.upsert({
       where: { id: cmp.id },
-      update: {},
+      update: { description: cmp.description },
       create: cmp,
     });
   }

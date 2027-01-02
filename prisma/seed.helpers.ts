@@ -1,3 +1,4 @@
+import type { PrismaClient } from '@prisma/client';
 import {
   computeIdCardBlindIndex,
   decryptIdCardNumber,
@@ -258,6 +259,36 @@ export function assertSeedPassword(rawPassword: string | undefined): string {
     );
   }
   return rawPassword;
+}
+
+export const SEED_PORTRAIT_AVATARS: Readonly<Record<string, string>> = {
+  'admin@rentmate.local': 'https://randomuser.me/api/portraits/men/32.jpg',
+  'landlord1@rentmate.local': 'https://randomuser.me/api/portraits/men/41.jpg',
+  'landlord2@rentmate.local': 'https://randomuser.me/api/portraits/women/44.jpg',
+  'tenant1@rentmate.local': 'https://randomuser.me/api/portraits/men/11.jpg',
+  'tenant2@rentmate.local': 'https://randomuser.me/api/portraits/women/12.jpg',
+  'tenant3@rentmate.local': 'https://randomuser.me/api/portraits/men/22.jpg',
+  'tenant4@rentmate.local': 'https://randomuser.me/api/portraits/men/27.jpg',
+  'tenant5@rentmate.local': 'https://randomuser.me/api/portraits/women/28.jpg',
+  'tenant6@rentmate.local': 'https://randomuser.me/api/portraits/men/35.jpg',
+  'locked1@rentmate.local': 'https://randomuser.me/api/portraits/men/52.jpg',
+  'kyc.pending@rentmate.local': 'https://randomuser.me/api/portraits/women/55.jpg',
+  'incomplete.ct01@rentmate.local': 'https://randomuser.me/api/portraits/women/63.jpg',
+};
+
+export async function applySeedAvatarIfMissing(
+  db: { user: { updateMany: PrismaClient['user']['updateMany'] } },
+  userId: string,
+  avatarUrl: string,
+): Promise<void> {
+  await db.user.updateMany({
+    where: {
+      id: userId,
+      avatarCloudinaryPublicId: null,
+      accountStatus: { not: 'DELETED' },
+    },
+    data: { avatarUrl },
+  });
 }
 
 export function buildPlaceholderImageUrl(label: string): string {
