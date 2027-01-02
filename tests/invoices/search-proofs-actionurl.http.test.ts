@@ -100,16 +100,31 @@ test('GET /invoices hỗ trợ ?search= theo roomCode, tenant.fullName, UUID và
       headers: authHeader(tenantId),
     });
     assert.equal(tenantDraftList.status, 200);
-    assert.equal(capturedWheres[2].status, '__NONE__');
+    assert.ok(Array.isArray(capturedWheres[2].AND));
+    assert.ok(
+      capturedWheres[2].AND.some((clause: any) => clause?.status === '__NONE__'),
+    );
 
     const tenantSearchList = await fetch(`${base}/invoices?search=P101`, {
       headers: authHeader(tenantId),
     });
     assert.equal(tenantSearchList.status, 200);
     const tenantSearchWhere = capturedWheres[3];
-    assert.deepEqual(tenantSearchWhere.status, { not: 'DRAFT' });
     assert.ok(Array.isArray(tenantSearchWhere.contract?.OR));
-    assert.ok(Array.isArray(tenantSearchWhere.AND?.[0]?.OR));
+    assert.ok(Array.isArray(tenantSearchWhere.AND));
+    assert.ok(
+      tenantSearchWhere.AND.some(
+        (clause: any) => clause?.status?.not === 'DRAFT',
+      ),
+    );
+    const tenantSearchOrClause = tenantSearchWhere.AND.find((clause: any) =>
+      Array.isArray(clause?.OR),
+    );
+    assert.ok(tenantSearchOrClause);
+    const tenantSearchOrJson = JSON.stringify(tenantSearchOrClause.OR);
+    assert.match(tenantSearchOrJson, /roomCode/);
+    assert.match(tenantSearchOrJson, /fullName/);
+    assert.match(tenantSearchOrJson, /P101/);
 
     stub(prisma.invoice, 'findUnique', async () => ({
       id: invoiceId,
