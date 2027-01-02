@@ -169,6 +169,7 @@ describe('BE-15 Gemini function calling & SSE streaming', () => {
   });
 
   it('calculates exact invoice totals server-side and collects verified references', async (t) => {
+    // 2026-12-07 is 2 overdue days past dueAt 2026-12-05 (2 × 50,000 VND/day = 100,000 VND lateFee)
     t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-07T10:00:00+07:00') });
     const collector = new AssistantToolCollector();
     const fakeDb = {

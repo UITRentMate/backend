@@ -101,9 +101,10 @@ test('GET /invoices hỗ trợ ?search= theo roomCode, tenant.fullName, UUID và
     });
     assert.equal(tenantDraftList.status, 200);
     assert.ok(Array.isArray(capturedWheres[2].AND));
-    assert.ok(
-      capturedWheres[2].AND.some((clause: any) => clause?.status === '__NONE__'),
+    const noneClause = capturedWheres[2].AND.find(
+      (clause: any) => clause !== null && typeof clause === 'object' && 'status' in clause,
     );
+    assert.deepStrictEqual(noneClause, { status: '__NONE__' });
 
     const tenantSearchList = await fetch(`${base}/invoices?search=P101`, {
       headers: authHeader(tenantId),
