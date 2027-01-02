@@ -177,6 +177,7 @@ test('Live DB: forgot-password stores SHA-256 tokenHash, respects cooldown, inva
 });
 
 test('Live DB: 2 request forgot-password đồng thời chỉ phát hành đúng 1 token và gửi đúng 1 email', async (t) => {
+  if (skipUnlessIsolatedTestDb(t)) return;
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {
