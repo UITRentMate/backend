@@ -247,6 +247,16 @@ export interface AdminRoomImageDTO {
   sortOrder: number;
 }
 
+export interface AdminRoomAmenityItemDTO {
+  id: string;
+  name: string;
+}
+
+export interface AdminRoomAmenitiesDTO {
+  roomAmenities: AdminRoomAmenityItemDTO[];
+  propertyAmenities: AdminRoomAmenityItemDTO[];
+}
+
 export interface AdminRoomListItemRow {
   id: string;
   propertyId: string;
@@ -280,8 +290,17 @@ export interface AdminRoomListItemRow {
 }
 
 export interface AdminRoomDetailRow extends Omit<AdminRoomListItemRow, 'images'> {
+  description: string | null;
   electricityRate: Prisma.Decimal;
   waterRate: Prisma.Decimal;
+  roomAmenities: Array<{
+    amenity: AdminRoomAmenityItemDTO;
+  }>;
+  property: AdminRoomListItemRow['property'] & {
+    propertyAmenities: Array<{
+      amenity: AdminRoomAmenityItemDTO;
+    }>;
+  };
   images: Array<{
     id: string;
     imageUrl: string;
@@ -301,9 +320,11 @@ export interface AdminRoomListItemDTO extends AdminRoomDTO {
 }
 
 export interface AdminRoomDetailDTO extends AdminRoomListItemDTO {
+  description: string | null;
   electricityRate: number;
   waterRate: number;
   images: AdminRoomImageDTO[];
+  amenities: AdminRoomAmenitiesDTO;
   activeComplaintsCount: number;
 }
 

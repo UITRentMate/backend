@@ -16,6 +16,7 @@ import type {
   AdminAuditLogRow,
   AdminNotificationDTO,
   AdminNotificationRow,
+  AdminRoomAmenityItemDTO,
   AdminRoomDTO,
   AdminRoomDetailDTO,
   AdminRoomDetailRow,
@@ -142,10 +143,26 @@ function mapAdminRoomDetail(
   row: AdminRoomDetailRow,
   activeComplaintsCount: number,
 ): AdminRoomDetailDTO {
+  const roomAmenities: AdminRoomAmenityItemDTO[] = row.roomAmenities
+    .map((ra) => ({
+      id: ra.amenity.id,
+      name: ra.amenity.name,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+
+  const { propertyAmenities: rawPropertyAmenities, ...property } = row.property;
+  const propertyAmenities: AdminRoomAmenityItemDTO[] = rawPropertyAmenities
+    .map((pa) => ({
+      id: pa.amenity.id,
+      name: pa.amenity.name,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+
   return {
     id: row.id,
     propertyId: row.propertyId,
     roomCode: row.roomCode,
+    description: row.description,
     floor: row.floor,
     areaM2: Number(row.areaM2),
     maxOccupants: row.maxOccupants,
@@ -161,9 +178,13 @@ function mapAdminRoomDetail(
     adminLockedAt: row.adminLockedAt ? row.adminLockedAt.toISOString() : null,
     thumbnailUrl: row.images[0]?.imageUrl ?? null,
     images: row.images,
+    amenities: {
+      roomAmenities,
+      propertyAmenities,
+    },
     complaintsCount: row._count.complaints,
     activeComplaintsCount,
-    property: row.property,
+    property,
     createdAt: row.createdAt.toISOString(),
   };
 }
