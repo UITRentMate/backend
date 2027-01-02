@@ -9,6 +9,7 @@ export const ADMIN_USER_ACCOUNT_STATUSES = [
   'ACTIVE',
   'LOCKED',
   'INACTIVE',
+  'DELETED',
 ] as const;
 export type AdminUserAccountStatus = (typeof ADMIN_USER_ACCOUNT_STATUSES)[number];
 

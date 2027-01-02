@@ -235,3 +235,18 @@ export function validateChangePassword(body: unknown): ChangePasswordInput {
   const { currentPassword, newPassword } = parseZod(changePasswordSchema, body);
   return { currentPassword, newPassword };
 }
+
+const deleteAccountSchema = z
+  .object({
+    currentPassword: z
+      .string({ error: 'Mật khẩu hiện tại phải là chuỗi ký tự' })
+      .min(1, 'Vui lòng nhập mật khẩu hiện tại'),
+  })
+  .strict();
+
+/**
+ * Validate payload xóa/ẩn danh tài khoản cá nhân (DELETE /api/v1/users/me).
+ */
+export function parseDeleteAccountBody(body: unknown): { currentPassword: string } {
+  return parseZod(deleteAccountSchema, body);
+}
