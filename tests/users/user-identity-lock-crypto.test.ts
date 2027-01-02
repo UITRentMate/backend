@@ -610,6 +610,7 @@ describe('Task 3 — Read boundaries decrypt v1 ciphertext', () => {
 
     stub(ResidenceReportRepository, 'findOwnedProperty', async () => property);
     stub(ResidenceReportRepository, 'findActiveContractsWithResidents', async () => contracts);
+    stub(ResidenceReportRepository, 'recordViewAuditLog', async () => {});
     stub(ResidenceReportRepository, 'recordExportAuditLog', async () => {});
 
     const report = await ResidenceReportService.getResidenceReport(

@@ -480,6 +480,18 @@ export class ResidenceReportService {
 
     const { summary, incompleteResidents } = buildSummaryAndMissing(residents, uniqueProfiles);
 
+    await ResidenceReportRepository.recordViewAuditLog({
+      actorId: currentUser.id,
+      propertyId: property.id,
+      rowCount: summary.totalRecords,
+      missingCount: summary.missingCount,
+      filters: {
+        roomIds: normalizedRoomIds ?? null,
+        residentUserIds: normalizedResidentUserIds ?? null,
+        newResidentsWithinDays: query.newResidentsWithinDays ?? null,
+      },
+    });
+
     return {
       property,
       generatedAt: now.toISOString(),

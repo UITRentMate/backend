@@ -28,6 +28,18 @@ const RESIDENT_USER_SELECT = {
   idCardIssuedPlace: true,
 } as const;
 
+export interface ViewAuditLogParams {
+  actorId: string;
+  propertyId: string;
+  rowCount: number;
+  missingCount: number;
+  filters: {
+    roomIds: string[] | null;
+    residentUserIds: string[] | null;
+    newResidentsWithinDays: number | null;
+  };
+}
+
 export interface ExportAuditLogParams {
   actorId: string;
   propertyId: string;
@@ -116,6 +128,22 @@ export const ResidenceReportRepository = {
       renewedFromId: contract.renewedFromId ?? null,
       activatedAt: contract.activatedAt,
       startDate: contract.startDate,
+    });
+  },
+
+  async recordViewAuditLog(params: ViewAuditLogParams): Promise<void> {
+    await recordAuditLog(prisma, {
+      actorId: params.actorId,
+      entityType: RESIDENCE_AUDIT_ENTITY_TYPE.PROPERTY,
+      entityId: params.propertyId,
+      action: RESIDENCE_AUDIT_ACTION.REPORT_VIEWED,
+      oldData: null,
+      newData: {
+        propertyId: params.propertyId,
+        rowCount: params.rowCount,
+        missingCount: params.missingCount,
+        filters: params.filters as unknown as Prisma.InputJsonValue,
+      },
     });
   },
 
