@@ -594,6 +594,8 @@ export async function updateDisputedLiquidation(
         status: LIQUIDATION_STATUS.PENDING_TENANT_CONFIRMATION,
         targetRoomStatus: input.targetRoomStatus,
         responseDeadline,
+        disputeReason: null,
+        disputeEvidenceUrl: null,
       },
     });
 
@@ -887,7 +889,12 @@ export async function unilateralContractLiquidation(
           where: { id: liquidation.invoiceId },
           select: { status: true },
         });
-        if (balance <= 0) {
+        if (balance < 0) {
+          await tx.invoice.update({
+            where: { id: liquidation.invoiceId },
+            data: { status: INVOICE_STATUS.ISSUED, issuedAt: now, paidAt: null },
+          });
+        } else if (balance === 0) {
           await tx.invoice.update({
             where: { id: liquidation.invoiceId },
             data: { status: INVOICE_STATUS.PAID, paidAt: now },
@@ -901,11 +908,13 @@ export async function unilateralContractLiquidation(
         liquidation = await tx.liquidation.update({
           where: { id: liquidation.id },
           data: {
-            status: LIQUIDATION_STATUS.UNILATERALLY_LIQUIDATED,
+            status: balance < 0
+              ? LIQUIDATION_STATUS.AWAITING_REFUND
+              : LIQUIDATION_STATUS.UNILATERALLY_LIQUIDATED,
             targetRoomStatus: input.targetRoomStatus,
             inspectionUrl: uploaded.assetRef,
             unilateralReason: input.unilateralReason,
-            finalizedAt: now,
+            finalizedAt: balance < 0 ? null : now,
           },
         });
       } else {
@@ -973,13 +982,13 @@ export async function unilateralContractLiquidation(
           data: {
             contractId: contract.id,
             invoiceType: INVOICE_TYPE.LIQUIDATION,
-            status: finalBalance <= 0 ? INVOICE_STATUS.PAID : INVOICE_STATUS.ISSUED,
+            status: finalBalance === 0 ? INVOICE_STATUS.PAID : INVOICE_STATUS.ISSUED,
             baseAmount: new Prisma.Decimal(baseAmount.toFixed(2)),
             oldDebt: new Prisma.Decimal(oldDebt.toFixed(2)),
             totalAmount: new Prisma.Decimal(Math.max(0, finalBalance).toFixed(2)),
             issuedAt: now,
             dueAt: finalBalance > 0 ? now : null,
-            paidAt: finalBalance <= 0 ? now : null,
+            paidAt: finalBalance === 0 ? now : null,
             items: {
               create: [
                 ...(proratedRent > 0 ? [{
@@ -1017,11 +1026,13 @@ export async function unilateralContractLiquidation(
             actualMoveout: moveoutDate,
             depositCredit: new Prisma.Decimal(depositCredit.toFixed(2)),
             finalBalance: new Prisma.Decimal(finalBalance.toFixed(2)),
-            status: LIQUIDATION_STATUS.UNILATERALLY_LIQUIDATED,
+            status: finalBalance < 0
+              ? LIQUIDATION_STATUS.AWAITING_REFUND
+              : LIQUIDATION_STATUS.UNILATERALLY_LIQUIDATED,
             targetRoomStatus: input.targetRoomStatus,
             inspectionUrl: uploaded.assetRef,
             unilateralReason: input.unilateralReason,
-            finalizedAt: now,
+            finalizedAt: finalBalance < 0 ? null : now,
           },
         });
       }
@@ -1057,17 +1068,35 @@ export async function unilateralContractLiquidation(
         },
       });
 
-      await createNotificationsBatch(tx, [{
-        recipientId: contract.tenantId,
-        title: 'Hợp đồng đã bị thanh lý đơn phương',
-        eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.CONTRACT_UNILATERALLY_LIQUIDATED,
-        payload: {
-          content: input.unilateralReason,
-          actionUrl: `/contracts/${contract.id}`,
-          relatedEntityType: 'LIQUIDATION',
-          relatedEntityId: liquidation.id,
+      const finalBalanceValue = liquidation.finalBalance.toNumber();
+      await createNotificationsBatch(tx, [
+        {
+          recipientId: contract.tenantId,
+          title: 'Hợp đồng đã bị thanh lý đơn phương',
+          eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.CONTRACT_UNILATERALLY_LIQUIDATED,
+          payload: {
+            content: finalBalanceValue < 0
+              ? `${input.unilateralReason}. Hợp đồng đã chấm dứt và đang chờ chủ trọ hoàn cọc ${Math.abs(finalBalanceValue).toLocaleString('vi-VN')}đ.`
+              : input.unilateralReason,
+            actionUrl: `/contracts/${contract.id}`,
+            relatedEntityType: 'LIQUIDATION',
+            relatedEntityId: liquidation.id,
+          },
         },
-      }]);
+        ...(finalBalanceValue < 0
+          ? [{
+              recipientId: landlordId,
+              title: 'Cần hoàn tiền cọc cho hợp đồng đã thanh lý đơn phương',
+              eventType: CONTRACT_LIFECYCLE_NOTIFICATION_EVENT_TYPE.CONTRACT_UNILATERALLY_LIQUIDATED,
+              payload: {
+                content: `Hợp đồng đã chấm dứt và giải phóng phòng. Vui lòng chuyển khoản hoàn cọc ${Math.abs(finalBalanceValue).toLocaleString('vi-VN')}đ và tải lên chứng từ hoàn tiền.`,
+                actionUrl: '/landlord/contracts',
+                relatedEntityType: 'LIQUIDATION',
+                relatedEntityId: liquidation.id,
+              },
+            }]
+          : []),
+      ]);
 
       return mapToLiquidation(liquidation);
     });
