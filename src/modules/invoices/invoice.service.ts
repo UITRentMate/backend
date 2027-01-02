@@ -14,7 +14,7 @@ import { CONTRACT_RENEWED_STATUS } from '../../common/constants/contract-lifecyc
 import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { computeInvoiceLateState } from '../../common/utils/billing.util';
-import { recordAuditLog } from '../../common/utils/audit-log.util';
+import { recordAuditLog, toAuditAssetSummary } from '../../common/utils/audit-log.util';
 import { createNotification, createNotificationsBatch } from '../../common/utils/notification.util';
 import { prisma } from '../../infrastructure/database/prisma';
 import {
@@ -640,18 +640,23 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
           );
         }
 
+        const oldPhotoSummary = existingReading
+          ? toAuditAssetSummary(existingReading.photoUrl)
+          : null;
+        const newPhotoSummary = toAuditAssetSummary(nextPhotoUrl);
         await deps.recordAuditLog(tx, {
           actorId: actor.id,
           entityType: AUDIT_ENTITY_TYPE.METER_READING,
           entityId: savedReading.id,
           action: AUDIT_ACTION.METER_READING_RECORDED,
-          ...(existingReading
+          ...(existingReading && oldPhotoSummary
             ? {
                 oldData: {
                   previousValue: existingReading.previousValue.toNumber(),
                   currentValue: existingReading.currentValue.toNumber(),
                   unitPrice: existingReading.unitPrice.toNumber(),
-                  photoUrl: existingReading.photoUrl,
+                  hasPhoto: oldPhotoSummary.present,
+                  photoRef: oldPhotoSummary.ref,
                   recordedById: existingReading.recordedById,
                 },
               }
@@ -666,7 +671,8 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
             usage: usageCalc.usage,
             unitPrice: usageCalc.unitPrice,
             amount: usageCalc.amount,
-            photoUrl: nextPhotoUrl,
+            hasPhoto: newPhotoSummary.present,
+            photoRef: newPhotoSummary.ref,
           },
         });
 

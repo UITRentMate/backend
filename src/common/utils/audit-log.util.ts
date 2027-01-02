@@ -1,5 +1,33 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { parseAuthenticatedAssetRef } from './cloudinary.util';
+
+export interface AuditAssetSummary {
+  present: boolean;
+  ref: string | null;
+}
+
+/**
+ * Chuyển đổi tham chiếu tài nguyên nhạy cảm sang dạng tóm tắt an toàn cho AuditLog.
+ * Chỉ chấp nhận chuỗi cloudinary-auth: hợp lệ không chứa query string; các trường hợp khác fail closed.
+ */
+export function toAuditAssetSummary(raw: string | null | undefined): AuditAssetSummary {
+  if (raw == null) {
+    return { present: false, ref: null };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { present: false, ref: null };
+  }
+  if (trimmed.startsWith('cloudinary-auth:') && !trimmed.includes('?')) {
+    const parsed = parseAuthenticatedAssetRef(trimmed);
+    if (parsed) {
+      return { present: true, ref: parsed.publicId };
+    }
+  }
+  return { present: true, ref: null };
+}
+
 export type PrismaDbClient = PrismaClient | Prisma.TransactionClient;
 
 export interface RecordAuditLogInput {
