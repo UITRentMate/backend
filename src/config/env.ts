@@ -93,3 +93,62 @@ export function getAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
     timeoutMs,
   };
 }
+
+export interface RetentionConfig {
+  policyVersion: string;
+  kycRejectedRetentionDays: number;
+  authArtifactRetentionDays: number;
+  aiMessageRetentionDays: number;
+  retentionIntervalMs: number;
+}
+
+const DEFAULT_POLICY_VERSION = '2026-12-v1';
+const DEFAULT_KYC_REJECTED_RETENTION_DAYS = 7;
+const DEFAULT_AUTH_ARTIFACT_RETENTION_DAYS = 7;
+const DEFAULT_AI_MESSAGE_RETENTION_DAYS = 90;
+const DEFAULT_RETENTION_INTERVAL_MS = 86_400_000;
+
+function parseBoundedInt(
+  raw: string | undefined,
+  min: number,
+  fallback: number,
+): number {
+  if (raw === undefined || raw.trim() === '') {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  const floored = Math.floor(parsed);
+  return floored >= min ? floored : fallback;
+}
+
+/**
+ * Đọc cấu hình lưu trữ và phiên bản chính sách dữ liệu cá nhân (NĐ 13/2023) từ biến môi trường.
+ */
+export function getRetentionConfig(env: NodeJS.ProcessEnv = process.env): RetentionConfig {
+  return {
+    policyVersion: env.POLICY_VERSION?.trim() || DEFAULT_POLICY_VERSION,
+    kycRejectedRetentionDays: parseBoundedInt(
+      env.KYC_REJECTED_RETENTION_DAYS,
+      0,
+      DEFAULT_KYC_REJECTED_RETENTION_DAYS,
+    ),
+    authArtifactRetentionDays: parseBoundedInt(
+      env.AUTH_ARTIFACT_RETENTION_DAYS,
+      1,
+      DEFAULT_AUTH_ARTIFACT_RETENTION_DAYS,
+    ),
+    aiMessageRetentionDays: parseBoundedInt(
+      env.AI_MESSAGE_RETENTION_DAYS,
+      1,
+      DEFAULT_AI_MESSAGE_RETENTION_DAYS,
+    ),
+    retentionIntervalMs: parseBoundedInt(
+      env.RETENTION_JOB_INTERVAL_MS,
+      1,
+      DEFAULT_RETENTION_INTERVAL_MS,
+    ),
+  };
+}
