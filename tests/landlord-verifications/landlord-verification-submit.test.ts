@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, test } from 'node:test';
 import { app } from '../../src/app';
-import { LANDLORD_APPLICATION_STATUS } from '../../src/common/constants/phase3-status';
+import {
+  LANDLORD_APPLICATION_STATUS,
+  NOTIFICATION_EVENT_TYPE,
+} from '../../src/common/constants/phase3-status';
 import { ApiError } from '../../src/common/errors/api-error';
 import { getCloudinaryClient } from '../../src/infrastructure/cloudinary/cloudinary.client';
 import { prisma } from '../../src/infrastructure/database/prisma';
@@ -109,6 +112,13 @@ describe('LandlordVerificationService — Unit Tests', () => {
         lockQueryCalled = true;
         return [{ id: TENANT_USER.id, role: 'TENANT', account_status: 'ACTIVE' }];
       },
+      user: {
+        findMany: async (args: any) => {
+          assert.deepEqual(args.where, { role: 'ADMIN', accountStatus: 'ACTIVE' });
+          assert.deepEqual(args.select, { id: true });
+          return [];
+        },
+      },
       landlordApplication: {
         findFirst: async () => null,
         create: async (args: any) => {
@@ -192,6 +202,120 @@ describe('LandlordVerificationService — Unit Tests', () => {
       assert.equal(parsed.searchParams.get('type'), 'authenticated');
     }
     assert.equal('reviewerId' in result, false);
+  });
+
+  test('1b. submitLandlordVerification notifies ACTIVE Admins inside tx with LANDLORD_VERIFICATION_SUBMITTED and rolls back on notification error', async () => {
+    const submittedAt = new Date('2026-11-27T10:00:00.000Z');
+    const uploadedPublicIds: string[] = [];
+    const deletedPublicIds: string[] = [];
+    let capturedBatchData: any[] | null = null;
+    let capturedAdminQuery: any;
+
+    stub(prisma.user, 'findUnique', async () => ({
+      id: TENANT_USER.id,
+      role: 'TENANT',
+      accountStatus: 'ACTIVE',
+    }));
+    stub(prisma.landlordApplication, 'findFirst', async () => null);
+    stub(mediaService, 'uploadStream', async (_buffer: Buffer, options: any) => {
+      uploadedPublicIds.push(options.publicId);
+      return {
+        secureUrl: `https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/${options.publicId}.webp`,
+        publicId: options.publicId,
+        format: 'webp',
+        deliveryType: 'authenticated',
+        assetRef: `cloudinary-auth:v1:webp:${options.publicId}`,
+      };
+    });
+    stub(mediaService, 'deleteResource', async (publicId: string) => {
+      deletedPublicIds.push(publicId);
+      return true;
+    });
+
+    const client = getCloudinaryClient();
+    stub(client.utils, 'private_download_url', (publicId: string) => {
+      return `https://api.cloudinary.com/v1_1/test-cloud/image/download?public_id=${publicId}`;
+    });
+
+    const txSuccess = {
+      $queryRaw: async () => [{ id: TENANT_USER.id, role: 'TENANT', account_status: 'ACTIVE' }],
+      user: {
+        findMany: async (args: any) => {
+          capturedAdminQuery = args;
+          return [{ id: 'admin-1' }, { id: 'admin-2' }];
+        },
+      },
+      landlordApplication: {
+        findFirst: async () => null,
+        create: async (args: any) => ({
+          id: 'app-notify-1',
+          userId: args.data.userId,
+          status: args.data.status,
+          cccdFrontUrl: args.data.cccdFrontUrl,
+          cccdBackUrl: args.data.cccdBackUrl,
+          ownershipProofUrl: args.data.ownershipProofUrl,
+          rejectionReason: null,
+          submittedAt,
+          reviewedAt: null,
+        }),
+      },
+      notification: {
+        createManyAndReturn: async (args: any) => {
+          capturedBatchData = args.data;
+          return args.data.map((row: any, idx: number) => ({
+            id: `notif-${idx + 1}`,
+            recipientId: row.recipientId,
+            title: row.title,
+            eventType: row.eventType,
+            payload: row.payload,
+            isRead: false,
+            createdAt: submittedAt,
+          }));
+        },
+      },
+    };
+    stub(prisma, '$transaction', async (callback: any) => callback(txSuccess));
+
+    await submitLandlordVerification(TENANT_USER.id, VALID_SERVICE_FILES);
+
+    assert.deepEqual(capturedAdminQuery, {
+      where: { role: 'ADMIN', accountStatus: 'ACTIVE' },
+      select: { id: true },
+    });
+    assert.ok(Array.isArray(capturedBatchData));
+    assert.equal(capturedBatchData!.length, 2);
+    assert.deepEqual(
+      capturedBatchData!.map((n) => n.recipientId),
+      ['admin-1', 'admin-2'],
+    );
+    for (const notif of capturedBatchData!) {
+      assert.equal(notif.eventType, NOTIFICATION_EVENT_TYPE.LANDLORD_VERIFICATION_SUBMITTED);
+      assert.equal(notif.title, 'Hồ sơ xác minh chủ trọ mới chờ duyệt');
+      assert.deepEqual(notif.payload, {
+        content: 'Có hồ sơ xác minh chủ trọ mới cần thẩm định.',
+        actionUrl: '/admin/landlord-kyc/app-notify-1',
+      });
+    }
+
+    // Notification failure inside tx must rollback uploaded assets and reject
+    uploadedPublicIds.length = 0;
+    deletedPublicIds.length = 0;
+    const txFail = {
+      ...txSuccess,
+      notification: {
+        createManyAndReturn: async () => {
+          throw new Error('Notification insert failed');
+        },
+      },
+    };
+    stub(prisma, '$transaction', async (callback: any) => callback(txFail));
+
+    await assert.rejects(
+      () => submitLandlordVerification(TENANT_USER.id, VALID_SERVICE_FILES),
+      { message: 'Notification insert failed' },
+    );
+    assert.equal(uploadedPublicIds.length, 3);
+    assert.deepEqual(deletedPublicIds, uploadedPublicIds);
   });
 
   test('6. Service eligibility checks: !user -> 401, LOCKED -> 403, LANDLORD -> 409, ADMIN -> 403 (0 Cloudinary uploads)', async () => {
@@ -494,6 +618,9 @@ describe('HTTP POST /api/v1/landlord-verifications & GET /api/v1/landlord-verifi
 
     const txClient = {
       $queryRaw: async () => [{ id: TENANT_USER.id, role: 'TENANT', account_status: 'ACTIVE' }],
+      user: {
+        findMany: async () => [],
+      },
       landlordApplication: {
         findFirst: async () => null,
         create: async (args: any) => ({

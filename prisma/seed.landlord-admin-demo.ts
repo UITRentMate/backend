@@ -1001,7 +1001,7 @@ async function seedRepairsComplaintsNotificationsAndAudits(dates: SeedDates): Pr
       id: DEMO_LL_ADMIN_IDS.notifications.admKycPending,
       recipientId: SEED_IDS.users.admin,
       title: 'Hồ sơ xác minh chủ trọ mới từ Lê Thị Mai',
-      eventType: NOTIFICATION_EVENT_TYPE.LANDLORD_VERIFICATION_APPROVED,
+      eventType: NOTIFICATION_EVENT_TYPE.LANDLORD_VERIFICATION_SUBMITTED,
       payload: {
         content: 'Có hồ sơ KYC đang chờ thẩm định giấy tờ sở hữu.',
         actionUrl: `/admin/landlord-kyc/${DEMO_LL_ADMIN_IDS.kycApps.extraPending}`,

@@ -126,6 +126,22 @@ export class LandlordVerificationRepository {
   }
 
   /**
+   * Lấy danh sách ID các Admin đang hoạt động (ACTIVE) trong transaction để gửi thông báo KYC mới.
+   */
+  public static async findActiveAdminIdsInTx(
+    tx: Prisma.TransactionClient,
+  ): Promise<string[]> {
+    const admins = await tx.user.findMany({
+      where: {
+        role: 'ADMIN',
+        accountStatus: 'ACTIVE',
+      },
+      select: { id: true },
+    });
+    return admins.map((admin) => admin.id);
+  }
+
+  /**
    * Lấy toàn bộ lịch sử hồ sơ xác minh Chủ trọ của người dùng hiện tại, mới nhất lên đầu.
    */
   public static async findApplicationsByUserId(

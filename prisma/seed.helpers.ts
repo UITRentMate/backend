@@ -226,7 +226,7 @@ export const SEED_IDS = {
     grpMsg1: seedId('41000000', 5),
   },
   notifications: {
-    n1AdminKyc: seedId('42000000', 1),
+    n1AdminComplaint: seedId('42000000', 1),
     n2LandlordDeposit: seedId('42000000', 2),
     n3LandlordProof: seedId('42000000', 3),
     n4Tenant1Repair: seedId('42000000', 4),
