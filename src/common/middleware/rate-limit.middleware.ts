@@ -34,21 +34,28 @@ export function normalizeIpKey(req: Request): string {
 }
 
 /**
- * Băm SHA-256 địa chỉ email đã chuẩn hóa để tránh lưu email thô trong khóa Map của rate limiter.
+ * Băm SHA-256 định danh (email hoặc username) đã chuẩn hóa để tránh lưu dữ liệu thô trong khóa Map của rate limiter.
  */
-export function normalizeEmailKey(body: unknown): string {
+export function normalizeIdentifierKey(body: unknown, field: 'email' | 'username' = 'email'): string {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return '';
   }
-  const email = (body as { email?: unknown }).email;
-  if (typeof email !== 'string') {
+  const value = (body as Record<string, unknown>)[field];
+  if (typeof value !== 'string') {
     return '';
   }
-  const normalized = email.trim().toLowerCase();
+  const normalized = value.trim().toLowerCase();
   if (!normalized) {
     return '';
   }
   return createHash('sha256').update(normalized).digest('hex');
+}
+
+/**
+ * Băm SHA-256 địa chỉ email đã chuẩn hóa để tránh lưu email thô trong khóa Map của rate limiter.
+ */
+export function normalizeEmailKey(body: unknown): string {
+  return normalizeIdentifierKey(body, 'email');
 }
 
 function sweepExpiredBuckets(state: RateLimitState, now: number): void {

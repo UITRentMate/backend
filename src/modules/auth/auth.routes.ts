@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from 'express';
 import { ApiError } from '../../common/errors/api-error';
 import {
   createRateLimitMiddleware,
-  normalizeEmailKey,
+  normalizeIdentifierKey,
   normalizeIpKey,
 } from '../../common/middleware/rate-limit.middleware';
 import { getAllowedCorsOrigins } from '../../config/env';
@@ -40,8 +40,11 @@ export const requireAllowedOrigin: RequestHandler = (req, _res, next) => {
   next();
 };
 
-function ipAndEmailKey(req: Parameters<typeof normalizeIpKey>[0]): string {
-  return `ip:${normalizeIpKey(req)}:email:${normalizeEmailKey(req.body)}`;
+function ipAndAccountKey(
+  req: Parameters<typeof normalizeIpKey>[0],
+  field: 'email' | 'username',
+): string {
+  return `ip:${normalizeIpKey(req)}:${field}:${normalizeIdentifierKey(req.body, field)}`;
 }
 
 /**
@@ -64,12 +67,12 @@ export function createAuthRoutes(deps: AuthRoutesDependencies = {}): Router {
     enabled,
     message: AUTH_RATE_LIMIT_MESSAGE,
   });
-  const loginEmailLimiter = createRateLimitMiddleware({
+  const loginUsernameLimiter = createRateLimitMiddleware({
     maxRequests: 10,
     windowMs: AUTH_RATE_LIMIT_WINDOW_MS,
     enabled,
     message: AUTH_RATE_LIMIT_MESSAGE,
-    keyGenerator: (req) => ipAndEmailKey(req),
+    keyGenerator: (req) => ipAndAccountKey(req, 'username'),
   });
   const refreshIpLimiter = createRateLimitMiddleware({
     maxRequests: 60,
@@ -94,7 +97,7 @@ export function createAuthRoutes(deps: AuthRoutesDependencies = {}): Router {
     windowMs: AUTH_RATE_LIMIT_WINDOW_MS,
     enabled,
     message: AUTH_RATE_LIMIT_MESSAGE,
-    keyGenerator: (req) => ipAndEmailKey(req),
+    keyGenerator: (req) => ipAndAccountKey(req, 'email'),
   });
   const resetPasswordIpLimiter = createRateLimitMiddleware({
     maxRequests: 10,
@@ -104,7 +107,7 @@ export function createAuthRoutes(deps: AuthRoutesDependencies = {}): Router {
   });
 
   router.post('/register', registerIpLimiter, registerController);
-  router.post('/login', loginIpLimiter, loginEmailLimiter, loginController);
+  router.post('/login', loginIpLimiter, loginUsernameLimiter, loginController);
   router.post('/refresh', requireAllowedOrigin, refreshIpLimiter, refreshController);
   router.post('/logout', requireAllowedOrigin, logoutIpLimiter, logoutController);
   router.post(

@@ -8,6 +8,7 @@ import express, { type Request, type Response } from 'express';
 import { errorHandler } from '../../src/common/middleware/error-handler';
 import {
   normalizeEmailKey,
+  normalizeIdentifierKey,
   resetAllRateLimitersForTest,
 } from '../../src/common/middleware/rate-limit.middleware';
 import { prisma } from '../../src/infrastructure/database/prisma';
@@ -107,36 +108,35 @@ async function postJson(
 }
 
 describe('auth rate limiting & Origin CSRF guard', () => {
-  test('/login allows 10 requests per (IP, emailA), 11th returns 429 + Retry-After, and emailB still passes until IP cap 30', async () => {
+  test('/login allows 10 requests per (IP, username), 11th returns 429 + Retry-After, and distinct user-b still passes until IP cap 30', async () => {
     const app = createTestApp();
 
     await withServer(app, async (baseUrl) => {
       const headers = { 'x-forwarded-for': '203.0.113.10' };
 
-      // 10 requests for emailA should not be rate limited (fail validation with 400 before DB)
+      // 10 requests for user-a should not be rate limited (fail validation with 400 before DB)
       for (let i = 1; i <= 10; i++) {
-        const res = await postJson(baseUrl, '/api/v1/auth/login', { email: 'emailA@example.com' }, headers);
-        assert.notEqual(res.status, 429, `emailA request #${i} should not be 429`);
+        const res = await postJson(baseUrl, '/api/v1/auth/login', { username: 'user-a@example.com' }, headers);
+        assert.notEqual(res.status, 429, `user-a request #${i} should not be 429`);
       }
 
-      // 11th request for emailA hits per-(IP, email) limit
-      const blockedEmailA = await postJson(
+      // 11th request for user-a hits per-(IP, username) limit
+      const blockedUserA = await postJson(
         baseUrl,
         '/api/v1/auth/login',
-        { email: '  EMAILA@Example.com  ' },
+        { username: '  USER-A@Example.com  ' },
         headers,
       );
-      assert.equal(blockedEmailA.status, 429);
-      assert.equal(blockedEmailA.body?.code, 'RATE_LIMITED');
-      assert.ok(Number(blockedEmailA.headers.get('retry-after')) >= 1, 'Expected Retry-After header');
+      assert.equal(blockedUserA.status, 429);
+      assert.equal(blockedUserA.body?.code, 'RATE_LIMITED');
+      assert.ok(Number(blockedUserA.headers.get('retry-after')) >= 1, 'Expected Retry-After header');
 
-      // emailB uses 10 requests (total IP = 21? Wait: 11th for emailA hit email bucket after IP bucket incremented to 11!)
-      // Use distinct emails so we don't hit the per-email limit of 10 before the IP limit of 30
+      // user-b on the same IP is unaffected by user-a's per-username limit (IP counter is now at 11)
       let totalIpRequests = 11;
       for (let i = 1; i <= 10; i++) {
         totalIpRequests += 1;
-        const res = await postJson(baseUrl, '/api/v1/auth/login', { email: 'emailB@example.com' }, headers);
-        assert.notEqual(res.status, 429, `emailB request #${i} (IP #${totalIpRequests}) should not be 429`);
+        const res = await postJson(baseUrl, '/api/v1/auth/login', { username: 'user-b@example.com' }, headers);
+        assert.notEqual(res.status, 429, `user-b request #${i} (IP #${totalIpRequests}) should not be 429`);
       }
 
       for (let i = 1; totalIpRequests < 30; i++) {
@@ -144,14 +144,14 @@ describe('auth rate limiting & Origin CSRF guard', () => {
         const res = await postJson(
           baseUrl,
           '/api/v1/auth/login',
-          { email: `other${i}@example.com` },
+          { username: `other${i}@example.com` },
           headers,
         );
         assert.notEqual(res.status, 429, `other${i} (IP #${totalIpRequests}) should not be 429`);
       }
 
-      // 31st request from same IP hits IP limit even with a brand-new email
-      const blockedIp = await postJson(baseUrl, '/api/v1/auth/login', { email: 'fresh@example.com' }, headers);
+      // 31st request from same IP hits IP limit even with a brand-new username
+      const blockedIp = await postJson(baseUrl, '/api/v1/auth/login', { username: 'fresh@example.com' }, headers);
       assert.equal(blockedIp.status, 429);
       assert.equal(blockedIp.body?.code, 'RATE_LIMITED');
       assert.ok(Number(blockedIp.headers.get('retry-after')) >= 1, 'Expected Retry-After header');
@@ -319,5 +319,17 @@ describe('auth rate limiting & Origin CSRF guard', () => {
     assert.equal(normalizeEmailKey({}), '');
     assert.equal(normalizeEmailKey(null), '');
     assert.equal(normalizeEmailKey('not-an-object'), '');
+  });
+
+  test('normalizeIdentifierKey hashes username identically to normalizeEmailKey for email', () => {
+    const usernameDigest = normalizeIdentifierKey({ username: ' User@Ex.com ' }, 'username');
+    const emailDigest = normalizeEmailKey({ email: 'user@ex.com' });
+    const expected = createHash('sha256').update('user@ex.com').digest('hex');
+
+    assert.equal(usernameDigest, expected);
+    assert.equal(usernameDigest, emailDigest);
+    assert.equal(usernameDigest.length, 64);
+    assert.equal(normalizeIdentifierKey({ username: '   ' }, 'username'), '');
+    assert.equal(normalizeIdentifierKey({ email: 'user@ex.com' }, 'username'), '');
   });
 });
