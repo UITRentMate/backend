@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PHASE3_TIME_LIMITS_MS } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog } from '../../common/utils/audit-log.util';
-import { getFrontendResetPasswordUrl } from '../../config/env';
+import { getFrontendResetPasswordUrl, getRetentionConfig } from '../../config/env';
 import { prisma } from '../../infrastructure/database/prisma';
 import { defaultEmailSender, type EmailSender } from '../../infrastructure/mail/email.service';
 import { disconnectUserSockets } from '../../infrastructure/socket/socket.server';
@@ -58,15 +58,15 @@ export async function withSerializableRetry<T>(work: (tx: Prisma.TransactionClie
 export async function register(input: ReturnType<typeof parseRegister>) {
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
   try {
-    const user = await prisma.user.create({
-      data: {
-        fullName: input.fullName,
-        email: input.email,
-        phone: input.phone,
-        passwordHash,
-        role: 'TENANT',
-        accountStatus: 'ACTIVE',
-      },
+    const user = await AuthRepository.createUser({
+      fullName: input.fullName,
+      email: input.email,
+      phone: input.phone,
+      passwordHash,
+      role: 'TENANT',
+      accountStatus: 'ACTIVE',
+      termsAcceptedAt: new Date(),
+      privacyConsentVersion: getRetentionConfig().policyVersion,
     });
     return { userId: user.id, fullName: user.fullName, role: user.role, status: user.accountStatus };
   } catch (error) {

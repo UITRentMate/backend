@@ -213,6 +213,7 @@ describe('Admin Landlord Verification Validation & Service — Unit Tests', () =
       rejectionReason: null,
       submittedAt: samplePendingRecord.submittedAt.toISOString(),
       reviewedAt: null,
+      documentsDeletedAt: null,
       applicant: {
         id: TENANT_USER.id,
         fullName: TENANT_USER.fullName,

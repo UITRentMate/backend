@@ -10,6 +10,7 @@ export interface LandlordVerificationRecord {
   rejectionReason: string | null;
   submittedAt: Date;
   reviewedAt: Date | null;
+  documentsDeletedAt?: Date | null;
 }
 
 export interface LandlordVerificationDTO {
@@ -22,6 +23,7 @@ export interface LandlordVerificationDTO {
   rejectionReason: string | null;
   submittedAt: string;
   reviewedAt: string | null;
+  documentsDeletedAt: string | null;
 }
 
 export interface LandlordVerificationHistoryDTO {
@@ -51,6 +53,8 @@ export interface CreateLandlordApplicationData {
   cccdFrontUrl: string;
   cccdBackUrl: string;
   ownershipProofUrl: string;
+  kycConsentAt?: Date | null;
+  kycConsentVersion?: string | null;
 }
 
 export interface AdminLandlordVerificationListQuery {

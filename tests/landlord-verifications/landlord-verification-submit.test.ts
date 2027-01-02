@@ -581,6 +581,7 @@ describe('LandlordVerificationService — Unit Tests', () => {
           rejectionReason: null,
           submittedAt: newerDate.toISOString(),
           reviewedAt: null,
+          documentsDeletedAt: null,
         },
         {
           id: 'app-old',
@@ -592,6 +593,7 @@ describe('LandlordVerificationService — Unit Tests', () => {
           rejectionReason: 'Ảnh CCCD bị mờ',
           submittedAt: olderDate.toISOString(),
           reviewedAt: reviewedAt.toISOString(),
+          documentsDeletedAt: null,
         },
       ],
     });
