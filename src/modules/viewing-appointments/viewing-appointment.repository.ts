@@ -18,6 +18,7 @@ export class ViewingAppointmentRepository {
    * 3. Room.isArchived = false
    * 4. Property.status = 'ACTIVE'
    * 5. Property.landlord.accountStatus = 'ACTIVE'
+   * 6. Room.adminLocked = false
    */
   public static async validateRoomPublicEligibility(
     roomId: string,

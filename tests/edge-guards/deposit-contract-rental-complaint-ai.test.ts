@@ -569,10 +569,40 @@ describe('M10 — Complaint room & user eligibility and duplicate guards', () =>
     assert.deepEqual(capturedRoomFindFirst[0].status, { in: [...OPEN_COMPLAINT_STATUSES] });
     assert.deepEqual(capturedUserFindFirst[0].status, { in: [...OPEN_COMPLAINT_STATUSES] });
 
+    const roomRelWheres: Record<string, any> = {};
+    mockDb.contract.findFirst = async (args: any) => {
+      roomRelWheres.contract = args.where;
+      return null;
+    };
+    mockDb.viewingAppointment.findFirst = async (args: any) => {
+      roomRelWheres.viewingAppointment = args.where;
+      return null;
+    };
+    mockDb.rentalRequest.findFirst = async (args: any) => {
+      roomRelWheres.rentalRequest = args.where;
+      return null;
+    };
+
     assert.equal(
       await ComplaintRepository.hasReporterRoomRelationship(mockDb as any, TENANT_ID, ROOM_ID),
       false,
     );
+    assert.deepEqual(roomRelWheres.contract, {
+      roomId: ROOM_ID,
+      OR: [
+        { tenantId: TENANT_ID },
+        { contractResidents: { some: { userId: TENANT_ID } } },
+      ],
+    });
+    assert.deepEqual(roomRelWheres.viewingAppointment, {
+      roomId: ROOM_ID,
+      tenantId: TENANT_ID,
+    });
+    assert.deepEqual(roomRelWheres.rentalRequest, {
+      roomId: ROOM_ID,
+      tenantId: TENANT_ID,
+    });
+
     mockDb.viewingAppointment.findFirst = async () => ({ id: 'va-1' }) as any;
     assert.equal(
       await ComplaintRepository.hasReporterRoomRelationship(mockDb as any, TENANT_ID, ROOM_ID),
@@ -592,11 +622,7 @@ describe('M10 — Complaint room & user eligibility and duplicate guards', () =>
     );
 
     // hasPriorUserInteraction across all 6 interaction tables
-    mockDb.contract.findFirst = async () => null;
-    assert.equal(
-      await ComplaintRepository.hasPriorUserInteraction(mockDb as any, TENANT_ID, LANDLORD_ID),
-      false,
-    );
+    const interactionWheres: Record<string, any> = {};
     const tables = [
       'contract',
       'viewingAppointment',
@@ -605,6 +631,80 @@ describe('M10 — Complaint room & user eligibility and duplicate guards', () =>
       'roommateConnection',
       'roommateGroupMember',
     ] as const;
+    for (const table of tables) {
+      mockDb[table].findFirst = async (args: any) => {
+        interactionWheres[table] = args.where;
+        return null;
+      };
+    }
+
+    assert.equal(
+      await ComplaintRepository.hasPriorUserInteraction(mockDb as any, TENANT_ID, LANDLORD_ID),
+      false,
+    );
+    assert.deepEqual(interactionWheres.contract, {
+      OR: [
+        {
+          AND: [
+            { OR: [{ tenantId: TENANT_ID }, { contractResidents: { some: { userId: TENANT_ID } } }] },
+            {
+              OR: [
+                { tenantId: LANDLORD_ID },
+                { contractResidents: { some: { userId: LANDLORD_ID } } },
+                { room: { property: { landlordId: LANDLORD_ID } } },
+              ],
+            },
+          ],
+        },
+        {
+          AND: [
+            { OR: [{ tenantId: LANDLORD_ID }, { contractResidents: { some: { userId: LANDLORD_ID } } }] },
+            {
+              OR: [
+                { tenantId: TENANT_ID },
+                { contractResidents: { some: { userId: TENANT_ID } } },
+                { room: { property: { landlordId: TENANT_ID } } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    assert.deepEqual(interactionWheres.viewingAppointment, {
+      OR: [
+        { tenantId: TENANT_ID, room: { property: { landlordId: LANDLORD_ID } } },
+        { tenantId: LANDLORD_ID, room: { property: { landlordId: TENANT_ID } } },
+      ],
+    });
+    assert.deepEqual(interactionWheres.rentalRequest, {
+      OR: [
+        { tenantId: TENANT_ID, room: { property: { landlordId: LANDLORD_ID } } },
+        { tenantId: LANDLORD_ID, room: { property: { landlordId: TENANT_ID } } },
+      ],
+    });
+    assert.deepEqual(interactionWheres.conversation, {
+      AND: [
+        { participants: { some: { userId: TENANT_ID } } },
+        { participants: { some: { userId: LANDLORD_ID } } },
+      ],
+    });
+    assert.deepEqual(interactionWheres.roommateConnection, {
+      OR: [
+        { senderProfile: { userId: TENANT_ID }, receiverProfile: { userId: LANDLORD_ID } },
+        { senderProfile: { userId: LANDLORD_ID }, receiverProfile: { userId: TENANT_ID } },
+      ],
+    });
+    assert.deepEqual(interactionWheres.roommateGroupMember, {
+      profile: { userId: TENANT_ID },
+      group: {
+        members: {
+          some: {
+            profile: { userId: LANDLORD_ID },
+          },
+        },
+      },
+    });
+
     for (const table of tables) {
       mockDb[table].findFirst = async () => ({ id: `${table}-1` }) as any;
       assert.equal(

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
+import {
+  CONTRACT_STATUS,
+  LIVE_CONTRACT_STATUSES,
+} from '../../src/common/constants/phase3-status';
 import { ApiError } from '../../src/common/errors/api-error';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { RoomManagementRepository } from '../../src/modules/rooms/room-management.repository';
@@ -98,7 +102,10 @@ describe('RoomManagementRepository Unit Tests', () => {
   describe('checkActiveContractsOrRequests', () => {
     test('trả về true nếu có hợp đồng hiệu lực (LIVE_CONTRACT_STATUSES hoặc EXPIRED + pendingMoveout: true)', async () => {
       stub(prisma.contract, 'count', async ({ where }: any) => {
-        assert.ok(Array.isArray(where.OR));
+        assert.deepEqual(where.OR, [
+          { status: { in: [...LIVE_CONTRACT_STATUSES] } },
+          { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+        ]);
         assert.equal(where.status, undefined);
         return 1;
       });
@@ -466,6 +473,7 @@ describe('RoomManagementRepository Unit Tests', () => {
         rentalRequest: { count: async () => 0 },
         room: {
           updateMany: async () => ({ count: 0 }),
+          findUnique: async () => ({ isArchived: false, adminLocked: false }),
         },
       };
       stub(prisma, '$transaction', async (fn: any) => fn(mockTx));
@@ -519,6 +527,7 @@ describe('RoomManagementRepository Unit Tests', () => {
       const mockTx: any = {
         room: {
           updateMany: async () => ({ count: 0 }),
+          findUnique: async () => ({ isArchived: false, adminLocked: false }),
         },
       };
       stub(prisma, '$transaction', async (fn: any) => fn(mockTx));

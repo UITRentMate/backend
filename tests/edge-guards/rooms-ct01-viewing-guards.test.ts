@@ -229,6 +229,84 @@ describe('BE-179 Task 1 Edge Guards — H3 Rooms Operational Status', () => {
     });
   });
 
+  test('transitionToMaintenanceTransaction maps count === 0 to ROOM_ARCHIVED, ROOM_ADMIN_LOCKED, or INVALID_STATUS_TRANSITION', async () => {
+    const cases: Array<{
+      name: string;
+      room: { isArchived: boolean; adminLocked: boolean } | null;
+      expectedCode: string;
+    }> = [
+      { name: 'archived room', room: { isArchived: true, adminLocked: false }, expectedCode: 'ROOM_ARCHIVED' },
+      { name: 'adminLocked room', room: { isArchived: false, adminLocked: true }, expectedCode: 'ROOM_ADMIN_LOCKED' },
+      { name: 'status changed', room: { isArchived: false, adminLocked: false }, expectedCode: 'INVALID_STATUS_TRANSITION' },
+      { name: 'room missing', room: null, expectedCode: 'INVALID_STATUS_TRANSITION' },
+    ];
+
+    for (const tc of cases) {
+      let findUniqueArgs: any;
+      const mockTx = {
+        contract: { count: async () => 0 },
+        rentalRequest: { count: async () => 0 },
+        room: {
+          updateMany: async () => ({ count: 0 }),
+          findUnique: async (args: any) => {
+            findUniqueArgs = args;
+            return tc.room;
+          },
+        },
+      };
+      stub(prisma, '$transaction', async (fn: any) => fn(mockTx));
+
+      await assert.rejects(
+        () => RoomManagementRepository.transitionToMaintenanceTransaction(ROOM_ID),
+        (err: unknown) =>
+          err instanceof ApiError && err.statusCode === 409 && err.code === tc.expectedCode,
+        `Expected ${tc.name} to throw ${tc.expectedCode}`,
+      );
+      assert.deepEqual(findUniqueArgs, {
+        where: { id: ROOM_ID },
+        select: { isArchived: true, adminLocked: true },
+      });
+    }
+  });
+
+  test('transitionToVacantTransaction maps count === 0 to ROOM_ARCHIVED, ROOM_ADMIN_LOCKED, or INVALID_STATUS_TRANSITION', async () => {
+    const cases: Array<{
+      name: string;
+      room: { isArchived: boolean; adminLocked: boolean } | null;
+      expectedCode: string;
+    }> = [
+      { name: 'archived room', room: { isArchived: true, adminLocked: false }, expectedCode: 'ROOM_ARCHIVED' },
+      { name: 'adminLocked room', room: { isArchived: false, adminLocked: true }, expectedCode: 'ROOM_ADMIN_LOCKED' },
+      { name: 'status changed', room: { isArchived: false, adminLocked: false }, expectedCode: 'INVALID_STATUS_TRANSITION' },
+      { name: 'room missing', room: null, expectedCode: 'INVALID_STATUS_TRANSITION' },
+    ];
+
+    for (const tc of cases) {
+      let findUniqueArgs: any;
+      const mockTx = {
+        room: {
+          updateMany: async () => ({ count: 0 }),
+          findUnique: async (args: any) => {
+            findUniqueArgs = args;
+            return tc.room;
+          },
+        },
+      };
+      stub(prisma, '$transaction', async (fn: any) => fn(mockTx));
+
+      await assert.rejects(
+        () => RoomManagementRepository.transitionToVacantTransaction(ROOM_ID),
+        (err: unknown) =>
+          err instanceof ApiError && err.statusCode === 409 && err.code === tc.expectedCode,
+        `Expected ${tc.name} to throw ${tc.expectedCode}`,
+      );
+      assert.deepEqual(findUniqueArgs, {
+        where: { id: ROOM_ID },
+        select: { isArchived: true, adminLocked: true },
+      });
+    }
+  });
+
   test('updateOperationalStatus rejects isArchived room with 409 ROOM_ARCHIVED (including same-status request)', async () => {
     stub(RoomManagementRepository, 'findLandlordRoomById', async () =>
       makeRoom({ isArchived: true, occupancyStatus: 'VACANT' }),
@@ -700,6 +778,32 @@ describe('BE-179 Task 1 Edge Guards — H8 Viewing Appointments Eligibility', ()
           err.code === 'ROOM_UNAVAILABLE_FOR_VIEWING',
       );
     }
+  });
+
+  test('confirmAppointment skips landlord accountStatus check for external appointment (tenantId: null)', async () => {
+    const startAt = new Date(futureIso(48));
+    stub(prisma, '$transaction', async (fn: any) => fn({}));
+    stub(ViewingAppointmentRepository, 'findAppointmentById', async () =>
+      makeAppointment({
+        tenantId: null,
+        source: 'EXTERNAL',
+        status: 'PENDING',
+        timeOptions: [{ id: SLOT_ID, startAt, isSelected: false }],
+        room: { property: { landlord: { accountStatus: 'LOCKED' } } },
+      }),
+    );
+    stub(ViewingAppointmentRepository, 'findConflictingConfirmedAppointment', async () => null);
+    stub(ViewingAppointmentRepository, 'confirmAppointmentSelection', async () => ({
+      id: APPT_ID,
+      status: 'CONFIRMED',
+      selectedSlot: { id: SLOT_ID, startAt },
+    }));
+
+    const confirmed = await ViewingAppointmentService.confirmAppointment(LANDLORD_ID, APPT_ID, {
+      selectedSlotId: SLOT_ID,
+    });
+    assert.equal(confirmed.status, 'CONFIRMED');
+    assert.equal(confirmed.selectedSlot.id, SLOT_ID);
   });
 
   test('rescheduleAppointment rejects with 409 ROOM_UNAVAILABLE_FOR_VIEWING when room becomes unavailable or internal landlord locked, but skips landlord account check for external appointment', async () => {

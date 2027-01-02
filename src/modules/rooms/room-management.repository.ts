@@ -562,6 +562,24 @@ export class RoomManagementRepository {
       });
 
       if (updateResult.count === 0) {
+        const current = await tx.room.findUnique({
+          where: { id: roomId },
+          select: { isArchived: true, adminLocked: true },
+        });
+        if (current?.isArchived === true) {
+          throw new ApiError(
+            409,
+            'ROOM_ARCHIVED',
+            'Không thể thay đổi trạng thái phòng đã lưu trữ',
+          );
+        }
+        if (current?.adminLocked === true) {
+          throw new ApiError(
+            409,
+            'ROOM_ADMIN_LOCKED',
+            'Không thể thay đổi trạng thái phòng đang bị quản trị viên khóa',
+          );
+        }
         throw new ApiError(
           409,
           'INVALID_STATUS_TRANSITION',
@@ -596,6 +614,24 @@ export class RoomManagementRepository {
       });
 
       if (updateResult.count === 0) {
+        const current = await tx.room.findUnique({
+          where: { id: roomId },
+          select: { isArchived: true, adminLocked: true },
+        });
+        if (current?.isArchived === true) {
+          throw new ApiError(
+            409,
+            'ROOM_ARCHIVED',
+            'Không thể thay đổi trạng thái phòng đã lưu trữ',
+          );
+        }
+        if (current?.adminLocked === true) {
+          throw new ApiError(
+            409,
+            'ROOM_ADMIN_LOCKED',
+            'Không thể thay đổi trạng thái phòng đang bị quản trị viên khóa',
+          );
+        }
         throw new ApiError(
           409,
           'INVALID_STATUS_TRANSITION',

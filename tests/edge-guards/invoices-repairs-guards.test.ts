@@ -24,6 +24,7 @@ import {
   findDescendantContractIds,
   findInvoiceForLifecycle,
   findNextMeterReading,
+  findRoomForMeterReadingAccess,
   releaseRepairTicketsByIds,
   type InvoiceDbClient,
 } from '../../src/modules/invoices/invoice.repository';
@@ -871,6 +872,57 @@ describe('Low #3: selective billedInvoiceId release in updateDraftInvoice', () =
     assert.equal(fullReleaseInvoiceId, INVOICE_ID);
     assert.equal(findBilledCalled, false);
     assert.equal(releaseByIdsCalled, false);
+  });
+});
+
+describe('findRoomForMeterReadingAccess status filter parity', () => {
+  test('tenant access filter allows ACTIVE, LIQUIDATING, and EXPIRED+pendingMoveout:true without OR collision', async () => {
+    let capturedArgs: any;
+    const fakeClient = {
+      room: {
+        findFirst: async (args: any) => {
+          capturedArgs = args;
+          return { id: ROOM_ID, contracts: [{ id: CONTRACT_ID }] };
+        },
+      },
+    } as unknown as InvoiceDbClient;
+
+    const result = await findRoomForMeterReadingAccess(
+      ROOM_ID,
+      { id: TENANT_ID, role: 'TENANT' },
+      fakeClient,
+    );
+
+    const expectedContractFilter = {
+      AND: [
+        {
+          OR: [
+            { status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] } },
+            { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+          ],
+        },
+        {
+          OR: [
+            { tenantId: TENANT_ID },
+            { contractResidents: { some: { userId: TENANT_ID, leftAt: null } } },
+          ],
+        },
+      ],
+    };
+
+    assert.deepEqual(result, { id: ROOM_ID, activeContractId: CONTRACT_ID });
+    assert.deepEqual(capturedArgs.where, {
+      id: ROOM_ID,
+      contracts: { some: expectedContractFilter },
+    });
+    assert.deepEqual(capturedArgs.select, {
+      id: true,
+      contracts: {
+        where: expectedContractFilter,
+        select: { id: true },
+        take: 1,
+      },
+    });
   });
 });
 

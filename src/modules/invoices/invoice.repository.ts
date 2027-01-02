@@ -140,29 +140,34 @@ export async function findRoomForMeterReadingAccess(
     return room ? { id: room.id, activeContractId: null } : null;
   }
 
+  const contractFilter: Prisma.ContractWhereInput = {
+    AND: [
+      {
+        OR: [
+          { status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] } },
+          { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+        ],
+      },
+      {
+        OR: [
+          { tenantId: actor.id },
+          { contractResidents: { some: { userId: actor.id, leftAt: null } } },
+        ],
+      },
+    ],
+  };
+
   const room = await client.room.findFirst({
     where: {
       id: roomId,
       contracts: {
-        some: {
-          status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] },
-          OR: [
-            { tenantId: actor.id },
-            { contractResidents: { some: { userId: actor.id, leftAt: null } } },
-          ],
-        },
+        some: contractFilter,
       },
     },
     select: {
       id: true,
       contracts: {
-        where: {
-          status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] },
-          OR: [
-            { tenantId: actor.id },
-            { contractResidents: { some: { userId: actor.id, leftAt: null } } },
-          ],
-        },
+        where: contractFilter,
         select: { id: true },
         take: 1,
       },

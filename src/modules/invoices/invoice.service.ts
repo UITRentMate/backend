@@ -1232,7 +1232,7 @@ export function createInvoiceService(deps: InvoiceServiceDeps = defaultDeps) {
         } else {
           const remainingCounts = new Map<string, number>();
           for (const item of remainingRepairItems) {
-            const key = `${item.description.trim()}::${Math.round(item.quantity * item.unitPrice)}`;
+            const key = `${item.description.trim()}::${Math.round(roundTo3Decimals(item.quantity) * item.unitPrice)}`;
             remainingCounts.set(key, (remainingCounts.get(key) ?? 0) + 1);
           }
 
