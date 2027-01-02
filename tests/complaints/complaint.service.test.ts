@@ -550,8 +550,13 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
     stubDefaultRepoTx();
     stubMethod(ComplaintRepository, 'findRoomTargetById', async () => ({
       id: ROOM_ID,
-      property: { id: PROP_ID, landlordId: LANDLORD_ID },
+      isArchived: false,
+      adminLocked: false,
+      visibilityStatus: 'VISIBLE',
+      property: { id: PROP_ID, landlordId: LANDLORD_ID, status: 'ACTIVE' },
     }));
+    stubMethod(ComplaintRepository, 'hasPriorUserInteraction', async () => true);
+    stubMethod(ComplaintRepository, 'findOpenComplaintByUserReason', async () => null);
 
     // Landlord complaining own room -> 422 CANNOT_COMPLAINT_SELF
     await assertApiErrorAsync(
@@ -635,6 +640,8 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
       role: 'LANDLORD',
       accountStatus: 'ACTIVE',
     }));
+    stubMethod(ComplaintRepository, 'hasPriorUserInteraction', async () => true);
+    stubMethod(ComplaintRepository, 'findOpenComplaintByUserReason', async () => null);
     // Include duplicate admin id and actor id to verify deduplication & self-exclusion
     stubMethod(ComplaintRepository, 'findActiveAdminIds', async () => [
       ADMIN_ID,
@@ -727,6 +734,8 @@ describe('ComplaintService — Architecture & Part 1 (Create / List / Detail)', 
         accountStatus: 'ACTIVE',
       };
     });
+    stubMethod(ComplaintRepository, 'hasPriorUserInteraction', async () => true);
+    stubMethod(ComplaintRepository, 'findOpenComplaintByUserReason', async () => null);
 
     await ComplaintService.createComplaint(
       {

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { CONTRACT_STATUS, LIVE_CONTRACT_STATUSES } from '../../common/constants/phase3-status';
 import { ApiError } from '../../common/errors/api-error';
 import { prisma } from '../../infrastructure/database/prisma';
 import type {
@@ -115,7 +116,8 @@ export class RoomManagementRepository {
   }
 
   /**
-   * Kiểm tra xem phòng có hợp đồng hiệu lực (ACTIVE, PENDING) hoặc yêu cầu thuê đang xử lý (PENDING, ACCEPTED) không.
+   * Kiểm tra xem phòng có hợp đồng hiệu lực (LIVE_CONTRACT_STATUSES hoặc EXPIRED còn chờ trả phòng)
+   * hoặc yêu cầu thuê đang chờ xử lý (PENDING) không.
    * Dùng để chặn cứng khi chuyển phòng sang trạng thái MAINTENANCE (bảo trì).
    */
   public static async checkActiveContractsOrRequests(roomId: string): Promise<boolean> {
@@ -123,18 +125,57 @@ export class RoomManagementRepository {
       prisma.contract.count({
         where: {
           roomId,
-          status: { notIn: ['TERMINATED', 'CANCELLED', 'EXPIRED', 'LIQUIDATED'] },
+          OR: [
+            { status: { in: [...LIVE_CONTRACT_STATUSES] } },
+            { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+          ],
         },
       }),
       prisma.rentalRequest.count({
         where: {
           roomId,
-          status: { in: ['PENDING', 'ACCEPTED'] },
+          status: 'PENDING',
         },
       }),
     ]);
 
     return activeContractsCount > 0 || pendingRequestsCount > 0;
+  }
+
+  /**
+   * Đếm số người đang cư trú thực tế duy nhất trong phòng (tenantId + active co-residents chưa rời đi)
+   * trên các hợp đồng ACTIVE, LIQUIDATING hoặc EXPIRED có pendingMoveout = true.
+   */
+  public static async countCurrentRoomOccupants(
+    roomId: string,
+    client: Prisma.TransactionClient | typeof prisma = prisma,
+  ): Promise<number> {
+    const contracts = await client.contract.findMany({
+      where: {
+        roomId,
+        OR: [
+          { status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] } },
+          { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+        ],
+      },
+      select: {
+        tenantId: true,
+        contractResidents: {
+          where: { leftAt: null },
+          select: { userId: true },
+        },
+      },
+    });
+
+    const uniqueOccupantIds = new Set<string>();
+    for (const contract of contracts) {
+      uniqueOccupantIds.add(contract.tenantId);
+      for (const resident of contract.contractResidents) {
+        uniqueOccupantIds.add(resident.userId);
+      }
+    }
+
+    return uniqueOccupantIds.size;
   }
 
   /**
@@ -260,12 +301,20 @@ export class RoomManagementRepository {
   public static async updateRoomTransaction(roomId: string, data: UpdateRoomInput) {
     try {
       return await withSerializableRetry(async (tx: Prisma.TransactionClient) => {
-        // 1. Kiểm tra trùng lặp mã phòng trong transaction nếu có cập nhật roomCode
+        // 1. Kiểm tra lại trạng thái lưu trữ, trùng mã phòng và sức chứa tối đa trong transaction Serializable
         const currentRoom = await tx.room.findUnique({
           where: { id: roomId },
-          select: { propertyId: true },
+          select: { propertyId: true, isArchived: true },
         });
         if (currentRoom) {
+          if (currentRoom.isArchived === true) {
+            throw new ApiError(
+              409,
+              'ROOM_ARCHIVED',
+              'Không thể cập nhật thông tin phòng đã lưu trữ',
+            );
+          }
+
           const duplicateCount = await tx.room.count({
             where: {
               propertyId: currentRoom.propertyId,
@@ -281,6 +330,18 @@ export class RoomManagementRepository {
               409,
               'DUPLICATE_ROOM_CODE',
               `Mã phòng '${data.roomCode}' đã tồn tại trong khu trọ này`,
+            );
+          }
+        }
+
+        if (data.maxOccupants !== undefined) {
+          const currentOccupantCount =
+            await RoomManagementRepository.countCurrentRoomOccupants(roomId, tx);
+          if (data.maxOccupants < currentOccupantCount) {
+            throw new ApiError(
+              409,
+              'MAX_OCCUPANTS_BELOW_CURRENT',
+              'Sức chứa tối đa không thể nhỏ hơn số người đang ở hiện tại',
             );
           }
         }
@@ -465,13 +526,16 @@ export class RoomManagementRepository {
       const activeContractsCount = await tx.contract.count({
         where: {
           roomId,
-          status: { notIn: ['TERMINATED', 'CANCELLED', 'EXPIRED', 'LIQUIDATED'] },
+          OR: [
+            { status: { in: [...LIVE_CONTRACT_STATUSES] } },
+            { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+          ],
         },
       });
       const pendingRequestsCount = await tx.rentalRequest.count({
         where: {
           roomId,
-          status: { in: ['PENDING', 'ACCEPTED'] },
+          status: 'PENDING',
         },
       });
 
@@ -483,11 +547,13 @@ export class RoomManagementRepository {
         );
       }
 
-      // 2. Cập nhật có điều kiện: chỉ đổi trạng thái nếu phòng đang VACANT
+      // 2. Cập nhật có điều kiện: chỉ đổi trạng thái nếu phòng đang VACANT, chưa lưu trữ và không bị admin khóa
       const updateResult = await tx.room.updateMany({
         where: {
           id: roomId,
           occupancyStatus: 'VACANT',
+          isArchived: false,
+          adminLocked: false,
         },
         data: {
           occupancyStatus: 'MAINTENANCE',
@@ -496,6 +562,24 @@ export class RoomManagementRepository {
       });
 
       if (updateResult.count === 0) {
+        const current = await tx.room.findUnique({
+          where: { id: roomId },
+          select: { isArchived: true, adminLocked: true },
+        });
+        if (current?.isArchived === true) {
+          throw new ApiError(
+            409,
+            'ROOM_ARCHIVED',
+            'Không thể thay đổi trạng thái phòng đã lưu trữ',
+          );
+        }
+        if (current?.adminLocked === true) {
+          throw new ApiError(
+            409,
+            'ROOM_ADMIN_LOCKED',
+            'Không thể thay đổi trạng thái phòng đang bị quản trị viên khóa',
+          );
+        }
         throw new ApiError(
           409,
           'INVALID_STATUS_TRANSITION',
@@ -516,11 +600,13 @@ export class RoomManagementRepository {
    */
   public static async transitionToVacantTransaction(roomId: string) {
     return withSerializableRetry(async (tx: Prisma.TransactionClient) => {
-      // Cập nhật có điều kiện: chỉ phòng đang MAINTENANCE mới được chuyển về VACANT
+      // Cập nhật có điều kiện: chỉ phòng đang MAINTENANCE, chưa lưu trữ và không bị admin khóa mới được chuyển về VACANT
       const updateResult = await tx.room.updateMany({
         where: {
           id: roomId,
           occupancyStatus: 'MAINTENANCE',
+          isArchived: false,
+          adminLocked: false,
         },
         data: {
           occupancyStatus: 'VACANT',
@@ -528,6 +614,24 @@ export class RoomManagementRepository {
       });
 
       if (updateResult.count === 0) {
+        const current = await tx.room.findUnique({
+          where: { id: roomId },
+          select: { isArchived: true, adminLocked: true },
+        });
+        if (current?.isArchived === true) {
+          throw new ApiError(
+            409,
+            'ROOM_ARCHIVED',
+            'Không thể thay đổi trạng thái phòng đã lưu trữ',
+          );
+        }
+        if (current?.adminLocked === true) {
+          throw new ApiError(
+            409,
+            'ROOM_ADMIN_LOCKED',
+            'Không thể thay đổi trạng thái phòng đang bị quản trị viên khóa',
+          );
+        }
         throw new ApiError(
           409,
           'INVALID_STATUS_TRANSITION',

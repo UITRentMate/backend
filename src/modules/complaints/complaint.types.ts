@@ -280,9 +280,13 @@ export interface ContractTargetRow {
 
 export interface RoomTargetRow {
   id: string;
+  isArchived: boolean;
+  adminLocked: boolean;
+  visibilityStatus: string;
   property: {
     id: string;
     landlordId: string;
+    status: string;
   };
 }
 

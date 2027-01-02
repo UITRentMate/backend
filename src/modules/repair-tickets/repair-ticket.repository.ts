@@ -17,6 +17,34 @@ const USER_SUMMARY_SELECT = {
   avatarUrl: true,
 } satisfies Prisma.UserSelect;
 
+const RESIDING_CONTRACT_STATUS_WHERE = {
+  OR: [
+    { status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] } },
+    { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+  ],
+} satisfies Prisma.ContractWhereInput;
+
+function buildTenantResidingContractWhere(userId: string): Prisma.ContractWhereInput {
+  return {
+    AND: [
+      RESIDING_CONTRACT_STATUS_WHERE,
+      {
+        OR: [
+          { tenantId: userId },
+          {
+            contractResidents: {
+              some: {
+                userId,
+                leftAt: null,
+              },
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
 const REPAIR_TICKET_DETAIL_SELECT = {
   id: true,
   propertyId: true,
@@ -103,18 +131,7 @@ export class RepairTicketRepository {
     const contract = await db.contract.findFirst({
       where: {
         roomId,
-        status: CONTRACT_STATUS.ACTIVE,
-        OR: [
-          { tenantId: userId },
-          {
-            contractResidents: {
-              some: {
-                userId,
-                leftAt: null,
-              },
-            },
-          },
-        ],
+        ...buildTenantResidingContractWhere(userId),
       },
       select: {
         id: true,
@@ -151,21 +168,10 @@ export class RepairTicketRepository {
   ): Promise<ActiveResidencyMatch | null> {
     const contract = await db.contract.findFirst({
       where: {
-        status: CONTRACT_STATUS.ACTIVE,
         room: {
           propertyId,
         },
-        OR: [
-          { tenantId: userId },
-          {
-            contractResidents: {
-              some: {
-                userId,
-                leftAt: null,
-              },
-            },
-          },
-        ],
+        ...buildTenantResidingContractWhere(userId),
       },
       orderBy: [{ activatedAt: 'desc' }, { id: 'desc' }],
       select: {
@@ -200,20 +206,7 @@ export class RepairTicketRepository {
     userId: string,
   ): Promise<{ activeRoomIds: string[]; activePropertyIds: string[] }> {
     const contracts = await prisma.contract.findMany({
-      where: {
-        status: CONTRACT_STATUS.ACTIVE,
-        OR: [
-          { tenantId: userId },
-          {
-            contractResidents: {
-              some: {
-                userId,
-                leftAt: null,
-              },
-            },
-          },
-        ],
-      },
+      where: buildTenantResidingContractWhere(userId),
       select: {
         roomId: true,
         room: {
@@ -244,7 +237,7 @@ export class RepairTicketRepository {
     const contract = await db.contract.findFirst({
       where: {
         roomId,
-        status: CONTRACT_STATUS.ACTIVE,
+        ...RESIDING_CONTRACT_STATUS_WHERE,
       },
       select: {
         tenantId: true,

@@ -13,6 +13,7 @@ test('creating a rental request notifies the landlord in the transaction', async
   let notification: any;
   const tx = {
     $queryRaw: async () => [],
+    user: { findUnique: async () => ({ accountStatus: 'ACTIVE', hasBadDebt: false }) },
     notification: {
       create: async (args: any) => {
         notification = args.data;

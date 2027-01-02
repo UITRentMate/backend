@@ -29,7 +29,17 @@ const appointment = {
   room: {
     id: roomId,
     roomCode: 'P.202',
-    property: { id: propertyId, name: 'Khu trọ Hạnh Phúc', address: '123 ABC', landlordId },
+    adminLocked: false,
+    isArchived: false,
+    occupancyStatus: 'VACANT',
+    property: {
+      id: propertyId,
+      name: 'Khu trọ Hạnh Phúc',
+      address: '123 ABC',
+      status: 'ACTIVE',
+      landlordId,
+      landlord: { accountStatus: 'ACTIVE' },
+    },
   },
 };
 

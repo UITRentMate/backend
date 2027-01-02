@@ -551,6 +551,7 @@ test('POST /api/v1/rental-requests with roommateGroupId checks LEADER role (403)
 
   const fakeTx: any = {
     $queryRaw: async () => [],
+    user: { findUnique: async () => ({ accountStatus: 'ACTIVE', hasBadDebt: false }) },
     room: {
       findFirst: async () => ({
         id: roomId,

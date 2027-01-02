@@ -74,6 +74,7 @@ function makeHarness() {
           }
         : null,
     findPreviousMeterReading: async () => null,
+    findNextMeterReading: async () => null,
     createDraftMonthlyInvoice: async () => ({ id: INVOICE_ID, status: 'DRAFT' }),
     upsertMeterReading: async (_tx, data) => {
       savedReading = {

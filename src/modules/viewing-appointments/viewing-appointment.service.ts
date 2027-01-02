@@ -56,6 +56,31 @@ function buildViewingNotificationPayload(
   };
 }
 
+function assertRoomAvailableForViewing(
+  room: {
+    adminLocked: boolean;
+    isArchived: boolean;
+    occupancyStatus: string;
+    property: {
+      status: string;
+      landlord?: { accountStatus?: string } | null;
+    };
+  },
+  options: { checkLandlordAccount: boolean; message: string },
+): void {
+  if (
+    room.adminLocked ||
+    room.isArchived ||
+    room.property.status !== 'ACTIVE' ||
+    room.occupancyStatus !== 'VACANT' ||
+    (options.checkLandlordAccount &&
+      room.property.landlord?.accountStatus !== undefined &&
+      room.property.landlord.accountStatus !== 'ACTIVE')
+  ) {
+    throw new ApiError(409, 'ROOM_UNAVAILABLE_FOR_VIEWING', options.message);
+  }
+}
+
 export class ViewingAppointmentService {
   /**
    * Tạo lịch hẹn xem phòng mới (VIEW-01)
@@ -283,6 +308,11 @@ export class ViewingAppointmentService {
             );
           }
 
+          assertRoomAvailableForViewing(txAppointment.room, {
+            checkLandlordAccount: txAppointment.tenantId !== null,
+            message: 'Phòng hiện không còn khả dụng để xem phòng',
+          });
+
           const slotStart = chosenSlot.startAt;
           const durationMs = DEFAULT_VIEWING_DURATION_MINUTES * 60 * 1000;
           const conflictingAppointment =
@@ -381,6 +411,11 @@ export class ViewingAppointmentService {
             );
           }
 
+          assertRoomAvailableForViewing(room, {
+            checkLandlordAccount: false,
+            message: 'Phòng hiện không khả dụng để đặt lịch xem phòng',
+          });
+
           const conflict = await ViewingAppointmentRepository.findConflictingConfirmedAppointment(
             null,
             input.roomId,
@@ -461,6 +496,11 @@ export class ViewingAppointmentService {
               'Không thể dời lịch hẹn ở trạng thái hiện tại',
             );
           }
+
+          assertRoomAvailableForViewing(txAppointment.room, {
+            checkLandlordAccount: txAppointment.tenantId !== null,
+            message: 'Phòng hiện không còn khả dụng để xem phòng',
+          });
 
           const conflict = await ViewingAppointmentRepository.findConflictingConfirmedAppointment(
             appointmentId,

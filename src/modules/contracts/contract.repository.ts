@@ -247,7 +247,14 @@ export function findLifecycleContract(tx: Prisma.TransactionClient | typeof pris
           occupancyStatus: true,
           isArchived: true,
           adminLocked: true,
-          property: { select: { landlordId: true, name: true, status: true } },
+          property: {
+            select: {
+              landlordId: true,
+              name: true,
+              status: true,
+              landlord: { select: { accountStatus: true } },
+            },
+          },
         },
       },
       depositReceipts: {

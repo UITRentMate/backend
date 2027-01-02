@@ -74,6 +74,7 @@ test('POST creates a PENDING request for an authenticated tenant', async () => {
   stub(prisma.contract, 'findMany', async () => []);
   stub(prisma, '$transaction', async (work: (tx: any) => Promise<unknown>) => work({
     $queryRaw: async () => [],
+    user: { findUnique: async () => ({ accountStatus: 'ACTIVE', hasBadDebt: false }) },
     room: { findFirst: async ({ where }: any) => where.id === roomId ? { id: roomId, roomCode: 'A1', property: { landlordId: landlord.id, name: 'Nhà trọ' } } : null },
     notification: { create: async () => ({}) },
     rentalRequest: {

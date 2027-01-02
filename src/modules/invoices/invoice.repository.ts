@@ -79,6 +79,7 @@ export function findContractForMeterReading(
       roomId: true,
       tenantId: true,
       status: true,
+      pendingMoveout: true,
       electricityRate: true,
       waterRate: true,
       rentSnapshot: true,
@@ -139,29 +140,34 @@ export async function findRoomForMeterReadingAccess(
     return room ? { id: room.id, activeContractId: null } : null;
   }
 
+  const contractFilter: Prisma.ContractWhereInput = {
+    AND: [
+      {
+        OR: [
+          { status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] } },
+          { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+        ],
+      },
+      {
+        OR: [
+          { tenantId: actor.id },
+          { contractResidents: { some: { userId: actor.id, leftAt: null } } },
+        ],
+      },
+    ],
+  };
+
   const room = await client.room.findFirst({
     where: {
       id: roomId,
       contracts: {
-        some: {
-          status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] },
-          OR: [
-            { tenantId: actor.id },
-            { contractResidents: { some: { userId: actor.id, leftAt: null } } },
-          ],
-        },
+        some: contractFilter,
       },
     },
     select: {
       id: true,
       contracts: {
-        where: {
-          status: { in: [CONTRACT_STATUS.ACTIVE, CONTRACT_STATUS.LIQUIDATING] },
-          OR: [
-            { tenantId: actor.id },
-            { contractResidents: { some: { userId: actor.id, leftAt: null } } },
-          ],
-        },
+        where: contractFilter,
         select: { id: true },
         take: 1,
       },
@@ -207,6 +213,78 @@ export function findPreviousMeterReading(
     },
     orderBy: [{ invoice: { billingMonth: 'desc' } }, { recordedAt: 'desc' }],
     select: { currentValue: true },
+  });
+}
+
+export async function findDescendantContractIds(
+  client: Pick<Prisma.TransactionClient, 'contract'>,
+  contract: {
+    id: string;
+    tenantId: string;
+  },
+  maxDepth = 50,
+): Promise<string[]> {
+  const descendantIds: string[] = [];
+  const visited = new Set<string>([contract.id]);
+  let frontier = [contract.id];
+
+  for (let depth = 0; depth < maxDepth && frontier.length > 0; depth += 1) {
+    const children = await client.contract.findMany({
+      where: {
+        renewedFromId: { in: frontier },
+        tenantId: contract.tenantId,
+      },
+      select: { id: true },
+    });
+    const nextFrontier: string[] = [];
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      descendantIds.push(child.id);
+      nextFrontier.push(child.id);
+    }
+    frontier = nextFrontier;
+  }
+
+  return descendantIds;
+}
+
+export function findNextMeterReading(
+  contractId: string,
+  meterType: MeterType,
+  targetBillingMonth: Date,
+  client: InvoiceDbClient = prisma,
+  descendantContractIds?: string[],
+): Promise<{ currentValue: Prisma.Decimal; invoice: { status: string } } | null> {
+  const descendantIds =
+    descendantContractIds && descendantContractIds.length > 0
+      ? Array.from(new Set(descendantContractIds)).filter((id) => id !== contractId)
+      : [];
+
+  return client.meterReading.findFirst({
+    where: {
+      meterType,
+      invoice: {
+        invoiceType: INVOICE_TYPE.MONTHLY,
+        status: { not: INVOICE_STATUS.CANCELLED },
+        OR:
+          descendantIds.length > 0
+            ? [
+                { contractId, billingMonth: { gt: targetBillingMonth } },
+                { contractId: { in: descendantIds }, billingMonth: { gte: targetBillingMonth } },
+              ]
+            : [{ contractId, billingMonth: { gt: targetBillingMonth } }],
+      },
+    },
+    orderBy: [{ invoice: { billingMonth: 'asc' } }, { recordedAt: 'asc' }],
+    select: {
+      currentValue: true,
+      invoice: {
+        select: {
+          status: true,
+        },
+      },
+    },
   });
 }
 
@@ -587,6 +665,34 @@ export async function releaseRepairTicketsForInvoice(
   return result.count;
 }
 
+export function findBilledRepairTicketsForInvoice(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+): Promise<Array<{ id: string; title: string; repairCost: Prisma.Decimal | null }>> {
+  return tx.repairTicket.findMany({
+    where: { billedInvoiceId: invoiceId },
+    orderBy: { createdAt: 'asc' },
+    select: {
+      id: true,
+      title: true,
+      repairCost: true,
+    },
+  });
+}
+
+export async function releaseRepairTicketsByIds(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+  ticketIds: string[],
+): Promise<number> {
+  if (ticketIds.length === 0) return 0;
+  const result = await tx.repairTicket.updateMany({
+    where: { id: { in: ticketIds }, billedInvoiceId: invoiceId },
+    data: { billedInvoiceId: null },
+  });
+  return result.count;
+}
+
 export function countBlockingPaymentProofs(
   invoiceId: string,
   client: InvoiceDbClient = prisma,
@@ -667,6 +773,15 @@ export function findInvoiceForLifecycle(
         select: {
           id: true,
           tenantId: true,
+          status: true,
+          pendingMoveout: true,
+          renewedContracts: {
+            select: {
+              id: true,
+              startDate: true,
+            },
+            take: 1,
+          },
           room: {
             select: {
               id: true,

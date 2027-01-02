@@ -84,6 +84,7 @@ export interface ContractForMeterReading {
   roomId: string;
   tenantId: string;
   status: string;
+  pendingMoveout?: boolean;
   electricityRate: Prisma.Decimal;
   waterRate: Prisma.Decimal;
   rentSnapshot: Prisma.Decimal;
@@ -331,6 +332,12 @@ export interface InvoiceLifecycleRow extends InvoiceWithDetailsRow {
   contract: {
     id: string;
     tenantId: string;
+    status?: string;
+    pendingMoveout?: boolean;
+    renewedContracts?: Array<{
+      id: string;
+      startDate: Date;
+    }>;
     room: {
       id: string;
       roomCode: string;

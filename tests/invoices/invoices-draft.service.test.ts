@@ -80,6 +80,7 @@ function makeDeps(overrides: Partial<InvoiceServiceDeps> = {}): InvoiceServiceDe
         ? { id: roomId, activeContractId: contractId }
         : { id: roomId, activeContractId: null },
     findPreviousMeterReading: async () => null,
+    findNextMeterReading: async () => null,
     findExistingMeterReadingOnInvoice: async () => null,
     findMeterReadingsOnInvoice: async () => [],
     findActiveMonthlyInvoiceForMonth: async () => null,

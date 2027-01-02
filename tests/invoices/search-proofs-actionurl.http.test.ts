@@ -368,6 +368,7 @@ test('actionUrl thông báo không còn route chết (/landlord/invoices/, /cont
     findActiveMonthlyInvoiceForMonth: async () => draftInvoice,
     findExistingMeterReadingOnInvoice: async () => null,
     findPreviousMeterReading: async () => null,
+    findNextMeterReading: async () => null,
     createDraftMonthlyInvoice: async () => draftInvoice,
     upsertMeterReading: async () => ({
       id: '550e8400-e29b-41d4-a716-446655440999',

@@ -315,7 +315,10 @@ describe('RoommateGroup lock lifecycle & Socket.IO sync', () => {
   });
 
   it('createRentalRequest rejects 2nd request with 409 GROUP_LOCKED_BY_RENTAL_REQUEST when group is LOCKED_IN_RENTAL', async () => {
-    const fakeTx = { $queryRaw: async () => [] };
+    const fakeTx = {
+      $queryRaw: async () => [],
+      user: { findUnique: async () => ({ accountStatus: 'ACTIVE', hasBadDebt: false }) },
+    };
     stub(prisma, '$transaction', async (work: any) => work(fakeTx));
     stub(prisma.contract, 'findMany', async () => []);
     stub(RentalRequestRepository, 'findEligiblePublicRoom', async () => ({

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
+import {
+  CONTRACT_STATUS,
+  LIVE_CONTRACT_STATUSES,
+} from '../../src/common/constants/phase3-status';
 import { ApiError } from '../../src/common/errors/api-error';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { RoomManagementRepository } from '../../src/modules/rooms/room-management.repository';
@@ -96,9 +100,13 @@ describe('RoomManagementRepository Unit Tests', () => {
   });
 
   describe('checkActiveContractsOrRequests', () => {
-    test('trả về true nếu có hợp đồng hiệu lực (status notIn TERMINATED, CANCELLED, EXPIRED, LIQUIDATED)', async () => {
+    test('trả về true nếu có hợp đồng hiệu lực (LIVE_CONTRACT_STATUSES hoặc EXPIRED + pendingMoveout: true)', async () => {
       stub(prisma.contract, 'count', async ({ where }: any) => {
-        assert.deepEqual(where.status.notIn, ['TERMINATED', 'CANCELLED', 'EXPIRED', 'LIQUIDATED']);
+        assert.deepEqual(where.OR, [
+          { status: { in: [...LIVE_CONTRACT_STATUSES] } },
+          { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+        ]);
+        assert.equal(where.status, undefined);
         return 1;
       });
       stub(prisma.rentalRequest, 'count', async () => 0);
@@ -107,9 +115,12 @@ describe('RoomManagementRepository Unit Tests', () => {
       assert.equal(result, true);
     });
 
-    test('trả về true nếu có yêu cầu thuê đang chờ xử lý (status in PENDING, ACCEPTED)', async () => {
+    test('trả về true nếu có yêu cầu thuê đang chờ xử lý (status = PENDING)', async () => {
       stub(prisma.contract, 'count', async () => 0);
-      stub(prisma.rentalRequest, 'count', async () => 1);
+      stub(prisma.rentalRequest, 'count', async ({ where }: any) => {
+        assert.equal(where.status, 'PENDING');
+        return 1;
+      });
 
       const result = await RoomManagementRepository.checkActiveContractsOrRequests(mockRoomId);
       assert.equal(result, true);
@@ -252,7 +263,7 @@ describe('RoomManagementRepository Unit Tests', () => {
     test('ném lỗi 409 DUPLICATE_ROOM_CODE khi cập nhật sang mã phòng trùng lặp trong transaction', async () => {
       const mockTx: any = {
         room: {
-          findUnique: async () => ({ propertyId: mockPropertyId }),
+          findUnique: async () => ({ propertyId: mockPropertyId, isArchived: false }),
           count: async () => 1,
         },
       };
@@ -286,6 +297,9 @@ describe('RoomManagementRepository Unit Tests', () => {
       let updatedRoomData: any = null;
 
       const mockTx: any = {
+        contract: {
+          findMany: async () => [],
+        },
         roomAmenity: {
           deleteMany: async ({ where }: any) => {
             deletedAmenityWhere = where;
@@ -301,7 +315,7 @@ describe('RoomManagementRepository Unit Tests', () => {
           createMany: async ({ data }: any) => ({ count: data.length }),
         },
         room: {
-          findUnique: async () => ({ propertyId: mockPropertyId }),
+          findUnique: async () => ({ propertyId: mockPropertyId, isArchived: false }),
           count: async () => 0,
           update: async ({ where, data }: any) => {
             updatedRoomData = data;
@@ -459,6 +473,7 @@ describe('RoomManagementRepository Unit Tests', () => {
         rentalRequest: { count: async () => 0 },
         room: {
           updateMany: async () => ({ count: 0 }),
+          findUnique: async () => ({ isArchived: false, adminLocked: false }),
         },
       };
       stub(prisma, '$transaction', async (fn: any) => fn(mockTx));
@@ -512,6 +527,7 @@ describe('RoomManagementRepository Unit Tests', () => {
       const mockTx: any = {
         room: {
           updateMany: async () => ({ count: 0 }),
+          findUnique: async () => ({ isArchived: false, adminLocked: false }),
         },
       };
       stub(prisma, '$transaction', async (fn: any) => fn(mockTx));

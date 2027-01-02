@@ -116,7 +116,7 @@ describe('External appointments, reschedule, complete & nullable tenantId guards
       rejectionReason: null,
       cancellationReason: null,
       createdAt: new Date(),
-      room: { id: ROOM_ID, roomCode: 'P.101', property: { id: 'p1', name: 'Khu A', address: '1 A', landlordId: LANDLORD_ID } },
+      room: { id: ROOM_ID, roomCode: 'P.101', adminLocked: false, isArchived: false, occupancyStatus: 'VACANT', property: { id: 'p1', name: 'Khu A', address: '1 A', status: 'ACTIVE', landlordId: LANDLORD_ID, landlord: { accountStatus: 'ACTIVE' } } },
       tenant: null,
       timeOptions: [{ id: SLOT_ID, startAt: new Date(futureIso(48)), isSelected: true }],
       selectedSlot: { id: SLOT_ID, startAt: new Date(futureIso(48)) },
@@ -153,13 +153,16 @@ describe('External appointments, reschedule, complete & nullable tenantId guards
     let capturedExcludeId: string | null | undefined = 'unset';
     stub(prisma, '$transaction', (async (fn: (tx: unknown) => Promise<unknown>) => fn({
       room: {
-        findFirst: async () => ({ id: ROOM_ID, roomCode: 'P.101', property: { id: 'p1', name: 'Khu A', landlordId: LANDLORD_ID } }),
+        findFirst: async () => ({ id: ROOM_ID, roomCode: 'P.101', adminLocked: false, isArchived: false, occupancyStatus: 'VACANT', property: { id: 'p1', name: 'Khu A', status: 'ACTIVE', landlordId: LANDLORD_ID } }),
       },
     })) as unknown as typeof prisma.$transaction);
     stub(ViewingAppointmentRepository, 'findRoomOwnedByLandlord', async () => ({
       id: ROOM_ID,
       roomCode: 'P.101',
-      property: { id: 'p1', name: 'Khu A', landlordId: LANDLORD_ID },
+      adminLocked: false,
+      isArchived: false,
+      occupancyStatus: 'VACANT',
+      property: { id: 'p1', name: 'Khu A', status: 'ACTIVE', landlordId: LANDLORD_ID },
     }));
     stub(ViewingAppointmentRepository, 'findConflictingConfirmedAppointment', async (excludeId) => {
       capturedExcludeId = excludeId;
@@ -189,7 +192,7 @@ describe('External appointments, reschedule, complete & nullable tenantId guards
       rejectionReason: null,
       cancellationReason: null,
       createdAt: new Date(),
-      room: { id: ROOM_ID, roomCode: 'P.101', property: { id: 'p1', name: 'Khu A', address: '1 A', landlordId: LANDLORD_ID } },
+      room: { id: ROOM_ID, roomCode: 'P.101', adminLocked: false, isArchived: false, occupancyStatus: 'VACANT', property: { id: 'p1', name: 'Khu A', address: '1 A', status: 'ACTIVE', landlordId: LANDLORD_ID, landlord: { accountStatus: 'ACTIVE' } } },
       tenant: { id: TENANT_ID, fullName: 'Tenant A' },
       timeOptions: [{ id: SLOT_ID, startAt: new Date(slotStart), isSelected: true }],
       selectedSlot: { id: SLOT_ID, startAt: new Date(slotStart) },
@@ -214,7 +217,7 @@ describe('External appointments, reschedule, complete & nullable tenantId guards
         guestName: null,
         status,
         createdAt: new Date(),
-        room: { id: ROOM_ID, roomCode: 'P.101', property: { id: 'p1', name: 'Khu A', address: '1 A', landlordId: LANDLORD_ID } },
+        room: { id: ROOM_ID, roomCode: 'P.101', adminLocked: false, isArchived: false, occupancyStatus: 'VACANT', property: { id: 'p1', name: 'Khu A', address: '1 A', status: 'ACTIVE', landlordId: LANDLORD_ID, landlord: { accountStatus: 'ACTIVE' } } },
         timeOptions: [],
         selectedSlot: null,
       }) as Awaited<ReturnType<typeof ViewingAppointmentRepository.findAppointmentById>>);
@@ -238,7 +241,7 @@ describe('External appointments, reschedule, complete & nullable tenantId guards
       guestName: null,
       status: 'CONFIRMED',
       createdAt: new Date(),
-      room: { id: ROOM_ID, roomCode: 'P.101', property: { id: 'p1', name: 'Khu A', address: '1 A', landlordId: LANDLORD_ID } },
+      room: { id: ROOM_ID, roomCode: 'P.101', adminLocked: false, isArchived: false, occupancyStatus: 'VACANT', property: { id: 'p1', name: 'Khu A', address: '1 A', status: 'ACTIVE', landlordId: LANDLORD_ID, landlord: { accountStatus: 'ACTIVE' } } },
       timeOptions: [],
       selectedSlot: { id: SLOT_ID, startAt: new Date(futureIso(24)) },
     }) as Awaited<ReturnType<typeof ViewingAppointmentRepository.findAppointmentById>>);
@@ -290,7 +293,10 @@ describe('External appointments, reschedule, complete & nullable tenantId guards
       stub(ViewingAppointmentRepository, 'findRoomOwnedByLandlord', async () => ({
         id: ROOM_ID,
         roomCode: 'P.101',
-        property: { id: 'p1', name: 'Khu A', landlordId: LANDLORD_ID },
+        adminLocked: false,
+        isArchived: false,
+        occupancyStatus: 'VACANT',
+        property: { id: 'p1', name: 'Khu A', status: 'ACTIVE', landlordId: LANDLORD_ID },
       }));
       stub(ViewingAppointmentRepository, 'findConflictingConfirmedAppointment', async () => null);
       stub(ViewingAppointmentRepository, 'createExternalAppointmentWithSlot', async () => ({
@@ -322,7 +328,7 @@ describe('External appointments, reschedule, complete & nullable tenantId guards
         status: 'CONFIRMED',
         note: null,
         createdAt: new Date(),
-        room: { id: ROOM_ID, roomCode: 'P.101', property: { id: 'p1', name: 'Khu A', address: '1 A', landlordId: LANDLORD_ID } },
+        room: { id: ROOM_ID, roomCode: 'P.101', adminLocked: false, isArchived: false, occupancyStatus: 'VACANT', property: { id: 'p1', name: 'Khu A', address: '1 A', status: 'ACTIVE', landlordId: LANDLORD_ID, landlord: { accountStatus: 'ACTIVE' } } },
         tenant: null,
         timeOptions: [],
         selectedSlot: { id: SLOT_ID, startAt: new Date(slotStart) },
@@ -388,7 +394,7 @@ describe('External appointments, reschedule, complete & nullable tenantId guards
       source: 'EXTERNAL',
       guestName: 'Khách B',
       status: 'CONFIRMED',
-      room: { id: ROOM_ID, roomCode: 'P.101', property: { id: 'p1', name: 'Khu A', address: '1 A', landlordId: OTHER_LANDLORD_ID } },
+      room: { id: ROOM_ID, roomCode: 'P.101', adminLocked: false, isArchived: false, occupancyStatus: 'VACANT', property: { id: 'p1', name: 'Khu A', address: '1 A', status: 'ACTIVE', landlordId: OTHER_LANDLORD_ID, landlord: { accountStatus: 'ACTIVE' } } },
       timeOptions: [],
     }) as Awaited<ReturnType<typeof ViewingAppointmentRepository.findAppointmentById>>);
     await assert.rejects(

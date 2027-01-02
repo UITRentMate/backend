@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { CONTRACT_STATUS } from '../../common/constants/phase3-status';
 import { prisma } from '../../infrastructure/database/prisma';
 import {
   recordAuditLog,
@@ -85,7 +86,10 @@ export const ResidenceReportRepository = {
   ): Promise<ResidenceContractRow[]> {
     return prisma.contract.findMany({
       where: {
-        status: { in: [...RESIDENCE_REPORT_CONTRACT_STATUSES] },
+        OR: [
+          { status: { in: [...RESIDENCE_REPORT_CONTRACT_STATUSES] } },
+          { status: CONTRACT_STATUS.EXPIRED, pendingMoveout: true },
+        ],
         room: {
           propertyId,
           ...(roomIds && roomIds.length > 0 ? { id: { in: [...roomIds] } } : {}),
