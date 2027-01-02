@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import { ApiError } from '../../common/errors/api-error';
 import { recordAuditLog as defaultRecordAuditLog } from '../../common/utils/audit-log.util';
 import { decryptIdCardNumber as defaultDecryptIdCardNumber } from '../../common/utils/pii-crypto.util';
+import { getRetentionConfig as defaultGetRetentionConfig } from '../../config/env';
 import { prisma } from '../../infrastructure/database/prisma';
 import { disconnectUserSockets as defaultDisconnectUserSockets } from '../../infrastructure/socket/socket.server';
 import { mediaService } from '../media/media.service';
@@ -18,6 +19,7 @@ export interface UsersPrivacyDeps {
   decryptIdCardNumber?: typeof defaultDecryptIdCardNumber;
   disconnectUserSockets?: typeof defaultDisconnectUserSockets;
   deleteResource?: (publicIdOrRef: string) => Promise<boolean>;
+  getRetentionConfig?: typeof defaultGetRetentionConfig;
   now?: () => Date;
 }
 
@@ -54,6 +56,7 @@ export async function exportMyData(userId: string, deps: UsersPrivacyDeps = {}) 
   const db = deps.db ?? prisma;
   const audit = deps.recordAuditLog ?? defaultRecordAuditLog;
   const decrypt = deps.decryptIdCardNumber ?? defaultDecryptIdCardNumber;
+  const retentionConfig = (deps.getRetentionConfig ?? defaultGetRetentionConfig)();
   const now = (deps.now ?? (() => new Date()))();
 
   const [
@@ -170,6 +173,7 @@ export async function exportMyData(userId: string, deps: UsersPrivacyDeps = {}) 
 
   return {
     exportedAt: now.toISOString(),
+    policyVersion: retentionConfig.policyVersion,
     profile,
     landlordApplications,
     contracts,

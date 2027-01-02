@@ -322,8 +322,19 @@ test('exportMyData decrypts own CCCD, omits secrets & counterparty PII, includes
       auditCalls.push(input as unknown as Record<string, unknown>);
       return {} as never;
     },
+    getRetentionConfig: () => ({
+      policyVersion: '2026-12-v2',
+      kycRejectedRetentionDays: 7,
+      authArtifactRetentionDays: 7,
+      aiMessageRetentionDays: 90,
+      retentionIntervalMs: 86_400_000,
+    }),
     now: () => new Date('2027-01-02T00:00:00.000Z'),
   });
+
+  // Top-level export metadata
+  assert.equal(result.exportedAt, '2027-01-02T00:00:00.000Z');
+  assert.equal(result.policyVersion, '2026-12-v2');
 
   // Own CCCD decrypted
   assert.equal(result.profile.idCardNumber, RAW_CCCD);
@@ -615,13 +626,15 @@ test('anonymizeMyAccount locks FOR UPDATE first, checks all contract guard branc
   }
 });
 
-test('ADMIN_USER_ACCOUNT_STATUSES includes DELETED and unlockUser rejects DELETED accounts', async () => {
+test('ADMIN_USER_ACCOUNT_STATUSES includes DELETED, lockUser and unlockUser reject DELETED accounts', async () => {
   assert.equal(ADMIN_USER_ACCOUNT_STATUSES.includes('DELETED'), true);
 
   const origRun = AdminRepository.runInTransaction;
   const origLock = AdminRepository.lockUserRowForUpdate;
   const origFind = AdminRepository.findUserById;
+  const origUpdate = AdminRepository.updateUserAccountStatus;
 
+  let updateCalled = false;
   AdminRepository.runInTransaction = (async (fn: (tx: unknown) => Promise<unknown>) =>
     fn({})) as never;
   AdminRepository.lockUserRowForUpdate = (async () => {}) as never;
@@ -630,8 +643,23 @@ test('ADMIN_USER_ACCOUNT_STATUSES includes DELETED and unlockUser rejects DELETE
     accountStatus: 'DELETED',
     role: 'TENANT',
   })) as never;
+  AdminRepository.updateUserAccountStatus = (async () => {
+    updateCalled = true;
+    throw new Error('should not transition DELETED account');
+  }) as never;
 
   try {
+    await assert.rejects(
+      () =>
+        AdminService.lockUser(USER_ID, { reason: 'violation' }, {
+          id: OTHER_ADMIN_ID,
+          role: 'ADMIN',
+        } as never),
+      (err: unknown) =>
+        err instanceof ApiError && err.statusCode === 409 && err.code === 'ACCOUNT_DELETED',
+    );
+    assert.equal(updateCalled, false);
+
     await assert.rejects(
       () =>
         AdminService.unlockUser(USER_ID, {}, {
@@ -641,10 +669,12 @@ test('ADMIN_USER_ACCOUNT_STATUSES includes DELETED and unlockUser rejects DELETE
       (err: unknown) =>
         err instanceof ApiError && err.statusCode === 409 && err.code === 'USER_NOT_LOCKED',
     );
+    assert.equal(updateCalled, false);
   } finally {
     AdminRepository.runInTransaction = origRun;
     AdminRepository.lockUserRowForUpdate = origLock;
     AdminRepository.findUserById = origFind;
+    AdminRepository.updateUserAccountStatus = origUpdate;
   }
 });
 

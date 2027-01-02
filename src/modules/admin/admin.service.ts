@@ -260,6 +260,14 @@ export const AdminService = {
         );
       }
 
+      if (targetUser.accountStatus === 'DELETED') {
+        throw new ApiError(
+          409,
+          'ACCOUNT_DELETED',
+          'Tài khoản đã được xóa ẩn danh, không thể khóa',
+        );
+      }
+
       const updatedUser = await AdminRepository.updateUserAccountStatus(
         tx,
         userId,
