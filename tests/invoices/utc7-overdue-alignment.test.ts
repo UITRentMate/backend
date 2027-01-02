@@ -272,10 +272,9 @@ describe('BE-177 Task 3: landlord-dashboard UTC+7 & live effectiveLateFee', () =
   });
 });
 
-describe('BE-177 Task 3: contract-renewal UTC+7 day boundary', () => {
-  test('findContractForRenewalTx queries overdue invoices using getStartOfVietnamDay(now)', async () => {
+describe('BE-176 Task 2: contract-renewal blocks all open unpaid invoices', () => {
+  test('findContractForRenewalTx queries all open unpaid invoices (ISSUED, PARTIALLY_PAID, OVERDUE) without dueAt filter', async () => {
     const now = new Date('2026-11-20T15:00:00+07:00');
-    const expectedBoundary = getStartOfVietnamDay(now);
 
     let capturedArgs: Record<string, unknown> | undefined;
     const mockTx = {
@@ -289,10 +288,14 @@ describe('BE-177 Task 3: contract-renewal UTC+7 day boundary', () => {
 
     await findContractForRenewalTx(mockTx, CONTRACT_ID, now);
 
-    const include = capturedArgs?.include as Record<string, { where?: { OR?: Array<Record<string, unknown>> } }>;
-    const orClauses = include?.invoices?.where?.OR;
-    assert.ok(Array.isArray(orClauses));
-    const unsyncedClause = orClauses.find((c) => 'dueAt' in c);
-    assert.deepEqual(unsyncedClause?.dueAt, { lt: expectedBoundary });
+    const include = capturedArgs?.include as Record<
+      string,
+      { where?: { status?: { in?: string[] }; OR?: unknown; dueAt?: unknown } }
+    >;
+    assert.deepEqual(include?.invoices?.where, {
+      status: { in: [INVOICE_STATUS.ISSUED, INVOICE_STATUS.PARTIALLY_PAID, INVOICE_STATUS.OVERDUE] },
+    });
+    assert.equal(include?.invoices?.where?.OR, undefined);
+    assert.equal(include?.invoices?.where?.dueAt, undefined);
   });
 });

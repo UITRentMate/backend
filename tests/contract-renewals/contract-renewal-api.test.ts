@@ -65,8 +65,11 @@ function makeActiveContract(overrides: Record<string, unknown> = {}) {
     waterRate: new Prisma.Decimal(20000),
     room: {
       id: roomId,
+      adminLocked: false,
+      isArchived: false,
       property: {
         landlordId,
+        status: 'ACTIVE',
         landlord: { accountStatus: 'ACTIVE' },
       },
     },

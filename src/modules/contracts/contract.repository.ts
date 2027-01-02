@@ -362,3 +362,51 @@ export async function resolveTenancyStartedAt(
 
   return startedAt;
 }
+
+export interface TenancyContractChain {
+  ids: string[];
+  rootHandover: { electricityE0: Prisma.Decimal; waterW0: Prisma.Decimal } | null;
+}
+
+/**
+ * Truy ngược chuỗi hợp đồng gia hạn (`renewedFromId`) cùng `tenantId` để lấy
+ * danh sách ID từ mới nhất đến cũ nhất và biên bản bàn giao (`handoverRecord`) của hợp đồng gốc.
+ */
+export async function resolveTenancyContractChain(
+  client: Pick<Prisma.TransactionClient, 'contract'>,
+  contract: {
+    id: string;
+    tenantId: string;
+    renewedFromId?: string | null;
+    handoverRecord?: { electricityE0: Prisma.Decimal; waterW0: Prisma.Decimal } | null;
+  },
+  maxDepth = 50,
+): Promise<TenancyContractChain> {
+  const ids = [contract.id];
+  const visited = new Set<string>([contract.id]);
+  let rootHandover = contract.handoverRecord ?? null;
+  let currentRenewedFromId = contract.renewedFromId ?? null;
+
+  for (let depth = 0; depth < maxDepth && currentRenewedFromId; depth += 1) {
+    if (visited.has(currentRenewedFromId)) break;
+    visited.add(currentRenewedFromId);
+
+    const prev = await client.contract.findUnique({
+      where: { id: currentRenewedFromId },
+      select: {
+        id: true,
+        tenantId: true,
+        renewedFromId: true,
+        handoverRecord: { select: { electricityE0: true, waterW0: true } },
+      },
+    });
+    if (!prev || prev.tenantId !== contract.tenantId) break;
+    ids.push(prev.id);
+    if (prev.handoverRecord) {
+      rootHandover = prev.handoverRecord;
+    }
+    currentRenewedFromId = prev.renewedFromId;
+  }
+
+  return { ids, rootHandover };
+}

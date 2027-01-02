@@ -7,6 +7,7 @@ import {
   createNotificationsBatch,
   type CreateNotificationInput,
 } from '../../common/utils/notification.util';
+import { resolveTenancyStartedAt as resolveTenancyStartedAtFromChain } from '../contracts/contract.repository';
 import {
   RESIDENCE_AUDIT_ACTION,
   RESIDENCE_AUDIT_ENTITY_TYPE,
@@ -80,7 +81,9 @@ export const ResidenceReportRepository = {
       },
       select: {
         id: true,
+        tenantId: true,
         status: true,
+        renewedFromId: true,
         startDate: true,
         activatedAt: true,
         room: {
@@ -103,6 +106,16 @@ export const ResidenceReportRepository = {
           },
         },
       },
+    });
+  },
+
+  async resolveTenancyStartedAt(contract: ResidenceContractRow): Promise<Date | null> {
+    return resolveTenancyStartedAtFromChain(prisma, {
+      id: contract.id,
+      tenantId: contract.tenantId ?? contract.tenant.id,
+      renewedFromId: contract.renewedFromId ?? null,
+      activatedAt: contract.activatedAt,
+      startDate: contract.startDate,
     });
   },
 

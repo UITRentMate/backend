@@ -173,7 +173,9 @@ export interface ResidenceContractResidentRow {
 
 export interface ResidenceContractRow {
   id: string;
+  tenantId?: string;
   status: string;
+  renewedFromId?: string | null;
   startDate: Date;
   activatedAt: Date | null;
   room: {
