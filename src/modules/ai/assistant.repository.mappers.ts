@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { sanitizePiiDeep } from './ai.shared';
+import { maskPersonName, sanitizePiiDeep } from './ai.shared';
 import type { AssistantContextRecord } from './assistant.types';
 
 const ROOM_WITH_PROPERTY_SELECT = {
@@ -390,7 +390,7 @@ export function mapContractRecord(contract: ContractRow): AssistantContextRecord
       depositCarried: toNum(contract.depositCarried),
       residents: contract.contractResidents.map((r) => ({
         userId: r.userId,
-        fullName: r.user.fullName,
+        fullName: maskPersonName(r.user.fullName) ?? 'Cư dân',
         joinedAt: toIsoDate(r.joinedAt),
       })),
     },
@@ -647,14 +647,15 @@ export function mapRoomRecord(room: RoomRow): AssistantContextRecord {
 }
 
 export function mapLandlordAppRecord(app: LandlordAppRow): AssistantContextRecord {
+  const maskedName = maskPersonName(app.user.fullName) ?? 'Ứng viên';
   return {
     type: 'LANDLORD_APPLICATION',
     id: app.id,
-    label: `Đơn đăng ký chủ trọ - ${app.user.fullName}`,
+    label: `Đơn đăng ký chủ trọ - ${maskedName}`,
     data: {
       id: app.id,
       userId: app.userId,
-      applicantName: app.user.fullName,
+      applicantName: maskedName,
       status: app.status,
       rejectionReason: app.rejectionReason,
       submittedAt: toIsoDate(app.submittedAt),
@@ -673,7 +674,7 @@ export function mapAuditLogRecord(log: AuditLogRow): AssistantContextRecord {
       entityType: log.entityType,
       entityId: log.entityId,
       action: log.action,
-      actorName: log.actor?.fullName ?? null,
+      actorName: maskPersonName(log.actor?.fullName),
       actorRole: log.actor?.role ?? null,
       oldData: sanitizePiiDeep(log.oldData ?? null),
       newData: sanitizePiiDeep(log.newData ?? null),

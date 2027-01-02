@@ -52,6 +52,15 @@ const SENSITIVE_PII_KEY_NAMES = new Set([
   'inspectionurl',
   'refundproofurl',
   'disputeevidenceurl',
+  'guestname',
+  'permanentaddress',
+  'avatarurl',
+  'attachmenturl',
+  'photourl',
+  'fileurl',
+  'bankaccount',
+  'accountnumber',
+  'taxcode',
   'dateofbirth',
   'token',
   'accesstoken',
@@ -62,7 +71,10 @@ const SENSITIVE_PII_KEY_NAMES = new Set([
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const UUID_REGEX = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const VN_PHONE_REGEX = /(?<![0-9a-fA-F])(?:\+84[\s.-]?|0)[1-9](?:[\s.-]?\d){8,9}(?![0-9a-fA-F:])/g;
-const CCCD_12_DIGIT_REGEX = /(?<![0-9a-fA-F-])\d{12}(?![0-9a-fA-F-])/g;
+const CCCD_12_DIGIT_REGEX =
+  /(?<![0-9a-fA-F-])(?:\d{12}|\d{3}[\s-]\d{3}[\s-]\d{3}[\s-]\d{3}|\d{3}[\s-]\d{3}[\s-]\d{6}|\d{4}[\s-]\d{4}[\s-]\d{4}|\d{6}[\s-]\d{6})(?![0-9a-fA-F-])/g;
+const CMND_9_DIGIT_CONTEXT_REGEX =
+  /((?:cmnd|cccd|căn cước|can cuoc|chứng minh|chung minh|số định danh|so dinh danh|id card|identity)(?:[\s:#-]|số|so){0,16})(?:\d{9}|\d{3}[\s-]\d{3}[\s-]\d{3})(?![0-9a-fA-F-])/giu;
 
 function normalizeKeyName(key: string): string {
   return key.replace(/[_-]/g, '').toLowerCase();
@@ -102,9 +114,27 @@ export function sanitizePiiText(input: string): string {
   const redacted = withUuidTokens
     .replace(EMAIL_REGEX, '[EMAIL_REDACTED]')
     .replace(VN_PHONE_REGEX, '[PHONE_REDACTED]')
-    .replace(CCCD_12_DIGIT_REGEX, '[ID_REDACTED]');
+    .replace(CCCD_12_DIGIT_REGEX, '[ID_REDACTED]')
+    .replace(CMND_9_DIGIT_CONTEXT_REGEX, '$1[ID_REDACTED]');
 
   return redacted.replace(/__RENTMATE_UUID_(\d+)__/g, (_, index) => uuids[Number(index)] ?? '');
+}
+
+/**
+ * Che tên người dùng bên thứ ba theo dạng ký tự đầu + `***` (an toàn với ký tự Unicode tiếng Việt).
+ */
+export function maskPersonName(fullName: string | null | undefined): string | null {
+  if (fullName === null || fullName === undefined) {
+    return null;
+  }
+  const trimmed = fullName.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return trimmed
+    .split(/\s+/)
+    .map((token) => `${Array.from(token)[0]}***`)
+    .join(' ');
 }
 
 function sanitizePiiDeepInternal(value: unknown, seen: WeakSet<object>): unknown {

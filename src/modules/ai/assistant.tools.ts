@@ -8,7 +8,7 @@ import type { GeminiFunctionDeclaration } from '../../infrastructure/ai/gemini.c
 import { prisma } from '../../infrastructure/database/prisma';
 import { formatBillingMonth, parseBillingMonthToDate } from '../invoices/invoice.calculator';
 import { PUBLIC_ROOM_VISIBILITY_WHERE, ROOM_CARD_SELECT, ROOM_DETAIL_SELECT } from '../rooms/room.repository';
-import { sanitizePiiDeep, type SuggestedLink } from './ai.shared';
+import { maskPersonName, sanitizePiiDeep, type SuggestedLink } from './ai.shared';
 import { buildAiRoomSearchWhere } from './room-search.repository';
 import type {
   AssistantPendingAction,
@@ -906,7 +906,8 @@ export function createTenantToolExecutor(deps: TenantToolExecutorDeps) {
                     handoverAt: toIsoDate(c.handoverRecord.handoverAt),
                   }
                 : null,
-              residents: c.contractResidents.map((r) => r.user.fullName),
+              residentCount: c.contractResidents.length,
+              residents: c.contractResidents.map((r) => maskPersonName(r.user.fullName) ?? 'Cư dân'),
             };
           });
 
