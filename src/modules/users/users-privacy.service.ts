@@ -107,7 +107,7 @@ export async function exportMyData(userId: string, deps: UsersPrivacyDeps = {}) 
   };
 
   // Fail-closed: ghi audit log thành công trước khi trả dữ liệu xuất
-  await audit(db as Parameters<typeof defaultRecordAuditLog>[0], {
+  await audit(db, {
     actorId: userId,
     entityType: 'USER',
     entityId: userId,

@@ -155,12 +155,12 @@ export function validateRejectApplicationBody(body: unknown): RejectLandlordAppl
 }
 
 function isExplicitConsentRejection(value: unknown): boolean {
-  if (value === false) {
+  if (value === false || value === 0) {
     return true;
   }
   if (typeof value === 'string') {
     const normalized = value.trim().toLowerCase();
-    return normalized === 'false' || normalized === '0';
+    return normalized === 'false' || normalized === '0' || normalized === 'no';
   }
   return false;
 }

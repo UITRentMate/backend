@@ -39,6 +39,10 @@ function logRetentionResult(entry: RetentionCycleJobLog): void {
     console.error(payload);
     return;
   }
+  if (entry.failedCount > 0) {
+    console.warn(payload);
+    return;
+  }
   console.log(payload);
 }
 

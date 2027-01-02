@@ -15,6 +15,7 @@ export type UsersPrivacyDbClient = Pick<
   | 'viewingAppointment'
   | 'complaint'
   | 'aiMessage'
+  | 'auditLog'
   | '$transaction'
 >;
 

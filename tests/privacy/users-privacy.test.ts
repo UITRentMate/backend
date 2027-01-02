@@ -7,10 +7,12 @@ import test from 'node:test';
 import { ApiError } from '../../src/common/errors/api-error';
 import { errorHandler } from '../../src/common/middleware/error-handler';
 import { resetAllRateLimitersForTest } from '../../src/common/middleware/rate-limit.middleware';
+import { prisma } from '../../src/infrastructure/database/prisma';
 import { ADMIN_USER_ACCOUNT_STATUSES } from '../../src/modules/admin/admin.types';
 import { AdminRepository } from '../../src/modules/admin/admin.repository';
 import { AdminService } from '../../src/modules/admin/admin.service';
 import { encryptIdCardNumber } from '../../src/common/utils/pii-crypto.util';
+import { REFRESH_COOKIE } from '../../src/modules/auth/auth.security';
 import {
   deleteMeController,
   exportMyDataController,
@@ -719,4 +721,166 @@ test('HTTP rate limiters enforce 5/60m on export and 5/15m on delete, and contro
   // Controller functions exist and have expected arity
   assert.equal(typeof exportMyDataController, 'function');
   assert.equal(typeof deleteMeController, 'function');
+});
+
+test('exportMyDataController sets Content-Disposition attachment and Cache-Control no-store', async () => {
+  ensurePiiKey();
+
+  const origFindUser = prisma.user.findUnique;
+  const origFindApps = prisma.landlordApplication.findMany;
+  const origFindContracts = prisma.contract.findMany;
+  const origFindInvoices = prisma.invoice.findMany;
+  const origFindViewings = prisma.viewingAppointment.findMany;
+  const origFindComplaints = prisma.complaint.findMany;
+  const origFindAiMessages = prisma.aiMessage.findMany;
+  const origAuditCreate = prisma.auditLog.create;
+
+  (prisma.user as { findUnique: unknown }).findUnique = async () => ({
+    id: USER_ID,
+    fullName: 'Nguyễn Văn A',
+    email: 'a@example.com',
+    phone: '0901234567',
+    role: 'TENANT',
+    accountStatus: 'ACTIVE',
+    avatarUrl: null,
+    dateOfBirth: null,
+    address: null,
+    idCardNumber: null,
+    idCardIssuedDate: null,
+    idCardIssuedPlace: null,
+    hasBadDebt: false,
+    termsAcceptedAt: new Date('2026-12-01T00:00:00.000Z'),
+    privacyConsentVersion: '2026-12-v1',
+    createdAt: new Date('2026-12-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+  });
+  (prisma.landlordApplication as { findMany: unknown }).findMany = async () => [];
+  (prisma.contract as { findMany: unknown }).findMany = async () => [];
+  (prisma.invoice as { findMany: unknown }).findMany = async () => [];
+  (prisma.viewingAppointment as { findMany: unknown }).findMany = async () => [];
+  (prisma.complaint as { findMany: unknown }).findMany = async () => [];
+  (prisma.aiMessage as { findMany: unknown }).findMany = async () => [];
+  (prisma.auditLog as { create: unknown }).create = async () => ({ id: 'audit-1' });
+
+  const headers: Record<string, string> = {};
+  let statusCode: number | undefined;
+  let jsonBody: unknown;
+  let nextErr: unknown;
+
+  const res = {
+    locals: { userId: USER_ID },
+    setHeader: (name: string, value: string) => {
+      headers[name] = value;
+    },
+    status: (code: number) => {
+      statusCode = code;
+      return res;
+    },
+    json: (body: unknown) => {
+      jsonBody = body;
+      return res;
+    },
+  };
+
+  try {
+    await exportMyDataController({} as never, res as never, (err: unknown) => {
+      nextErr = err;
+    });
+  } finally {
+    prisma.user.findUnique = origFindUser;
+    prisma.landlordApplication.findMany = origFindApps;
+    prisma.contract.findMany = origFindContracts;
+    prisma.invoice.findMany = origFindInvoices;
+    prisma.viewingAppointment.findMany = origFindViewings;
+    prisma.complaint.findMany = origFindComplaints;
+    prisma.aiMessage.findMany = origFindAiMessages;
+    prisma.auditLog.create = origAuditCreate;
+  }
+
+  assert.equal(nextErr, undefined);
+  assert.equal(statusCode, 200);
+  assert.match(
+    headers['Content-Disposition'] ?? '',
+    /^attachment; filename="rentmate-my-data-\d{4}-\d{2}-\d{2}\.json"$/,
+  );
+  assert.equal(headers['Cache-Control'], 'no-store');
+  assert.equal((jsonBody as { profile?: { id?: string } })?.profile?.id, USER_ID);
+});
+
+test('deleteMeController clears REFRESH_COOKIE (refreshToken) with maxAge 0 and path /api/v1/auth', async () => {
+  const passwordHash = await bcrypt.hash(RAW_PASSWORD, 4);
+  const origTx = prisma.$transaction;
+
+  const fakeTx = {
+    $queryRaw: async () => [{ id: USER_ID }],
+    user: {
+      findUnique: async () => ({
+        id: USER_ID,
+        accountStatus: 'ACTIVE',
+        role: 'TENANT',
+        hasBadDebt: false,
+        passwordHash,
+        avatarCloudinaryPublicId: null,
+      }),
+      update: async () => ({}),
+      count: async () => 1,
+    },
+    contract: { count: async () => 0 },
+    invoice: { count: async () => 0 },
+    refreshSession: { deleteMany: async () => ({ count: 0 }) },
+    passwordResetToken: { deleteMany: async () => ({ count: 0 }) },
+    notification: { deleteMany: async () => ({ count: 0 }) },
+    aiConversation: { deleteMany: async () => ({ count: 0 }) },
+    roommateProfile: { updateMany: async () => ({ count: 0 }) },
+    property: { updateMany: async () => ({ count: 0 }) },
+    room: { updateMany: async () => ({ count: 0 }) },
+    landlordApplication: {
+      findMany: async () => [],
+      updateMany: async () => ({ count: 0 }),
+    },
+    auditLog: { create: async () => ({ id: 'audit-2' }) },
+  };
+
+  (prisma as { $transaction: unknown }).$transaction = async (fn: (tx: typeof fakeTx) => Promise<unknown>) =>
+    fn(fakeTx);
+
+  const clearedCookies: Array<{ name: string; options: Record<string, unknown> }> = [];
+  let statusCode: number | undefined;
+  let jsonBody: unknown;
+  let nextErr: unknown;
+
+  const res = {
+    locals: { userId: USER_ID },
+    clearCookie: (name: string, options: Record<string, unknown>) => {
+      clearedCookies.push({ name, options });
+    },
+    status: (code: number) => {
+      statusCode = code;
+      return res;
+    },
+    json: (body: unknown) => {
+      jsonBody = body;
+      return res;
+    },
+  };
+
+  try {
+    await deleteMeController(
+      { body: { currentPassword: RAW_PASSWORD } } as never,
+      res as never,
+      (err: unknown) => {
+        nextErr = err;
+      },
+    );
+  } finally {
+    prisma.$transaction = origTx;
+  }
+
+  assert.equal(nextErr, undefined);
+  assert.equal(statusCode, 200);
+  assert.deepEqual(jsonBody, { anonymized: true });
+  assert.equal(clearedCookies.length, 1);
+  assert.equal(clearedCookies[0].name, REFRESH_COOKIE);
+  assert.equal(clearedCookies[0].options.maxAge, 0);
+  assert.equal(clearedCookies[0].options.path, '/api/v1/auth');
 });

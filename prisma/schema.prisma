@@ -114,8 +114,8 @@ model LandlordApplication {
   ownershipProofUrl String    @map("ownership_proof_url") @db.Text
   status            String    @db.VarChar(20)
   rejectionReason   String?   @map("rejection_reason") @db.Text
-  submittedAt        DateTime  @default(now()) @map("submitted_at") @db.Timestamptz(6)
-  reviewedAt         DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  submittedAt       DateTime  @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  reviewedAt        DateTime? @map("reviewed_at") @db.Timestamptz(6)
   kycConsentAt       DateTime? @map("kyc_consent_at") @db.Timestamptz(6)
   kycConsentVersion  String?   @map("kyc_consent_version") @db.VarChar(32)
   documentsDeletedAt DateTime? @map("documents_deleted_at") @db.Timestamptz(6)

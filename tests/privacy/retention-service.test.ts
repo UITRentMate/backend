@@ -5,6 +5,7 @@ import {
   clearRegisteredPhase3Jobs,
   listRegisteredPhase3Jobs,
   registerDataRetentionJob,
+  registerPhase3Job,
   startPhase3Timers,
   stopPhase3Timers,
 } from '../../src/infrastructure/scheduler/phase3-timers';
@@ -373,7 +374,68 @@ test('runDataRetentionCycle continues remaining jobs when one throws and logs st
   assert.equal(allLogs.includes('http'), false);
 });
 
-test('registerDataRetentionJob registers data-retention-cleanup with initialDelayMs 60_000 and stopPhase3Timers cancels startup timeout', () => {
+test('runDataRetentionCycle logs via console.warn on partial Cloudinary failure (failedCount > 0 without thrown error)', async () => {
+  const now = new Date('2027-01-10T12:00:00.000Z');
+  const infoLogs: string[] = [];
+  const warnLogs: string[] = [];
+  const errorLogs: string[] = [];
+
+  const origLog = console.log;
+  const origWarn = console.warn;
+  const origError = console.error;
+  console.log = (...args: unknown[]) => {
+    infoLogs.push(args.map(String).join(' '));
+  };
+  console.warn = (...args: unknown[]) => {
+    warnLogs.push(args.map(String).join(' '));
+  };
+  console.error = (...args: unknown[]) => {
+    errorLogs.push(args.map(String).join(' '));
+  };
+
+  try {
+    const fakeDb = {
+      landlordApplication: {
+        findMany: async () => [
+          {
+            id: 'app-partial-fail',
+            cccdFrontUrl: 'ref-ok',
+            cccdBackUrl: 'ref-fail',
+            ownershipProofUrl: '',
+          },
+        ],
+      },
+      $transaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => fn({}),
+      refreshSession: { deleteMany: async () => ({ count: 0 }) },
+      passwordResetToken: { deleteMany: async () => ({ count: 0 }) },
+      aiMessage: { deleteMany: async () => ({ count: 0 }) },
+    };
+
+    await runDataRetentionCycle(now, {
+      db: fakeDb as never,
+      deleteResource: async (ref) => ref !== 'ref-fail',
+      recordAuditLog: async () => ({}) as never,
+      getConfig: () => makeRetentionConfig(),
+    });
+  } finally {
+    console.log = origLog;
+    console.warn = origWarn;
+    console.error = origError;
+  }
+
+  assert.equal(errorLogs.length, 0);
+  assert.equal(warnLogs.length, 1);
+  assert.equal(infoLogs.length, 3);
+  assert.deepEqual(JSON.parse(warnLogs[0]), {
+    scope: 'retention',
+    job: 'kyc-rejected-documents',
+    deletedCount: 0,
+    failedCount: 1,
+    errorName: null,
+  });
+});
+
+test('registerDataRetentionJob registers data-retention-cleanup with initialDelayMs 60_000, unrefs startup timeout, shares isRunning guard with interval, and stopPhase3Timers cancels startup timeout', async () => {
   clearRegisteredPhase3Jobs();
   try {
     registerDataRetentionJob();
@@ -385,26 +447,93 @@ test('registerDataRetentionJob registers data-retention-cleanup with initialDela
 
     const origSetTimeout = globalThis.setTimeout;
     const origClearTimeout = globalThis.clearTimeout;
+    const origSetInterval = globalThis.setInterval;
+    const origClearInterval = globalThis.clearInterval;
     const scheduledDelays: number[] = [];
     const clearedHandles: unknown[] = [];
-    const fakeTimeout = { unref: () => {} } as unknown as ReturnType<typeof setTimeout>;
+    let timeoutUnrefCalls = 0;
+    let intervalUnrefCalls = 0;
+    let capturedTimeoutFn: (() => void) | null = null;
+    let capturedIntervalFn: (() => void) | null = null;
 
-    globalThis.setTimeout = ((_fn: () => void, ms?: number) => {
+    const fakeTimeout = {
+      unref: () => {
+        timeoutUnrefCalls += 1;
+      },
+    } as unknown as ReturnType<typeof setTimeout>;
+    const fakeInterval = {
+      unref: () => {
+        intervalUnrefCalls += 1;
+      },
+    } as unknown as ReturnType<typeof setInterval>;
+
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      capturedTimeoutFn = fn;
       scheduledDelays.push(Number(ms ?? 0));
       return fakeTimeout;
     }) as typeof setTimeout;
     globalThis.clearTimeout = ((handle?: ReturnType<typeof setTimeout>) => {
       clearedHandles.push(handle);
     }) as typeof clearTimeout;
+    globalThis.setInterval = ((fn: () => void) => {
+      capturedIntervalFn = fn;
+      return fakeInterval;
+    }) as typeof setInterval;
+    globalThis.clearInterval = (() => {}) as typeof clearInterval;
 
     try {
       startPhase3Timers({ NODE_ENV: 'development' });
       assert.deepEqual(scheduledDelays, [60_000]);
+      assert.equal(timeoutUnrefCalls, 1);
+      assert.equal(intervalUnrefCalls, 1);
       stopPhase3Timers();
       assert.equal(clearedHandles.includes(fakeTimeout), true);
+
+      // Verify startup timeout and interval share the same isRunning guard (no overlap)
+      clearRegisteredPhase3Jobs();
+      let resolveFirstRun!: () => void;
+      let runCount = 0;
+      registerPhase3Job({
+        name: 'shared-guard-check',
+        initialDelayMs: 60_000,
+        intervalMs: 86_400_000,
+        handler: async () => {
+          runCount += 1;
+          await new Promise<void>((resolve) => {
+            resolveFirstRun = resolve;
+          });
+        },
+      });
+
+      capturedTimeoutFn = null;
+      capturedIntervalFn = null;
+      startPhase3Timers({ NODE_ENV: 'development' });
+      assert.ok(capturedTimeoutFn, 'startup timeout callback should be scheduled');
+      assert.ok(capturedIntervalFn, 'interval callback should be scheduled');
+
+      // Trigger timeout first; while in flight, interval must not overlap
+      capturedTimeoutFn();
+      assert.equal(runCount, 1);
+      capturedIntervalFn();
+      assert.equal(runCount, 1);
+
+      resolveFirstRun();
+      await new Promise((resolve) => origSetTimeout(resolve, 0));
+
+      // Now trigger interval first; while in flight, timeout must not overlap
+      capturedIntervalFn();
+      assert.equal(runCount, 2);
+      capturedTimeoutFn();
+      assert.equal(runCount, 2);
+
+      resolveFirstRun();
+      await new Promise((resolve) => origSetTimeout(resolve, 0));
+      stopPhase3Timers();
     } finally {
       globalThis.setTimeout = origSetTimeout;
       globalThis.clearTimeout = origClearTimeout;
+      globalThis.setInterval = origSetInterval;
+      globalThis.clearInterval = origClearInterval;
     }
   } finally {
     clearRegisteredPhase3Jobs();

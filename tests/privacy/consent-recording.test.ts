@@ -144,7 +144,7 @@ describe('Registration consent recording', () => {
 });
 
 describe('KYC consent validation', () => {
-  test('parseKycConsentField allows absent, non-object, true, "true", and "1"', () => {
+  test('parseKycConsentField allows absent, non-object, true, "true", "1", and 1', () => {
     const allowed: unknown[] = [
       undefined,
       null,
@@ -155,9 +155,11 @@ describe('KYC consent validation', () => {
       { kycConsent: 'true' },
       { kycConsent: ' TRUE ' },
       { kycConsent: '1' },
+      { kycConsent: 1 },
       { privacyConsent: true },
       { privacyConsent: 'true' },
       { privacyConsent: '1' },
+      { privacyConsent: 1 },
       { kycConsent: true, privacyConsent: '1' },
     ];
 
@@ -166,20 +168,27 @@ describe('KYC consent validation', () => {
     }
   });
 
-  test('parseKycConsentField rejects explicit false, "false", "FALSE", and "0" on either field', () => {
+  test('parseKycConsentField rejects explicit false, 0, "false", "FALSE", "0", and "no" on either field', () => {
     const rejected: unknown[] = [
       { kycConsent: false },
+      { kycConsent: 0 },
       { kycConsent: 'false' },
       { kycConsent: 'FALSE' },
       { kycConsent: ' false ' },
       { kycConsent: '0' },
       { kycConsent: ' 0 ' },
+      { kycConsent: 'no' },
+      { kycConsent: ' NO ' },
       { privacyConsent: false },
+      { privacyConsent: 0 },
       { privacyConsent: 'false' },
       { privacyConsent: 'FALSE' },
       { privacyConsent: '0' },
+      { privacyConsent: 'no' },
+      { privacyConsent: 'No' },
       { kycConsent: true, privacyConsent: 'false' },
       { kycConsent: '0', privacyConsent: true },
+      { kycConsent: 'no', privacyConsent: true },
     ];
 
     for (const input of rejected) {
