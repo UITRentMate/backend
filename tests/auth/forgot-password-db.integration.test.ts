@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import express from 'express';
 
 import { errorHandler } from '../../src/common/middleware/error-handler';
+import { resetAllRateLimitersForTest } from '../../src/common/middleware/rate-limit.middleware';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import type { EmailSender, SendPasswordResetEmailParams } from '../../src/infrastructure/mail/email.service';
 import { createAuthRoutes } from '../../src/modules/auth/auth.routes';
@@ -33,6 +34,10 @@ async function sendForgotPasswordRequest(targetApp: express.Express, email: stri
     );
   }
 }
+
+beforeEach(() => {
+  resetAllRateLimitersForTest();
+});
 
 test('Live DB: forgot-password stores SHA-256 tokenHash, respects cooldown, invalidates prior token & rolls back on SMTP failure', async (t) => {
   if (skipUnlessIsolatedTestDb(t)) return;

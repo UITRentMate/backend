@@ -384,7 +384,7 @@ describe('POST /api/v1/auth/forgot-password', () => {
     assert.equal(sentEmails.length, 1);
   });
 
-  test('lỗi SMTP xóa token vừa tạo để không khóa cooldown, log an toàn trả 500 và retry ngay lập tức (< 60s) thành công 200', async () => {
+  test('lỗi SMTP xóa token vừa tạo để không khóa cooldown, log an toàn vẫn trả 200 trung tính và retry ngay lập tức (< 60s) thành công 200', async () => {
     let capturedResetUrl = '';
     let deletedWhere: any;
     let shouldFailSend = true;
@@ -446,9 +446,8 @@ describe('POST /api/v1/auth/forgot-password', () => {
       email: 'smtp-fail@example.com',
     });
 
-    assert.equal(response.status, 500);
-    assert.equal(body.success, false);
-    assert.equal(body.code, 'INTERNAL_ERROR');
+    assert.equal(response.status, 200);
+    assert.deepEqual(body, FORGOT_PASSWORD_NEUTRAL_RESPONSE);
 
     const rawToken = new URL(capturedResetUrl).searchParams.get('token')!;
     assert.ok(rawToken);

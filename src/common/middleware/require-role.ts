@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { ApiError } from '../errors/api-error';
 import { prisma } from '../../infrastructure/database/prisma';
-import { verifyAccessToken } from '../../modules/auth/auth.security';
+import { verifyAccessTokenClaims } from '../../modules/auth/auth.security';
 
 export type UserRole = 'TENANT' | 'LANDLORD' | 'ADMIN';
 
@@ -10,12 +10,14 @@ export interface CurrentUser {
   role: string;
   accountStatus: string;
   fullName: string;
+  tokenVersion?: number;
 }
 
 declare global {
   namespace Express {
     interface Locals {
       userId?: string;
+      tokenVersion?: number;
       currentUser?: CurrentUser;
     }
   }
@@ -24,7 +26,8 @@ declare global {
 /**
  * requireRole middleware factory
  * - Verifies access token if res.locals.userId is not already populated
- * - Loads current user from DB using Prisma singleton, selecting only id, role, accountStatus, fullName (never passwordHash)
+ * - Loads current user from DB using Prisma singleton, selecting only id, role, accountStatus, fullName, tokenVersion (never passwordHash)
+ * - Rejects revoked tokens when tokenVersion mismatches
  * - Requires accountStatus === 'ACTIVE'
  * - Verifies user.role matches one of allowedRoles (if specified)
  * - Assigns typed user to res.locals.currentUser for downstream reuse
@@ -38,8 +41,10 @@ export function requireRole(...allowedRoles: ('TENANT' | 'LANDLORD' | 'ADMIN')[]
         if (!match) {
           throw new ApiError(401, 'UNAUTHORIZED', 'Cần access token');
         }
-        userId = verifyAccessToken(match[1]);
-        res.locals.userId = userId;
+        const claims = verifyAccessTokenClaims(match[1]);
+        userId = claims.userId;
+        res.locals.userId = claims.userId;
+        res.locals.tokenVersion = claims.tokenVersion;
       }
 
       let user = res.locals.currentUser;
@@ -51,6 +56,7 @@ export function requireRole(...allowedRoles: ('TENANT' | 'LANDLORD' | 'ADMIN')[]
             role: true,
             accountStatus: true,
             fullName: true,
+            tokenVersion: true,
           },
         });
 
@@ -60,6 +66,14 @@ export function requireRole(...allowedRoles: ('TENANT' | 'LANDLORD' | 'ADMIN')[]
 
         user = dbUser;
         res.locals.currentUser = user;
+      }
+
+      if (
+        typeof user.tokenVersion === 'number' &&
+        res.locals.tokenVersion !== undefined &&
+        user.tokenVersion !== res.locals.tokenVersion
+      ) {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Phiên đăng nhập đã bị thu hồi');
       }
 
       if (user.accountStatus !== 'ACTIVE') {

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
-import { describe, test } from 'node:test';
+import { beforeEach, describe, test } from 'node:test';
 import bcrypt from 'bcrypt';
 import express from 'express';
 
 import { errorHandler } from '../../src/common/middleware/error-handler';
+import { resetAllRateLimitersForTest } from '../../src/common/middleware/rate-limit.middleware';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import type { EmailSender, SendPasswordResetEmailParams } from '../../src/infrastructure/mail/email.service';
 import { createAuthRoutes } from '../../src/modules/auth/auth.routes';
@@ -64,6 +65,10 @@ async function sendAuthRequest(
 }
 
 describe('Live DB: POST /api/v1/auth/reset-password', () => {
+  beforeEach(() => {
+    resetAllRateLimitersForTest();
+  });
+
   test('forgot -> reset -> mật khẩu cũ 401, mật khẩu mới 200, refresh token cũ 401 và lưu audit log PASSWORD_RESET_COMPLETED', async (t) => {
     if (!(await isDatabaseAvailable())) {
       t.skip('PostgreSQL is not available');

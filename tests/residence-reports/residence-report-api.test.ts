@@ -295,7 +295,7 @@ describe('Residence Report HTTP API Tests', () => {
       assert.equal(csvRes.headers.get('x-export-missing-count'), '1');
       assert.equal(
         csvRes.headers.get('access-control-expose-headers'),
-        'Content-Disposition, X-Export-Row-Count, X-Export-Missing-Count',
+        'Content-Disposition, X-Export-Row-Count, X-Export-Missing-Count, Retry-After',
       );
       const csvBuf = Buffer.from(await csvRes.arrayBuffer());
       assert.equal(Number(csvRes.headers.get('content-length')), csvBuf.length);

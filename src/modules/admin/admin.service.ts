@@ -9,6 +9,7 @@ import {
   decryptIdCardNumber,
   maskIdCardNumber,
 } from '../../common/utils/pii-crypto.util';
+import { disconnectUserSockets } from '../../infrastructure/socket/socket.server';
 import { AdminRepository } from './admin.repository';
 import type {
   AdminAuditLogDTO,
@@ -225,6 +226,7 @@ export const AdminService = {
     input: LockAdminUserInput,
     actor: CurrentUser,
     now: Date = new Date(),
+    disconnectSockets: (targetUserId: string) => void = disconnectUserSockets,
   ): Promise<LockAdminUserResponseDTO> {
     if (userId.toLowerCase() === actor.id.toLowerCase()) {
       throw new ApiError(
@@ -234,7 +236,7 @@ export const AdminService = {
       );
     }
 
-    return AdminRepository.runInTransaction(async (tx) => {
+    const result = await AdminRepository.runInTransaction(async (tx) => {
       await AdminRepository.lockUserRowForUpdate(tx, userId);
 
       const targetUser = await AdminRepository.findUserById(userId, tx);
@@ -262,6 +264,7 @@ export const AdminService = {
         tx,
         userId,
         'LOCKED',
+        { incrementTokenVersion: true },
       );
       const revokedSessionsCount =
         await AdminRepository.revokeActiveRefreshSessions(tx, userId, now);
@@ -296,6 +299,9 @@ export const AdminService = {
         revokedSessionsCount,
       };
     });
+
+    disconnectSockets(userId);
+    return result;
   },
 
   async unlockUser(

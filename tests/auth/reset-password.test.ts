@@ -7,6 +7,7 @@ import express from 'express';
 
 import { Prisma } from '@prisma/client';
 import { app } from '../../src/app';
+import { resetAllRateLimitersForTest } from '../../src/common/middleware/rate-limit.middleware';
 import { prisma } from '../../src/infrastructure/database/prisma';
 import { newPasswordResetToken, sha256Hex } from '../../src/modules/auth/auth.security';
 import { parseResetPassword } from '../../src/modules/auth/auth.validation';
@@ -14,6 +15,7 @@ import { parseResetPassword } from '../../src/modules/auth/auth.validation';
 const undo: Array<() => void> = [];
 
 afterEach(() => {
+  resetAllRateLimitersForTest();
   while (undo.length > 0) {
     undo.pop()!();
   }
@@ -28,6 +30,7 @@ function stub<T extends object, K extends keyof T>(target: T, key: K, impl: T[K]
 }
 
 async function sendResetRequest(targetApp: express.Express, body: unknown) {
+  resetAllRateLimitersForTest();
   const server = http.createServer(targetApp);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {

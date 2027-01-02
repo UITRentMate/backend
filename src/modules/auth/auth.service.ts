@@ -6,6 +6,7 @@ import { recordAuditLog } from '../../common/utils/audit-log.util';
 import { getFrontendResetPasswordUrl } from '../../config/env';
 import { prisma } from '../../infrastructure/database/prisma';
 import { defaultEmailSender, type EmailSender } from '../../infrastructure/mail/email.service';
+import { disconnectUserSockets } from '../../infrastructure/socket/socket.server';
 import { AuthRepository } from './auth.repository';
 import {
   ACCESS_TTL_SECONDS,
@@ -28,6 +29,20 @@ export const FORGOT_PASSWORD_NEUTRAL_RESPONSE = {
 export const PASSWORD_RESET_COOLDOWN_MS = 60 * 1000;
 
 export const BCRYPT_ROUNDS = 12;
+
+/**
+ * Valid cost-12 bcrypt hash used to equalize login timing when a user does not exist.
+ */
+export const DUMMY_BCRYPT_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO7u4u2gD7v2uX8H7W5Q4w7s0Q5b4c8nW';
+
+function sanitizeEmailErrorMessage(message: string): string {
+  return message
+    .replace(/https?:\/\/\S+/gi, '[redacted-url]')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/\b(user|username|pass|password|token)=[^\s,;]+/gi, '$1=[redacted]')
+    .replace(/\b[0-9a-f]{32,}\b/gi, '[redacted-token]')
+    .slice(0, 300);
+}
 
 export async function withSerializableRetry<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -71,11 +86,12 @@ export async function login(input: ReturnType<typeof parseLogin>) {
   const user = await prisma.user.findFirst({
     where: { OR: [{ email: input.username }, { phone: input.username }] },
   });
-  if (!user || !(await bcrypt.compare(input.password, user.passwordHash))) {
+  const passwordMatches = await bcrypt.compare(input.password, user ? user.passwordHash : DUMMY_BCRYPT_HASH);
+  if (!user || !passwordMatches) {
     throw new ApiError(401, 'INVALID_CREDENTIALS', 'Thông tin đăng nhập không đúng');
   }
   if (user.accountStatus !== 'ACTIVE') throw new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản không thể đăng nhập');
-  const accessToken = signAccessToken(user.id, user.role);
+  const accessToken = signAccessToken(user.id, user.role, user.tokenVersion ?? 0);
   const refresh = newRefreshToken();
   await prisma.refreshSession.create({
     data: {
@@ -133,12 +149,21 @@ export async function refreshSession(token: string) {
         expiresAt: current.expiresAt,
       },
     });
-    return { status: 'ok' as const, userId: current.userId, role: current.user.role, expiresAt: current.expiresAt };
+    return {
+      status: 'ok' as const,
+      userId: current.userId,
+      role: current.user.role,
+      tokenVersion: current.user.tokenVersion ?? 0,
+      expiresAt: current.expiresAt,
+    };
   });
   if (result.status === 'locked') throw new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản không thể đăng nhập');
   if (result.status !== 'ok') throw new ApiError(401, 'UNAUTHORIZED', 'Refresh token không hợp lệ');
   return {
-    body: { accessToken: signAccessToken(result.userId, result.role), expiresIn: ACCESS_TTL_SECONDS },
+    body: {
+      accessToken: signAccessToken(result.userId, result.role, result.tokenVersion),
+      expiresIn: ACCESS_TTL_SECONDS,
+    },
     refreshToken: next.token,
     maxAge: Math.max(0, result.expiresAt.getTime() - Date.now()),
   };
@@ -209,17 +234,27 @@ export async function forgotPassword(
     });
   } catch (error) {
     await AuthRepository.deletePasswordResetTokenById(txResult.tokenId).catch((deleteError) => {
-      console.error('[auth.forgotPassword] Failed to delete password reset token after email error', {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          event: 'FORGOT_PASSWORD_TOKEN_CLEANUP_FAILED',
+          tokenId: txResult.tokenId,
+          errorName: deleteError instanceof Error ? deleteError.name : 'UnknownError',
+        }),
+      );
+    });
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'FORGOT_PASSWORD_EMAIL_FAILED',
         tokenId: txResult.tokenId,
-        errorName: deleteError instanceof Error ? deleteError.name : 'UnknownError',
-      });
-    });
-    console.error('[auth.forgotPassword] Failed to send password reset email', {
-      userId: user.id,
-      tokenId: txResult.tokenId,
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-    });
-    throw new ApiError(500, 'INTERNAL_ERROR', 'Hệ thống đang gặp sự cố tạm thời. Vui lòng thử lại sau.');
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+        errorMessage: sanitizeEmailErrorMessage(
+          error instanceof Error ? error.message : String(error),
+        ),
+      }),
+    );
+    return FORGOT_PASSWORD_NEUTRAL_RESPONSE;
   }
 
   return FORGOT_PASSWORD_NEUTRAL_RESPONSE;
@@ -272,6 +307,8 @@ export async function resetPassword(input: ReturnType<typeof parseResetPassword>
       'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
     );
   }
+
+  disconnectUserSockets(result.userId);
 
   return {
     success: true,

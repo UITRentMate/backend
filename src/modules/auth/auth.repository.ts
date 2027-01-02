@@ -171,7 +171,10 @@ export const AuthRepository = {
   ): Promise<void> {
     await tx.user.update({
       where: { id: params.userId },
-      data: { passwordHash: params.newPasswordHash },
+      data: {
+        passwordHash: params.newPasswordHash,
+        tokenVersion: { increment: 1 },
+      },
       select: { id: true },
     });
 

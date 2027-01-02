@@ -16,6 +16,7 @@ import {
 } from '../../src/common/utils/notification.util';
 import {
   closeSocketServer,
+  createUserScopedSlidingWindowLimiter,
   emitToConversation,
   emitToUser,
   getSocketServer,
@@ -728,5 +729,28 @@ describe('Socket.IO Realtime Gateway (BE-P5-05)', () => {
     assert.equal(lockedAck.ok, false);
     assert.equal(lockedAck.error, 'UNAUTHORIZED');
     assert.equal(lockedAck.statusCode, 401);
+  });
+
+  test('createUserScopedSlidingWindowLimiter evicts least-recently-used user when maxUsers is reached', () => {
+    const limiter = createUserScopedSlidingWindowLimiter(
+      {
+        join: { maxRequests: 1, windowMs: 10_000 },
+        typing: { maxRequests: 1, windowMs: 10_000 },
+        send: { maxRequests: 1, windowMs: 10_000 },
+      },
+      2,
+    );
+
+    // Fill capacity with user-a (oldest) and user-b
+    assert.equal(limiter('user-a', 'join'), true);
+    assert.equal(limiter('user-b', 'join'), true);
+
+    // Touch user-a so user-b becomes the least-recently-used entry
+    assert.equal(limiter('user-a', 'join'), false);
+
+    // Inserting user-c must evict user-b, keeping user-a rate-limited
+    assert.equal(limiter('user-c', 'join'), true);
+    assert.equal(limiter('user-a', 'join'), false);
+    assert.equal(limiter('user-b', 'join'), true);
   });
 });

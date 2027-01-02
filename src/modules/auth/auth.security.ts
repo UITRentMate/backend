@@ -2,9 +2,14 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { ApiError } from '../../common/errors/api-error';
 
-export const ACCESS_TTL_SECONDS = 60 * 60;
+export const ACCESS_TTL_SECONDS = 15 * 60;
 export const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const REFRESH_COOKIE = 'refreshToken';
+
+export interface AccessTokenClaims {
+  userId: string;
+  tokenVersion: number;
+}
 
 function jwtSecret(): string {
   const secret = process.env.JWT_SECRET;
@@ -16,8 +21,8 @@ export function assertJwtConfigured(): void {
   jwtSecret();
 }
 
-export function signAccessToken(userId: string, role?: string): string {
-  const payload = role ? { role } : {};
+export function signAccessToken(userId: string, role?: string, tokenVersion = 0): string {
+  const payload = role ? { role, tv: tokenVersion } : { tv: tokenVersion };
   return jwt.sign(payload, jwtSecret(), {
     algorithm: 'HS256',
     subject: userId,
@@ -27,18 +32,32 @@ export function signAccessToken(userId: string, role?: string): string {
   });
 }
 
-export function verifyAccessToken(token: string): string {
+export function verifyAccessTokenClaims(token: string): AccessTokenClaims {
   try {
     const claims = jwt.verify(token, jwtSecret(), {
       algorithms: ['HS256'],
       issuer: 'rentmate',
       audience: 'rentmate-api',
     });
-    if (typeof claims === 'string' || typeof claims.sub !== 'string') throw new Error('Missing subject');
-    return claims.sub;
+    if (typeof claims === 'string' || typeof claims.sub !== 'string') {
+      throw new Error('Missing subject');
+    }
+    const rawTv = claims.tv;
+    let tokenVersion = 0;
+    if (rawTv !== undefined) {
+      if (typeof rawTv !== 'number' || !Number.isInteger(rawTv) || rawTv < 0) {
+        throw new Error('Invalid token version');
+      }
+      tokenVersion = rawTv;
+    }
+    return { userId: claims.sub, tokenVersion };
   } catch {
     throw new ApiError(401, 'UNAUTHORIZED', 'Thông tin xác thực không hợp lệ');
   }
+}
+
+export function verifyAccessToken(token: string): string {
+  return verifyAccessTokenClaims(token).userId;
 }
 
 export function sha256Hex(value: string): string {

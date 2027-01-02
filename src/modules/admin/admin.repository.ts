@@ -276,10 +276,14 @@ export const AdminRepository = {
     db: PrismaDbClient,
     userId: string,
     accountStatus: string,
+    options?: { incrementTokenVersion?: boolean },
   ): Promise<AdminUserRow> {
     return db.user.update({
       where: { id: userId },
-      data: { accountStatus },
+      data: {
+        accountStatus,
+        ...(options?.incrementTokenVersion ? { tokenVersion: { increment: 1 } } : {}),
+      },
       select: ADMIN_USER_SELECT,
     });
   },
